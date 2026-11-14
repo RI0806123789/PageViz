@@ -1,0 +1,220 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { JobCancelledError } from "./cancel";
+import { GeminiError, generateArtifact, parseGeminiResponse, stripCodeFence } from "./gemini";
+
+const page = { title: "題", url: "https://example.com/", text: "本文", truncated: false };
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status });
+}
+
+function candidate(text: string, finishReason = "STOP") {
+  return { candidates: [{ content: { parts: [{ text }] }, finishReason }] };
+}
+
+// 拒否される Promise から、エラーを取り出す（成功してしまったら、テストを失敗させる）
+async function rejection(promise: Promise<unknown>): Promise<Error> {
+  try {
+    await promise;
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error("拒否されるはずが、成功した");
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("stripCodeFence", () => {
+  it("```html で囲まれていれば中身だけを返す", () => {
+    expect(stripCodeFence("```html\n<p>a</p>\n```")).toBe("<p>a</p>");
+  });
+
+  it("囲まれていなければそのまま返す", () => {
+    expect(stripCodeFence("  <p>a</p>  ")).toBe("<p>a</p>");
+  });
+});
+
+describe("parseGeminiResponse", () => {
+  it("HTML を取り出す", () => {
+    expect(parseGeminiResponse(candidate("<!doctype html><p>a</p>"))).toBe("<!doctype html><p>a</p>");
+  });
+
+  it("入力がブロックされた場合は API_ERROR", () => {
+    expect(() => parseGeminiResponse({ promptFeedback: { blockReason: "SAFETY" } })).toThrow(GeminiError);
+  });
+
+  it("本文が空なら API_ERROR", () => {
+    expect(() => parseGeminiResponse({ candidates: [] })).toThrow(GeminiError);
+  });
+
+  it("MAX_TOKENS で打ち切られた場合は API_ERROR", () => {
+    expect(() => parseGeminiResponse(candidate("<p>途中", "MAX_TOKENS"))).toThrow(/打ち切られ/);
+  });
+
+  it("HTML でない応答は API_ERROR", () => {
+    expect(() => parseGeminiResponse(candidate("申し訳ありませんが"))).toThrow(/HTML/);
+  });
+});
+
+describe("generateArtifact", () => {
+  const options = { apiKey: "test-key", model: "m", page };
+
+  it("API キーは URL ではなくヘッダーで送る", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(candidate("<p>ok</p>")));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const html = await generateArtifact(options);
+
+    expect(html).toBe("<p>ok</p>");
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).not.toContain("test-key");
+    expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("test-key");
+  });
+
+  // 実際の Google の応答の形（ダミーのキーで確認したもの）
+  const invalidKeyBody = {
+    error: {
+      code: 400,
+      message: "API key not valid. Please pass a valid API key.",
+      status: "INVALID_ARGUMENT",
+      details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "API_KEY_INVALID" }],
+    },
+  };
+  const deniedBody = {
+    error: {
+      code: 403,
+      message: "Permission denied on the service.",
+      status: "PERMISSION_DENIED",
+      details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "ACCESS_DENIED" }],
+    },
+  };
+
+  it("HTTP 400 + API_KEY_INVALID は、キーが無効と伝え、理由も添える", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(invalidKeyBody, 400)));
+
+    await expect(generateArtifact(options)).rejects.toThrow(/API キーが無効.*HTTP 400 API_KEY_INVALID/);
+  });
+
+  it("HTTP 403 は、キーが無効とは決めつけず、権限・制限の確認を促し、理由も添える", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(deniedBody, 403)));
+
+    const error = await rejection(generateArtifact(options));
+    expect(error.message).toMatch(/この API キーでは利用できません/);
+    expect(error.message).toMatch(/HTTP 403 ACCESS_DENIED/);
+    expect(error.message).not.toMatch(/キーが無効/);
+  });
+
+  it("理由のない HTTP 400 は、キーのせいにしない（原因を隠さない）", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ error: { message: "bad request body" } }, 400)));
+
+    const error = await rejection(generateArtifact(options));
+    expect(error.message).toMatch(/リクエストが受け付けられませんでした/);
+    expect(error.message).toContain("bad request body");
+    expect(error.message).not.toMatch(/キーが無効/);
+  });
+
+  it("HTTP 404 は、モデル一覧から選び直すよう促す", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ error: { message: "models/x is not found" } }, 404)));
+
+    await expect(generateArtifact(options)).rejects.toThrow(/モデルが見つかりません.*一覧から選び直/);
+  });
+
+  it("HTTP 429 は利用上限のエラーにする", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({}, 429)));
+
+    await expect(generateArtifact(options)).rejects.toThrow(/利用上限/);
+  });
+
+  it("接続失敗は API_ERROR", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+
+    await expect(generateArtifact(options)).rejects.toMatchObject({ code: "API_ERROR" });
+  });
+
+  it("タイムアウトすると TIMEOUT", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => {
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        });
+      }),
+    );
+
+    const result = generateArtifact({ ...options, timeoutMs: 1000 });
+    const assertion = expect(result).rejects.toMatchObject({ code: "TIMEOUT" });
+    await vi.advanceTimersByTimeAsync(1000);
+
+    await assertion;
+  });
+
+  describe("中止（signal）", () => {
+    // 通信中に abort されると、fetch が AbortError で拒否される実際の動きを真似る
+    const hangingFetch = () =>
+      vi.fn((_url: string, init: RequestInit) => {
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        });
+      });
+
+    it("すでに中止されていれば、通信を始めずに JobCancelledError", async () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      const controller = new AbortController();
+      controller.abort();
+
+      const error = await rejection(generateArtifact({ ...options, signal: controller.signal }));
+
+      expect(error).toBeInstanceOf(JobCancelledError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("通信中に中止されると、通信を打ち切り、JobCancelledError（API_ERROR や TIMEOUT ではない）", async () => {
+      const fetchMock = hangingFetch();
+      vi.stubGlobal("fetch", fetchMock);
+      const controller = new AbortController();
+
+      const result = rejection(generateArtifact({ ...options, signal: controller.signal }));
+      controller.abort();
+      const error = await result;
+
+      expect(error).toBeInstanceOf(JobCancelledError);
+      expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].signal?.aborted).toBe(true);
+    });
+
+    it("中止がタイムアウトより先なら、中止として扱う", async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("fetch", hangingFetch());
+      const controller = new AbortController();
+
+      const result = rejection(generateArtifact({ ...options, timeoutMs: 5000, signal: controller.signal }));
+      await vi.advanceTimersByTimeAsync(1000);
+      controller.abort();
+
+      expect(await result).toBeInstanceOf(JobCancelledError);
+    });
+
+    it("中止されなければ、通常どおり結果を返す（信号を渡しても邪魔をしない）", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(candidate("<p>ok</p>"))));
+
+      const html = await generateArtifact({ ...options, signal: new AbortController().signal });
+
+      expect(html).toBe("<p>ok</p>");
+    });
+
+    it("完了後に abort されても、何も起きない（後始末で、リスナーが外れている）", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(candidate("<p>ok</p>"))));
+      const controller = new AbortController();
+      const removeSpy = vi.spyOn(controller.signal, "removeEventListener");
+
+      await generateArtifact({ ...options, signal: controller.signal });
+      controller.abort();
+
+      expect(removeSpy).toHaveBeenCalledWith("abort", expect.any(Function));
+    });
+  });
+});

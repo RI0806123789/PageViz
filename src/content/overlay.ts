@@ -1,0 +1,259 @@
+// アーティファクトの上書き表示。
+// 元のページには一切手を加えず、全画面のオーバーレイを重ねる。
+// 解除はオーバーレイを取り除くだけなので、元の表示は必ず復元できる。
+// AI が生成した HTML/JS は、拡張機能のサンドボックスページ（viewer.html）の中で
+// 実行する。viewer はページとも拡張機能 API とも切り離され、ネットワークも使えない。
+import { VIEWER_READY, VIEWER_RENDER } from "../shared/messages";
+
+const HOST_ID = "pageviz-root";
+const VIEWER_READY_TIMEOUT_MS = 5_000;
+
+// 切り替えのアニメーション。
+// 表示: 結果を上から下へ塗り替えるように見せる。結果の画面（iframe）を上端から下端へ向けて少しずつ
+//       見せ（クリップ）、その縁に光る「筆」を走らせる。
+// 解除: その逆。結果を下から上へ引き戻し、元のページが下から現れる。
+// 緩急は「ぬるっと始まり、ぬるっと止まる」形にする（弾ませない）。
+const REVEAL_MS = 1400;
+const CONCEAL_MS = 1000;
+const EASING = "cubic-bezier(0.45, 0, 0.2, 1)";
+const BRUSH_HEIGHT_PX = 96;
+
+// loading: 結果の到着待ち（隠れている） / revealing: 表示アニメーション中
+// shown: 表示中 / closing: 解除アニメーション中
+type Phase = "loading" | "revealing" | "shown" | "closing";
+
+interface OverlayState {
+  host: HTMLElement;
+  frame: HTMLIFrameElement;
+  brush: HTMLElement;
+  closeButton: HTMLButtonElement;
+  previousOverflow: string;
+  phase: Phase;
+  animations: Animation[];
+}
+
+let overlay: OverlayState | null = null;
+
+export function isOverlayShown(): boolean {
+  return overlay !== null;
+}
+
+function canAnimate(): boolean {
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return !reduceMotion && typeof HTMLElement.prototype.animate === "function";
+}
+
+// オーバーレイを即座に取り除き、ページのスクロール固定を元に戻す。何度呼んでも安全。
+function removeOverlay(state: OverlayState): void {
+  state.host.remove();
+  // 後から作られた別のオーバーレイの状態を壊さないよう、現在のものと一致するときだけ戻す。
+  if (overlay === state) {
+    document.documentElement.style.overflow = state.previousOverflow;
+    overlay = null;
+  }
+}
+
+/**
+ * オーバーレイを解除する。
+ * @param animate true なら、結果を下から上へ引き戻す演出をしてから取り除く（ユーザー操作による解除）。
+ *                false なら即座に取り除く（失敗時のやり直し、別の結果での置き換え）。
+ */
+export function hideOverlay(animate = false): void {
+  const state = overlay;
+  if (!state) return;
+
+  if (state.phase === "closing") {
+    // 解除中に即時の解除を求められたら、演出を打ち切る。
+    if (!animate) removeOverlay(state);
+    return;
+  }
+  if (animate && state.phase !== "loading" && canAnimate()) {
+    playConceal(state);
+    return;
+  }
+  removeOverlay(state);
+}
+
+const SHADOW_STYLE = `
+  :host { all: initial; }
+  /* 結果が届くまでは完全に隠し、元のページをそのまま見せる（白い画面を一瞬かぶせない）。 */
+  .frame {
+    position: fixed; inset: 0; width: 100vw; height: 100vh; border: 0; background: #fff;
+    clip-path: inset(0 0 100% 0);
+  }
+  /* 図解が背景を指定しない場合の地も、ダークモードでは暗くする（明るい地が透けない）。 */
+  @media (prefers-color-scheme: dark) { .frame { background: #0a0a0a; } }
+  .brush {
+    position: fixed; top: 0; left: 0; right: 0; height: ${BRUSH_HEIGHT_PX}px;
+    pointer-events: none; opacity: 0; z-index: 1;
+    /* 無彩色の「筆」: 中心に白い芯、その両側に灰色のにじみ */
+    background: linear-gradient(to bottom,
+      rgba(128, 128, 128, 0) 0%,
+      rgba(128, 128, 128, 0.14) 36%,
+      rgba(200, 200, 200, 0.55) 48.5%,
+      rgba(255, 255, 255, 0.95) 50%,
+      rgba(200, 200, 200, 0.42) 51.5%,
+      rgba(128, 128, 128, 0.1) 70%,
+      rgba(128, 128, 128, 0) 100%);
+  }
+  .close {
+    position: fixed; top: 14px; right: 14px; z-index: 2;
+    padding: 9px 16px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 999px;
+    background: rgba(23, 23, 23, 0.88); color: #fafafa;
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    font: 600 13px/1 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+    letter-spacing: 0.01em;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18), 0 8px 24px rgba(0, 0, 0, 0.18);
+    cursor: pointer;
+    transition: background-color 0.16s cubic-bezier(0.45, 0, 0.2, 1);
+  }
+  .close:hover { background: rgba(0, 0, 0, 0.94); }
+  .close:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.7); outline-offset: 2px; }
+  /* ダークモードでは、暗い地に溶けないよう、明るいボタンに反転する。 */
+  @media (prefers-color-scheme: dark) {
+    .close { background: rgba(250, 250, 250, 0.92); color: #0a0a0a; border-color: rgba(0, 0, 0, 0.12); }
+    .close:hover { background: #ffffff; }
+    .close:focus-visible { outline-color: rgba(10, 10, 10, 0.7); }
+  }
+`;
+
+const HALF_BRUSH = BRUSH_HEIGHT_PX / 2;
+
+// 結果の見えている範囲（上端から下端へ広がる）。reverse が true なら、下から上へ引き戻す向き。
+function wipeFrames(reverse: boolean): Keyframe[] {
+  const frames: Keyframe[] = [{ clipPath: "inset(0 0 100% 0)" }, { clipPath: "inset(0 0 0 0)" }];
+  return reverse ? frames.reverse() : frames;
+}
+
+// 筆の動き。中心が、結果の見えている端に重なるように動かす（同じ長さ・同じ緩急）。
+function brushFrames(reverse: boolean): Keyframe[] {
+  const top = `translateY(-${HALF_BRUSH}px)`;
+  const bottom = `translateY(calc(100vh - ${HALF_BRUSH}px))`;
+  return [
+    { transform: reverse ? bottom : top, opacity: 0, offset: 0 },
+    { opacity: 1, offset: 0.08 },
+    { opacity: 1, offset: 0.92 },
+    { transform: reverse ? top : bottom, opacity: 0, offset: 1 },
+  ];
+}
+
+// 演出を終え、通常の表示（クリップなし）にする。
+function settle(state: OverlayState): void {
+  state.phase = "shown";
+  state.frame.style.clipPath = "none";
+  state.animations.forEach((animation) => animation.cancel());
+  state.animations = [];
+}
+
+// 結果を上から下へ塗り替えるように表示する。アニメーションの完了は待たない
+// （タブが裏にあっても、呼び出し元の処理を止めないため）。
+function playReveal(state: OverlayState): void {
+  state.phase = "revealing";
+  if (!canAnimate()) {
+    settle(state);
+    return;
+  }
+
+  const timing: KeyframeAnimationOptions = { duration: REVEAL_MS, easing: EASING, fill: "both" };
+  const wipe = state.frame.animate(wipeFrames(false), timing);
+  const brush = state.brush.animate(brushFrames(false), timing);
+  state.animations = [wipe, brush];
+
+  // 途中で解除（逆再生）された場合は、phase が変わっているので何もしない。
+  const finish = (): void => {
+    if (state.phase === "revealing") settle(state);
+  };
+  wipe.finished.then(finish, finish);
+}
+
+// 結果を下から上へ引き戻し、元のページを下から見せる。終わったらオーバーレイを取り除く。
+function playConceal(state: OverlayState): void {
+  const [wipe, brush] = state.animations;
+  const stillRevealing =
+    state.phase === "revealing" && wipe?.playState === "running" && brush?.playState === "running";
+
+  state.phase = "closing";
+  state.closeButton.style.display = "none";
+
+  let lead: Animation;
+  if (stillRevealing && wipe && brush) {
+    // 表示の途中なら、その位置から滑らかに逆再生する（途中で急に消えない）。
+    wipe.reverse();
+    brush.reverse();
+    lead = wipe;
+  } else {
+    const timing: KeyframeAnimationOptions = { duration: CONCEAL_MS, easing: EASING, fill: "both" };
+    lead = state.frame.animate(wipeFrames(true), timing);
+    state.animations = [lead, state.brush.animate(brushFrames(true), timing)];
+  }
+
+  const finish = (): void => removeOverlay(state);
+  lead.finished.then(finish, finish);
+  // 保険: タブが裏にあるなどでアニメーションが進まなくても、いずれ取り除く。
+  window.setTimeout(finish, REVEAL_MS + 500);
+}
+
+function waitForViewer(frame: HTMLIFrameElement): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      window.removeEventListener("message", onMessage);
+      reject(new Error("表示用ページの読み込みがタイムアウトしました。"));
+    }, VIEWER_READY_TIMEOUT_MS);
+
+    function onMessage(event: MessageEvent): void {
+      if (event.source !== frame.contentWindow) return;
+      if ((event.data as { type?: string } | null)?.type !== VIEWER_READY) return;
+      window.clearTimeout(timer);
+      window.removeEventListener("message", onMessage);
+      resolve();
+    }
+    window.addEventListener("message", onMessage);
+  });
+}
+
+export async function showOverlay(html: string, onClosedByUser: () => void): Promise<void> {
+  hideOverlay(); // 前のオーバーレイがあれば、演出なしで即座に取り除く
+
+  const host = document.createElement("div");
+  host.id = HOST_ID;
+  host.style.cssText = "all: initial; position: fixed; inset: 0; z-index: 2147483647;";
+  const shadow = host.attachShadow({ mode: "closed" });
+
+  const style = document.createElement("style");
+  style.textContent = SHADOW_STYLE;
+
+  const frame = document.createElement("iframe");
+  frame.className = "frame";
+  frame.src = chrome.runtime.getURL("viewer.html");
+
+  const brush = document.createElement("div");
+  brush.className = "brush";
+
+  const closeButton = document.createElement("button");
+  closeButton.className = "close";
+  closeButton.type = "button";
+  closeButton.textContent = "元の表示に戻す";
+  closeButton.addEventListener("click", () => {
+    hideOverlay(true);
+    onClosedByUser();
+  });
+
+  shadow.append(style, frame, brush, closeButton);
+
+  const previousOverflow = document.documentElement.style.overflow;
+  document.documentElement.append(host);
+  document.documentElement.style.overflow = "hidden";
+  const state: OverlayState = { host, frame, brush, closeButton, previousOverflow, phase: "loading", animations: [] };
+  overlay = state;
+
+  try {
+    await waitForViewer(frame);
+    // サンドボックスページの origin は不透明なため、targetOrigin は "*" になる。
+    frame.contentWindow?.postMessage({ type: VIEWER_RENDER, html }, "*");
+    playReveal(state);
+  } catch (error) {
+    // ページの CSP が拡張機能のフレームを禁じている場合など。元の表示に戻す。
+    hideOverlay();
+    throw error;
+  }
+}
