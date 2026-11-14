@@ -81,6 +81,8 @@ const SHADOW_STYLE = `
     position: fixed; inset: 0; width: 100vw; height: 100vh; border: 0; background: #fff;
     clip-path: inset(0 0 100% 0);
   }
+  /* 図解が背景を指定しない場合の地も、ダークモードでは暗くする（明るい地が透けない）。 */
+  @media (prefers-color-scheme: dark) { .frame { background: #0a0a0a; } }
   .brush {
     position: fixed; top: 0; left: 0; right: 0; height: ${BRUSH_HEIGHT_PX}px;
     pointer-events: none; opacity: 0; z-index: 1;
@@ -107,6 +109,12 @@ const SHADOW_STYLE = `
   }
   .close:hover { background: rgba(0, 0, 0, 0.94); }
   .close:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.7); outline-offset: 2px; }
+  /* ダークモードでは、暗い地に溶けないよう、明るいボタンに反転する。 */
+  @media (prefers-color-scheme: dark) {
+    .close { background: rgba(250, 250, 250, 0.92); color: #0a0a0a; border-color: rgba(0, 0, 0, 0.12); }
+    .close:hover { background: #ffffff; }
+    .close:focus-visible { outline-color: rgba(10, 10, 10, 0.7); }
+  }
 `;
 
 const HALF_BRUSH = BRUSH_HEIGHT_PX / 2;

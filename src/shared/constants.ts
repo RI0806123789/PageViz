@@ -23,6 +23,16 @@ export const MIN_PAGE_CHARS = 100;
 // 同意文面を変更したときに上げる。上げると再同意が必要になる。
 export const CONSENT_VERSION = 1;
 
+// AI が生成する図解の配色。基本はグレースケールで、強調する所にだけ赤 1 色（accent）を使う。
+// ライトモード・ダークモードの両方に対応するため、各モードの値を決めてプロンプトで指示する
+// （モデルに色を選ばせると、ばらつくため）。赤は、暗い背景でも読めるよう、モードごとに明るさを変える。
+// PageViz 自身の UI はグレースケールのままで、この赤は使わない。
+// 文字・強調色と背景のコントラスト比は、WCAG AA の 4.5 以上に保つ（src/background/prompt.test.ts が検査する）。
+export const ARTIFACT_PALETTE = {
+  light: { bg: "#ffffff", surface: "#f5f5f5", border: "#e0e0e0", text: "#0a0a0a", muted: "#666666", accent: "#d42020" },
+  dark: { bg: "#0a0a0a", surface: "#171717", border: "#2e2e2e", text: "#fafafa", muted: "#a3a3a3", accent: "#f87171" },
+} as const;
+
 // 拡張機能が動作しないページ（URL スキームと Chrome ウェブストア）
 export const SUPPORTED_URL_PATTERN = /^https?:\/\//i;
 export const BLOCKED_URL_PATTERNS: RegExp[] = [
