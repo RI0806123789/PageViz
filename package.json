@@ -9,8 +9,9 @@
     "dev": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "node e2e/extension.mjs && node e2e/ui.mjs && node e2e/animation.mjs",
-    "build:dev": "node scripts/build.mjs --dev"
+    "e2e": "node e2e/extension.mjs && node e2e/ui.mjs && node e2e/animation.mjs && node e2e/theme.mjs",
+    "build:dev": "node scripts/build.mjs --dev",
+    "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
     "react": "^19.3.1",

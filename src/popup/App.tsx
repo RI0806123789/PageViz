@@ -3,6 +3,7 @@ import { ACTION_LABEL } from "../shared/constants";
 import { type BackgroundRequest, type JobState, jobStorageKey, loadingState } from "../shared/messages";
 import { giveConsent } from "../shared/storage";
 import { ConsentView } from "./ConsentView";
+import { Header } from "../ui/Header";
 import { GenerationProgress } from "./GenerationProgress";
 
 const IDLE: JobState = { status: "idle" };
@@ -80,7 +81,7 @@ export function App() {
 
   return (
     <div className="panel">
-      <h1>PageViz</h1>
+      <Header sub="ページを、図と表に変換" />
 
       {job.status === "loading" && <GenerationProgress job={job} />}
 

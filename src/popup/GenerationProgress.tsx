@@ -4,8 +4,8 @@ import { STAGES, estimateProgress, stageIndex } from "./progress";
 
 type LoadingJob = Extract<JobState, { status: "loading" }>;
 
-const RING_SIZE = 120;
-const RING_STROKE = 10;
+const RING_SIZE = 124;
+const RING_STROKE = 8;
 const RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
@@ -68,7 +68,7 @@ export function GenerationProgress({ job }: { job: LoadingJob }) {
           return (
             <li key={info.stage} className={`step ${state}`} aria-current={state === "current" ? "step" : undefined}>
               <span className="step-mark" aria-hidden="true">
-                {state === "done" ? "✓" : state === "current" ? "●" : "○"}
+                {state === "done" ? "✓" : ""}
               </span>
               {info.label}
             </li>

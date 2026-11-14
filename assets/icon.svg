@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="128" height="128">
+  <!-- PageViz のアイコン（無彩色）。文章の行が、図（棒グラフ）に変わるイメージ。
+       src/ui/Logo.tsx と同じ図形。PNG は scripts/make-icons.mjs で作る。 -->
+  <rect x="0.5" y="0.5" width="23" height="23" rx="6.2" fill="#171717" stroke="#ffffff" stroke-opacity="0.22"/>
+  <g fill="#fafafa">
+    <rect x="5" y="5" width="14" height="2.2" rx="1.1"/>
+    <rect x="5" y="9.2" width="9" height="2.2" rx="1.1"/>
+    <rect x="5" y="15.5" width="3.2" height="3.5" rx="1"/>
+    <rect x="10.4" y="13.5" width="3.2" height="5.5" rx="1"/>
+    <rect x="15.8" y="14.5" width="3.2" height="4.5" rx="1"/>
+  </g>
+</svg>

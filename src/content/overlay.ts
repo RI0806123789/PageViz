@@ -84,22 +84,29 @@ const SHADOW_STYLE = `
   .brush {
     position: fixed; top: 0; left: 0; right: 0; height: ${BRUSH_HEIGHT_PX}px;
     pointer-events: none; opacity: 0; z-index: 1;
+    /* 無彩色の「筆」: 中心に白い芯、その両側に灰色のにじみ */
     background: linear-gradient(to bottom,
-      rgba(99, 102, 241, 0) 0%,
-      rgba(99, 102, 241, 0.16) 36%,
-      rgba(165, 180, 252, 0.6) 48.5%,
+      rgba(128, 128, 128, 0) 0%,
+      rgba(128, 128, 128, 0.14) 36%,
+      rgba(200, 200, 200, 0.55) 48.5%,
       rgba(255, 255, 255, 0.95) 50%,
-      rgba(165, 180, 252, 0.45) 51.5%,
-      rgba(99, 102, 241, 0.1) 70%,
-      rgba(99, 102, 241, 0) 100%);
+      rgba(200, 200, 200, 0.42) 51.5%,
+      rgba(128, 128, 128, 0.1) 70%,
+      rgba(128, 128, 128, 0) 100%);
   }
   .close {
-    position: fixed; top: 12px; right: 12px; z-index: 2;
-    padding: 8px 14px; border: 0; border-radius: 999px;
-    background: #1f2937; color: #fff; font: 600 13px/1 system-ui, sans-serif;
-    box-shadow: 0 2px 8px rgba(0,0,0,.3); cursor: pointer;
+    position: fixed; top: 14px; right: 14px; z-index: 2;
+    padding: 9px 16px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 999px;
+    background: rgba(23, 23, 23, 0.88); color: #fafafa;
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    font: 600 13px/1 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+    letter-spacing: 0.01em;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18), 0 8px 24px rgba(0, 0, 0, 0.18);
+    cursor: pointer;
+    transition: background-color 0.16s cubic-bezier(0.45, 0, 0.2, 1);
   }
-  .close:hover { background: #111827; }
+  .close:hover { background: rgba(0, 0, 0, 0.94); }
+  .close:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.7); outline-offset: 2px; }
 `;
 
 const HALF_BRUSH = BRUSH_HEIGHT_PX / 2;

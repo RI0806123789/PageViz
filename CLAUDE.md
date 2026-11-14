@@ -23,6 +23,7 @@ npm test             # vitest（jsdom）
 npx vitest run src/content/extract.test.ts        # 単一ファイル
 npx vitest run -t "タイムアウトすると TIMEOUT"     # テスト名で絞り込み
 npm run e2e          # 実 Chromium で検証（要: npm run build と npx playwright install chromium）
+npm run icons        # assets/icon.svg から public/icons/icon-*.png を作り直す（要: npx playwright install chromium）
 ```
 
 lint は未導入。
@@ -31,6 +32,8 @@ lint は未導入。
 
 - 単体テスト（`src/**/*.test.ts`、ソースと同じ場所）: `chrome.*` に触れない純粋なロジック（本文抽出、Gemini 応答の解釈、URL 判定）。
 - `chrome.*` を使う部分（メッセージ連携、オーバーレイ、ストレージ、UI）は E2E で確認する。`e2e/extension.mjs` は処理の流れとエラー経路、`e2e/ui.mjs` はポップアップと設定画面、`e2e/animation.mjs` は切り替えアニメーション（CDP の Animation ドメインで時刻を固定し、画素の色で「上は結果・下は元のページ」を確かめる）。`extension.mjs` は段階の遷移（`prepare` → … → `done`）、`ui.mjs` は生成中のプログレスバー表示も確かめる。いずれも `dist/` を読み込むので、先にビルドすること。テスト用サーバーはポート 5188（`animation.mjs` は 5189）を使う。
+- `e2e/theme.mjs` は、ライト/ダークの両テーマで、ポップアップ（初期・同意・キー未設定・生成中・完了・エラー）・設定画面・アイコンの**描画された画素**に色がないことを確かめる（`src/ui/theme.test.ts` が「書いてある色」、こちらが「描画された色」）。Chromium に `--disable-lcd-text` を渡している。Windows のサブピクセル描画（ClearType）は、文字の縁に赤・青の色のにじみを出す（要素の色は灰色でも起きる）が、これは OS の文字描画でありデザインの配色ではないため。
+- Vitest は既定で CSS ファイルを空文字で読み込む。`theme.test.ts` が `ui.css` を `?raw` で読むため、`vitest.config.ts` の `test.css.include` で CSS を実際の内容で読ませている。このテストには「全ファイルが空でなく読めている」確認があり、空の検査で素通りしないようにしてある。
 - **注意（DPR）**: Playwright の `deviceScaleFactor`（エミュレーション）は、別プロセスの iframe である `viewer.html` に二重にかかり、図解が `1/DPR` に縮んで映る（`viewer` の `innerWidth` が半分になる）。**実機では起きない**。確認済み: Chromium に `--force-device-scale-factor=<n>`（本物の DPR）と `viewport: null` を渡すと、DPR 1 / 1.5 / 2 のいずれでも `viewer` の内側の大きさがウィンドウと一致する。ページ上のオーバーレイを高解像度で撮る・検証するときは、エミュレーションではなくこのフラグを使うこと。
 
 ## ビルドの仕組み
@@ -77,6 +80,15 @@ lint は未導入。
 - **読むのは `.env` のファイルだけ**。OS の環境変数に同名のキー（他の用途のもの）があっても、拡張機能には埋め込まない。読み込み先は `--env-file=<パス>` で変えられる（検証用）。
 - `.env` は秘密情報なので、内容を読んだり出力したりしない。値の有無は、ファイルのサイズなどのメタデータか、文字数だけで確認する。
 - 設計書の「開発者のキーを拡張機能やリポジトリに含めない（BYOK）」は、配布物に対する制約。`.env` は開発者本人のローカルでの利便のためで、配布してはならない。
+
+## デザインとテーマ
+
+PageViz 自身の画面（ポップアップ・同意・生成中・設定・ページ上の「元の表示に戻す」ボタンと筆の光・アイコン）の配色は、**グレースケールだけ**を使う。スタイルは `src/ui/ui.css` の CSS 変数（`--bg` `--surface` `--border` `--fg` `--muted` `--primary` など）に集約してあり、`prefers-color-scheme: dark` で同じ灰色の階調を反転させる。守ること:
+- **色リテラルは無彩色だけ**（`#rrggbb` は R=G=B、`rgb()` も同様）。`oklch()` `color-mix()` など、無彩色かどうか機械的に判定できない書き方は使わない。`src/ui/theme.test.ts` が、UI の定義ファイルの色リテラルを検査する。新しい UI ファイルを足したら、このテストの対象に加えること。
+- **状態は色ではなく、アイコン・罫線・文言で区別する**（エラー = 塗りつぶしの「!」と太い濃色の縦線、注意 = 輪郭の「!」、成功 = 輪郭の「✓」）。赤・緑・黄に戻さない。
+- 動きは「ぬるっと」（`--ease` = `cubic-bezier(0.45, 0, 0.2, 1)`）で、弾ませない。`prefers-reduced-motion` では遷移を無効にする。
+- アイコンの元画像は `assets/icon.svg`（`src/ui/Logo.tsx` と同じ図形）。PNG は `npm run icons`（`scripts/make-icons.mjs`）で `public/icons/` に作る。マークを変えたら両方を直し、PNG を作り直すこと。
+- **対象外**: AI が生成する図解の配色（プロンプト次第）。`src/background/prompt.ts` には配色の指示を入れていない。
 
 ## 守るべき制約
 

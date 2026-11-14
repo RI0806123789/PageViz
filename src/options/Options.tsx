@@ -9,6 +9,7 @@ import {
   saveSettings,
   setApiKey,
 } from "../shared/storage";
+import { Header } from "../ui/Header";
 
 export function Options() {
   const [hasKey, setHasKey] = useState(false);
@@ -51,10 +52,10 @@ export function Options() {
 
   return (
     <div className="panel">
-      <h1>PageViz 設定</h1>
+      <Header title="PageViz 設定" />
 
       <form onSubmit={(event) => void save(event)}>
-        <section>
+        <section className="card">
           <label>
             Gemini API キー
             <input
@@ -79,7 +80,7 @@ export function Options() {
           )}
         </section>
 
-        <section>
+        <section className="card">
           <label>
             モデル名
             <input type="text" value={model} onChange={(event) => setModel(event.target.value)} />
@@ -94,7 +95,7 @@ export function Options() {
         </button>
       </form>
 
-      <section>
+      <section className="card">
         <h2>データ送信への同意</h2>
         <p>{consented ? "同意済みです。" : "未同意です。次回の実行時に確認します。"}</p>
         {consented && (

@@ -5,7 +5,11 @@
   "description": "閲覧中のウェブページを、図・表中心の表示に変換して理解を助けます。",
   "action": {
     "default_title": "PageViz",
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
   },
   "options_ui": {
     "page": "options.html",
@@ -14,18 +18,38 @@
   "background": {
     "service_worker": "background.js"
   },
-  "permissions": ["activeTab", "scripting", "storage"],
-  "host_permissions": ["https://generativelanguage.googleapis.com/*"],
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://generativelanguage.googleapis.com/*"
+  ],
   "sandbox": {
-    "pages": ["viewer.html"]
+    "pages": [
+      "viewer.html"
+    ]
   },
   "content_security_policy": {
     "sandbox": "sandbox allow-scripts allow-popups; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:"
   },
   "web_accessible_resources": [
     {
-      "resources": ["viewer.html", "viewer.js"],
-      "matches": ["http://*/*", "https://*/*"]
+      "resources": [
+        "viewer.html",
+        "viewer.js"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ]
     }
-  ]
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
 }
