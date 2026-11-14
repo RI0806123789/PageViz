@@ -30,7 +30,8 @@ lint は未導入。
 ## テストの方針
 
 - 単体テスト（`src/**/*.test.ts`、ソースと同じ場所）: `chrome.*` に触れない純粋なロジック（本文抽出、Gemini 応答の解釈、URL 判定）。
-- `chrome.*` を使う部分（メッセージ連携、オーバーレイ、ストレージ、UI）は E2E で確認する。`e2e/extension.mjs` は処理の流れとエラー経路、`e2e/ui.mjs` はポップアップと設定画面、`e2e/animation.mjs` は切り替えアニメーション（CDP の Animation ドメインで時刻を固定し、画素の色で「上は結果・下は元のページ」を確かめる）。いずれも `dist/` を読み込むので、先にビルドすること。テスト用サーバーはポート 5188（`animation.mjs` は 5189）を使う。
+- `chrome.*` を使う部分（メッセージ連携、オーバーレイ、ストレージ、UI）は E2E で確認する。`e2e/extension.mjs` は処理の流れとエラー経路、`e2e/ui.mjs` はポップアップと設定画面、`e2e/animation.mjs` は切り替えアニメーション（CDP の Animation ドメインで時刻を固定し、画素の色で「上は結果・下は元のページ」を確かめる）。`extension.mjs` は段階の遷移（`prepare` → … → `done`）、`ui.mjs` は生成中のプログレスバー表示も確かめる。いずれも `dist/` を読み込むので、先にビルドすること。テスト用サーバーはポート 5188（`animation.mjs` は 5189）を使う。
+- **注意（DPR）**: Playwright の `deviceScaleFactor`（エミュレーション）は、別プロセスの iframe である `viewer.html` に二重にかかり、図解が `1/DPR` に縮んで映る（`viewer` の `innerWidth` が半分になる）。**実機では起きない**。確認済み: Chromium に `--force-device-scale-factor=<n>`（本物の DPR）と `viewport: null` を渡すと、DPR 1 / 1.5 / 2 のいずれでも `viewer` の内側の大きさがウィンドウと一致する。ページ上のオーバーレイを高解像度で撮る・検証するときは、エミュレーションではなくこのフラグを使うこと。
 
 ## ビルドの仕組み
 
@@ -50,6 +51,11 @@ lint は未導入。
 メッセージ型は `src/shared/messages.ts` が唯一の定義。設定画面（`src/options`）はサービスワーカーを介さず、`src/shared/storage.ts` で直接 `storage.local` を読み書きする。
 
 **処理状態**はタブごとに `chrome.storage.session`（キー `job:<tabId>`）に置く。ポップアップは `storage.onChanged` で購読するので、閉じて開き直しても追従する。サービスワーカーはタブのクローズ・ページ遷移（`status: "loading"`）で状態を捨てる。`NO_CONSENT` / `NO_API_KEY` は状態として残さず（前回のエラーも消して）、応答でだけ返す。
+
+**生成中の円形プログレスバー**: `loading` 状態は `stage`（`prepare` → `extract` → `generate` → `render`）と、`startedAt`（全体の開始）・`stageStartedAt`（段階の開始）を持つ。`startJob` が段階に入るたびに `storage.session` を更新し、ポップアップ（`GenerationProgress.tsx`）が購読して表示する。進み具合の計算は `src/popup/progress.ts` の `estimateProgress`。Gemini の生成には進捗を返す仕組みがなく所要時間も分からないため、**段階は実際の状態に基づき、各段階の中は時間に応じた「目安」で動かす**。守ること:
+- 100% に到達させない（完了は `done` のときだけ）。指数関数は浮動小数点で 1 になるため、段階内の割合を `MAX_STAGE_FRACTION` で頭打ちにしている。
+- 中央は割合ではなく経過秒数を出す（偽の精密さを避ける）。画面に「進み具合は目安です」と明記している。
+- 止まって「処理中」のまま残った古い状態は、`STALE_JOB_MS` を過ぎたら無視して再実行できる（サービスワーカーが途中で止まった場合の保険）。
 
 **上書き表示の方式**: 元のページには手を加えず、全画面のオーバーレイ（closed Shadow DOM 内の iframe）を重ねる。解除はオーバーレイを外すだけなので、元の表示は必ず復元できる。AI が生成した HTML/JS は `viewer.html`（マニフェストの `sandbox.pages`）の中で実行する。この文書は不透明 origin で、拡張機能 API にも外部ネットワークにも届かない（sandbox CSP の `default-src 'none'`）。コンテンツスクリプトとは `postMessage`（`VIEWER_READY` → `VIEWER_RENDER`）で連携する。
 

@@ -28,7 +28,7 @@
         <mxCell id="p_unsupp" value="エラー表示&lt;br&gt;「このページでは実行できません」&lt;br&gt;UNSUPPORTED_PAGE" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="475" width="280" height="70" as="geometry" />
         </mxCell>
-        <mxCell id="p_loading" value="ローディングを表示&lt;br&gt;（storage.session の変更を購読）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="p_loading" value="円形プログレスバーで「生成中」を表示&lt;br&gt;（段階を storage.session から購読）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="590" width="280" height="60" as="geometry" />
         </mxCell>
         <mxCell id="p_short" value="エラー表示&lt;br&gt;「図解できる本文がありません」&lt;br&gt;EXTRACT_FAILED / EMPTY_PAGE" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
@@ -58,22 +58,22 @@
         <mxCell id="d3" value="実行できるページ？" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="400" y="472" width="240" height="76" as="geometry" />
         </mxCell>
-        <mxCell id="s_loading" value="状態を「処理中」に保存&lt;br&gt;content.js を注入&lt;br&gt;（失敗 → UNSUPPORTED_PAGE）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="s_loading" value="状態を「処理中」に保存【準備】&lt;br&gt;content.js を注入&lt;br&gt;（失敗 → UNSUPPORTED_PAGE）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="400" y="585" width="240" height="70" as="geometry" />
         </mxCell>
-        <mxCell id="s_extract" value="EXTRACT を送信&lt;br&gt;抽出結果を受信" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="s_extract" value="EXTRACT を送信【抽出】&lt;br&gt;抽出結果を受信" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="400" y="700" width="240" height="80" as="geometry" />
         </mxCell>
         <mxCell id="d4" value="本文あり？&lt;br&gt;（100 字以上）" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="400" y="820" width="240" height="80" as="geometry" />
         </mxCell>
-        <mxCell id="s_call" value="Gemini を呼び出し&lt;br&gt;（API キーはヘッダーで送信）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="s_call" value="Gemini を呼び出し【生成】&lt;br&gt;（API キーはヘッダーで送信）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="400" y="935" width="240" height="70" as="geometry" />
         </mxCell>
         <mxCell id="d5" value="有効な HTML を受信？" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="400" y="1042" width="240" height="76" as="geometry" />
         </mxCell>
-        <mxCell id="s_render" value="RENDER を送信&lt;br&gt;結果を受信" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="s_render" value="RENDER を送信【表示】&lt;br&gt;結果を受信" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="400" y="1160" width="240" height="80" as="geometry" />
         </mxCell>
         <mxCell id="d6" value="表示に成功？" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="1">
@@ -190,7 +190,7 @@
         <mxCell id="title" value="PageViz 処理フロー（「ページを図解する」〜「元の表示に戻す」）" style="text;html=1;align=left;verticalAlign=middle;fontSize=20;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="20" y="8" width="900" height="30" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="実線: メッセージ / 呼び出し　点線: 結果・状態の通知（storage.session）　赤: エラー終了　黄: 分岐" style="text;html=1;align=left;verticalAlign=middle;fontSize=12;fontColor=#666666;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="実線: メッセージ / 呼び出し　点線: 結果・状態の通知（storage.session）　赤: エラー終了　黄: 分岐　【】: 状態に保存する段階（プログレスバー）" style="text;html=1;align=left;verticalAlign=middle;fontSize=12;fontColor=#666666;" vertex="1" parent="1">
           <mxGeometry x="20" y="40" width="1000" height="20" as="geometry" />
         </mxCell>
       </root>

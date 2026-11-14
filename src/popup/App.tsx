@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { ACTION_LABEL } from "../shared/constants";
-import { type BackgroundRequest, type JobState, jobStorageKey } from "../shared/messages";
+import { type BackgroundRequest, type JobState, jobStorageKey, loadingState } from "../shared/messages";
 import { giveConsent } from "../shared/storage";
 import { ConsentView } from "./ConsentView";
+import { GenerationProgress } from "./GenerationProgress";
 
 const IDLE: JobState = { status: "idle" };
 
@@ -26,6 +27,11 @@ export function App() {
     })();
   }, []);
 
+  // 生成が始まったら、前回の「API キー未設定」の案内は不要になる（別のポップアップから始めた場合など）。
+  useEffect(() => {
+    if (job.status === "loading") setNeedsApiKey(false);
+  }, [job.status]);
+
   // サービスワーカーが更新する処理状態を購読する（ポップアップを開き直しても追従できる）。
   useEffect(() => {
     if (tabId === null) return;
@@ -41,7 +47,7 @@ export function App() {
   const start = useCallback(async () => {
     if (tabId === null) return;
     setNeedsApiKey(false);
-    setJob({ status: "loading" });
+    setJob(loadingState("prepare"));
 
     const result = await send({ type: "START", tabId });
     if (result.status === "error" && result.code === "NO_CONSENT") {
@@ -76,12 +82,7 @@ export function App() {
     <div className="panel">
       <h1>PageViz</h1>
 
-      {loading && (
-        <div className="loading" role="status">
-          <div className="spinner" />
-          <p>図解を生成しています…（目安: 10秒前後）</p>
-        </div>
-      )}
+      {job.status === "loading" && <GenerationProgress job={job} />}
 
       {job.status === "done" && (
         <>

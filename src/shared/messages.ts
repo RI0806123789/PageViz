@@ -11,11 +11,20 @@ export type ErrorCode =
   | "RENDER_FAILED"
   | "UNKNOWN";
 
+// 生成中の段階。ポップアップの円形プログレスバーが、この段階をもとに進み具合を示す。
+export type LoadingStage = "prepare" | "extract" | "generate" | "render";
+
 export type JobState =
   | { status: "idle" }
-  | { status: "loading" }
+  // startedAt: 処理全体の開始時刻 / stageStartedAt: 現在の段階の開始時刻（ともに Date.now()）
+  | { status: "loading"; stage: LoadingStage; startedAt: number; stageStartedAt: number }
   | { status: "done" }
   | { status: "error"; code: ErrorCode; message: string };
+
+// 生成中の状態を作る。段階が進むときは、全体の開始時刻を引き継ぐ。
+export function loadingState(stage: LoadingStage, startedAt: number = Date.now()): JobState {
+  return { status: "loading", stage, startedAt, stageStartedAt: Date.now() };
+}
 
 // ポップアップ → サービスワーカー
 export type BackgroundRequest =

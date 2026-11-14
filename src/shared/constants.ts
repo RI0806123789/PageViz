@@ -10,6 +10,10 @@ export const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta
 // 長文では超えうるため、失敗とみなすまでの上限は余裕を持たせる。
 export const API_TIMEOUT_MS = 60_000;
 
+// 「処理中」のまま、これだけ時間が経った状態は、止まったものとみなして無視する。
+// （API のタイムアウト + 抽出・表示の余裕。サービスワーカーが途中で止まった場合の保険）
+export const STALE_JOB_MS = API_TIMEOUT_MS + 60_000;
+
 // Gemini へ送る本文の最大文字数。超えた分は切り捨てる。
 export const MAX_PAGE_CHARS = 60_000;
 

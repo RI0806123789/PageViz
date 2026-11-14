@@ -61,9 +61,11 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   // Gemini API の呼び出しをサービスワーカー内で差し替える
   await sw.evaluate((html) => {
     self.__mode = "ok";
+    self.__delay = 0; // 応答までの遅延（ミリ秒）。段階の遷移を観測するために使う
     self.__calls = [];
     self.fetch = async (url, init) => {
       self.__calls.push({ url: String(url), headers: init.headers, body: init.body });
+      if (self.__delay) await new Promise((resolve) => setTimeout(resolve, self.__delay));
       if (self.__mode === "403") return new Response(JSON.stringify({ error: { message: "bad" } }), { status: 403 });
       return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "```html\n" + html + "\n```" }] }, finishReason: "STOP" }] }));
     };
@@ -122,6 +124,35 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   await page.waitForTimeout(500);
   check("ページ上のボタンで閉じられる", !(await page.evaluate(() => !!document.getElementById("pageviz-root"))));
   check("閉じた後、状態が idle に戻る", (await jobState(tabId)).status === "idle");
+
+  // ---------- H. 段階の遷移（円形プログレスバーの元になる状態）----------
+  await sw.evaluate(() => {
+    self.__delay = 700;
+    self.__stages = [];
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "session") return;
+      for (const [key, change] of Object.entries(changes)) {
+        if (!key.startsWith("job:")) continue;
+        const v = change.newValue;
+        self.__stages.push(v?.status === "loading" ? { stage: v.stage, startedAt: v.startedAt, stageStartedAt: v.stageStartedAt } : { stage: v?.status ?? "idle" });
+      }
+    });
+  });
+  const staged = await send({ type: "START", tabId });
+  const trail = await sw.evaluate(() => self.__stages);
+  check("段階が prepare → extract → generate → render → done の順に進む",
+    staged.status === "done" && JSON.stringify(trail.map((s) => s.stage)) === JSON.stringify(["prepare", "extract", "generate", "render", "done"]),
+    JSON.stringify(trail.map((s) => s.stage)));
+  const loadings = trail.filter((s) => s.startedAt !== undefined);
+  check("全体の開始時刻は段階をまたいで引き継がれる", new Set(loadings.map((s) => s.startedAt)).size === 1);
+  check("段階の開始時刻は後の段階ほど新しい", loadings.every((s, i) => i === 0 || s.stageStartedAt >= loadings[i - 1].stageStartedAt));
+  const generating = loadings.find((s) => s.stage === "generate");
+  const rendering = loadings.find((s) => s.stage === "render");
+  check("生成の段階は、API の遅延（700ms）以上続く", rendering.stageStartedAt - generating.stageStartedAt >= 650,
+    `${rendering.stageStartedAt - generating.stageStartedAt}ms`);
+  await sw.evaluate(() => { self.__delay = 0; });
+  await send({ type: "RESTORE", tabId });
+  await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).catch(() => {});
 
   // ---------- B. API エラー ----------
   await sw.evaluate(() => { self.__mode = "403"; });
