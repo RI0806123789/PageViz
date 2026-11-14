@@ -16,7 +16,8 @@ Node.js は `^20.19.0 || >=22.12.0`（Vite 8 の要件）。
 ```
 npm install
 npm run build        # dist/ に出力。chrome://extensions で「パッケージ化されていない拡張機能を読み込む」→ dist/
-npm run dev          # ウォッチビルド（変更後、chrome://extensions で拡張機能を再読み込み）
+npm run dev          # ウォッチビルド（変更後、chrome://extensions で拡張機能を再読み込み）。.env のキーを埋め込む
+npm run build:dev    # 1 回だけの開発ビルド。.env のキーを埋め込む（dist/ は配布しない）
 npm run typecheck    # tsc --noEmit
 npm test             # vitest（jsdom）
 npx vitest run src/content/extract.test.ts        # 単一ファイル
@@ -51,6 +52,16 @@ lint は未導入。
 **処理状態**はタブごとに `chrome.storage.session`（キー `job:<tabId>`）に置く。ポップアップは `storage.onChanged` で購読するので、閉じて開き直しても追従する。サービスワーカーはタブのクローズ・ページ遷移（`status: "loading"`）で状態を捨てる。`NO_CONSENT` / `NO_API_KEY` は状態として残さず（前回のエラーも消して）、応答でだけ返す。
 
 **上書き表示の方式**: 元のページには手を加えず、全画面のオーバーレイ（closed Shadow DOM 内の iframe）を重ねる。解除はオーバーレイを外すだけなので、元の表示は必ず復元できる。AI が生成した HTML/JS は `viewer.html`（マニフェストの `sandbox.pages`）の中で実行する。この文書は不透明 origin で、拡張機能 API にも外部ネットワークにも届かない（sandbox CSP の `default-src 'none'`）。コンテンツスクリプトとは `postMessage`（`VIEWER_READY` → `VIEWER_RENDER`）で連携する。
+
+## API キーと .env（開発用）
+
+開発中に API キーを毎回設定画面へ貼らなくて済むよう、`.env` を使える。ひな形は `.env.example`（コミットする）、`.env` 本体は `.gitignore` 済みで、コミットしない。
+
+- 使えるのは **開発ビルド**（`npm run dev` / `npm run build:dev`）だけ。`scripts/build.mjs` が `GEMINI_API_KEY` を `dist/background.js` に埋め込み、`src/background/dev-key.ts` が `onInstalled`（インストール・更新・再読み込み）で、**保存済みのキーが空のときに限り** `storage.local` へ書き込む。利用者が設定したキーは上書きしない。
+- **配布用ビルド**（`npm run build`）はキーを埋め込まない。さらに、`.env` と OS 環境変数 `GEMINI_API_KEY` の値が `dist/` に含まれていたら、ビルドを失敗させる。
+- **読むのは `.env` のファイルだけ**。OS の環境変数に同名のキー（他の用途のもの）があっても、拡張機能には埋め込まない。読み込み先は `--env-file=<パス>` で変えられる（検証用）。
+- `.env` は秘密情報なので、内容を読んだり出力したりしない。値の有無は、ファイルのサイズなどのメタデータか、文字数だけで確認する。
+- 設計書の「開発者のキーを拡張機能やリポジトリに含めない（BYOK）」は、配布物に対する制約。`.env` は開発者本人のローカルでの利便のためで、配布してはならない。
 
 ## 守るべき制約
 

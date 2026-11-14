@@ -1,7 +1,13 @@
 // サービスワーカー。全体の処理を制御し、Gemini API との通信を担当する。
 import type { BackgroundRequest, ContentEvent } from "../shared/messages";
 import { getJobState, setJobState } from "../shared/storage";
+import { seedDevApiKey } from "./dev-key";
 import { restoreJob, startJob } from "./jobs";
+
+// インストール・更新・再読み込みのとき（開発ビルドでのみ API キーを初期化する）
+chrome.runtime.onInstalled.addListener(() => {
+  void seedDevApiKey();
+});
 
 chrome.runtime.onMessage.addListener(
   (message: BackgroundRequest | ContentEvent, sender, sendResponse) => {
