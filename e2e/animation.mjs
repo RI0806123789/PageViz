@@ -21,6 +21,7 @@ fs.writeFileSync(manifestPath, JSON.stringify(manifest));
 const ORIGINAL = [255, 228, 181];
 const ARTIFACT = [11, 61, 145];
 const REVEAL_MS = 1400;
+const CONCEAL_MS = 1000;
 
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title>
 <style>html,body{margin:0;background:#ffe4b5;height:3000px}</style></head><body>
@@ -132,10 +133,38 @@ try {
       `上=${await top(page)} 下=${await bottom(page)}`);
     check("完了後もオーバーレイは残っている", await page.evaluate(() => !!document.getElementById("pageviz-root")));
 
-    // 解除すると元のページに戻る
+    // ---- 解除: 表示の逆向き（結果を下から上へ引き戻し、元のページが下から現れる）----
+    ids.length = 0;
     await send({ type: "RESTORE", tabId });
-    await page.waitForTimeout(200);
-    check("解除すると元のページに戻る", near(await top(page), ORIGINAL) && near(await bottom(page), ORIGINAL));
+    for (let i = 0; i < 40 && ids.length < 2; i++) await page.waitForTimeout(50);
+    check("解除で 2 つのアニメーション（引き戻しと筆）が始まる", ids.length === 2, `検出数: ${ids.length}`);
+
+    await cdp.send("Animation.setPaused", { animations: ids, paused: true });
+    await at(0);
+    check("解除の開始直後: 全面が結果のまま", near(await top(page), ARTIFACT) && near(await bottom(page), ARTIFACT),
+      `上=${await top(page)} 下=${await bottom(page)}`);
+
+    await at(CONCEAL_MS * 0.5);
+    const closeTop = await top(page);
+    const closeBottom = await bottom(page);
+    check("解除の途中: 上はまだ結果、下は元のページが現れている（下から上へ引き戻される）",
+      near(closeTop, ARTIFACT) && near(closeBottom, ORIGINAL), `上=${closeTop} 下=${closeBottom}`);
+    await page.screenshot({ path: path.join(os.tmpdir(), "pageviz-anim-conceal-mid.png") });
+
+    await at(CONCEAL_MS * 0.25);
+    const closeEarly = await pixel(page, 640, 400);
+    check("解除の序盤: 画面の中ほどはまだ結果（上ほど長く残る）", near(closeEarly, ARTIFACT), `中央=${closeEarly}`);
+
+    // 終わる直前まで進めてから再生を再開し、最後に取り除かれることを確かめる
+    await at(CONCEAL_MS - 60);
+    await cdp.send("Animation.setPaused", { animations: ids, paused: false });
+    const gone = await page
+      .waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 3000 })
+      .then(() => true, () => false);
+    check("解除の完了: オーバーレイが取り除かれる", gone);
+    check("解除の完了: 元のページに戻る", near(await top(page), ORIGINAL) && near(await bottom(page), ORIGINAL),
+      `上=${await top(page)} 下=${await bottom(page)}`);
+    check("解除の完了: スクロール固定が解除される", (await page.evaluate(() => document.documentElement.style.overflow)) === "");
     await page.close();
   }
 
@@ -155,14 +184,57 @@ try {
     await page.close();
   }
 
-  // ---------- C. アニメーション中に「元の表示に戻す」 ----------
+  // ---------- C. 表示アニメーションの途中で「元の表示に戻す」 ----------
+  {
+    const { page, tabId } = await openArticle("no-preference");
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Animation.enable");
+    let started = 0;
+    cdp.on("Animation.animationStarted", () => (started += 1));
+
+    await send({ type: "START", tabId });
+    await page.waitForTimeout(500); // 表示アニメーションの途中（1400ms のうち 500ms）
+    const before = started;
+    await send({ type: "RESTORE", tabId });
+    await page.waitForTimeout(300);
+    check("途中の解除は、新しいアニメーションを作らず、その位置から逆再生する", started === before, `新規: ${started - before} 件`);
+
+    const gone = await page
+      .waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: REVEAL_MS + 1000 })
+      .then(() => true, () => false);
+    check("途中で解除しても、最後に取り除かれる（残骸が出ない）", gone);
+    check("途中で解除しても、元のページに戻る", near(await pixel(page, 640, 400), ORIGINAL) && near(await pixel(page, 640, 100), ORIGINAL));
+    check("途中で解除しても、スクロール固定が解除される", (await page.evaluate(() => document.documentElement.style.overflow)) === "");
+    await page.close();
+  }
+
+  // ---------- D. 「視覚効果を減らす」設定での解除 ----------
+  {
+    const { page, tabId } = await openArticle("reduce");
+    await send({ type: "START", tabId });
+    await page.waitForTimeout(300);
+    await send({ type: "RESTORE", tabId });
+    await page.waitForTimeout(150);
+    check("視覚効果を減らす設定: 解除もすぐに元のページへ戻る",
+      !(await page.evaluate(() => !!document.getElementById("pageviz-root"))) && near(await pixel(page, 640, 400), ORIGINAL));
+    await page.close();
+  }
+
+  // ---------- E. 解除の途中で、もう一度「ページを図解する」 ----------
   {
     const { page, tabId } = await openArticle("no-preference");
     await send({ type: "START", tabId });
+    await page.waitForTimeout(REVEAL_MS + 200);
     await send({ type: "RESTORE", tabId });
-    await page.waitForTimeout(REVEAL_MS + 300);
-    check("アニメーション中に解除しても、元のページのまま（残骸が出ない）",
-      !(await page.evaluate(() => !!document.getElementById("pageviz-root"))) && near(await pixel(page, 640, 400), ORIGINAL));
+    await page.waitForTimeout(250); // 解除アニメーションの途中
+    const again = await send({ type: "START", tabId });
+    check("解除の途中で再実行しても done になる", again.status === "done", JSON.stringify(again));
+    await page.waitForTimeout(REVEAL_MS + 500);
+    const hosts = await page.evaluate(() => document.querySelectorAll("#pageviz-root").length);
+    check("解除の途中で再実行しても、オーバーレイは 1 つだけ（二重に残らない）", hosts === 1, `個数: ${hosts}`);
+    check("再実行の結果が全面に表示される", near(await pixel(page, 640, 100), ARTIFACT) && near(await pixel(page, 640, 700), ARTIFACT));
+    await send({ type: "RESTORE", tabId });
+    await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 3000 }).catch(() => {});
     await page.close();
   }
 } finally {

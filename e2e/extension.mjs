@@ -114,15 +114,17 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   // 復元
   const restored = await send({ type: "RESTORE", tabId });
   check("RESTORE が idle を返す", restored.status === "idle");
-  check("オーバーレイが除去された", !(await page.evaluate(() => !!document.getElementById("pageviz-root"))));
+  // 解除は、逆向きの演出（下から上へ引き戻す）をしてから取り除くので、消えるのを待つ。
+  const overlayGone = () =>
+    page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).then(() => true, () => false);
+  check("オーバーレイが除去された", await overlayGone());
   check("スクロール固定が解除された", (await page.evaluate(() => document.documentElement.style.overflow)) === "");
 
   // ---------- F. ページ上の「元の表示に戻す」ボタン ----------
   await send({ type: "START", tabId });
   const vp = page.viewportSize();
   await page.mouse.click(vp.width - 60, 28);
-  await page.waitForTimeout(500);
-  check("ページ上のボタンで閉じられる", !(await page.evaluate(() => !!document.getElementById("pageviz-root"))));
+  check("ページ上のボタンで閉じられる", await overlayGone());
   check("閉じた後、状態が idle に戻る", (await jobState(tabId)).status === "idle");
 
   // ---------- H. 段階の遷移（円形プログレスバーの元になる状態）----------

@@ -25,7 +25,8 @@ async function handle(request: ContentRequest): Promise<ContentResponse> {
       await showOverlay(request.html, notifyOverlayClosed);
       return { ok: true };
     case "RESTORE":
-      if (isOverlayShown()) hideOverlay();
+      // ユーザー操作による解除なので、結果を下から上へ引き戻す演出をつける。
+      if (isOverlayShown()) hideOverlay(true);
       return { ok: true };
   }
 }
