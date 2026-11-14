@@ -6,7 +6,15 @@ PageViz は、閲覧中のウェブページを Gemini API で図・表中心の
 
 ## 作業ルール
 
-- **`git push` は自分の判断でしない。** ユーザーが「作業完了を宣言します」と送信したときだけ push する。それまでは commit まで（PR の作成も同様に保留）。
+- **`git push` は自分の判断でしない。** ユーザーが「作業完了を宣言します」と送信したときだけ、**下のプライバシーチェックを行ってから** push する。それまでは commit まで（PR の作成も同様に保留）。
+- **プライバシーチェック**（宣言を受けたら、push の前に必ず行う。個人情報の確認と、プレースホルダへの変換）:
+  1. **範囲は、push される内容すべて**: 追跡ファイル、**履歴の全差分**（ファイルから消しても、履歴には残る）、commit の作者・コミッター・メッセージ、ブランチ名、リモートの URL、未追跡のファイル名。
+  2. `npm run privacy`（`scripts/privacy-check.mjs`）で、汎用の検出（ユーザー名つきのパス、メールアドレス、電話番号、API キー・トークン、秘密鍵）を行う。**個人の語**（氏名・住所・学籍番号・家族の情報・アカウント名など）は、ユーザーの設定（`~/.claude/CLAUDE.md` など）から一覧を作り、**リポジトリの外**（一時フォルダ）のファイルに置いて、`npm run privacy -- --terms <ファイル>` で渡す。この一覧を、リポジトリや commit に入れない。
+  3. 見つけた値は、報告でもそのまま書かず、伏せる（場所・分類・件数だけを示す）。
+  4. **変換**: ユーザー名つきのパス → `<USER>`（例: `C:\Users\<USER>\...`）、メール → `user@example.com`、氏名 → `<NAME>`、電話番号 → `<PHONE>`、住所 → `<ADDRESS>`。API キー・トークンは、削除し、無効化（再発行）を促す。
+  5. **履歴に残っている場合は、ファイルを直すだけでは消えない。** push 前なら、ローカルの未 push の履歴を書き換えて消す。ただし、commit のハッシュが変わり、作業用の複数のチェックアウトにも影響するため、**書き換えの前に、ユーザーに確認する**。
+  6. 変換した後、もう一度チェックして **0 件**を確かめ、結果（件数・分類・場所）を報告してから push する。0 件にならなければ、push しない。
+  - 個人を特定しないアドレス（`noreply@anthropic.com`、GitHub の `users.noreply.github.com`、`example.com`）は、検出しない。プレースホルダ（`<USER>` など）も、検出しない。
 - `main` へ直接 push / merge しない。作業はブランチで行う。
 
 ## コマンド
@@ -23,6 +31,7 @@ npm test             # vitest（jsdom）
 npx vitest run src/content/extract.test.ts        # 単一ファイル
 npx vitest run -t "タイムアウトすると TIMEOUT"     # テスト名で絞り込み
 npm run e2e          # 実 Chromium で検証（要: npm run build と npx playwright install chromium）
+npm run privacy      # プライバシーチェック（読み取り専用。個人情報・秘密情報の検出。詳しくは「作業ルール」）
 npm run icons        # assets/icon.svg から public/icons/icon-*.png を作り直す（要: npx playwright install chromium）
 ```
 
