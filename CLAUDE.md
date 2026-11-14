@@ -2,9 +2,16 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-PageViz は、閲覧中のウェブページを Gemini API で図・表中心の HTML に変換し、ページ上に上書き表示する Chrome 拡張機能（Manifest V3、デスクトップ版 Chrome のみ）。React + TypeScript + Vite。
+PageViz は、閲覧中のウェブページを Gemini API で図・表中心の HTML に変換し、ページ上に上書き表示する Chrome 拡張機能（Manifest V3、デスクトップ版 Chrome のみ）。React + TypeScript + Vite。利用者向けの説明は `README.md`。
+
+## 作業ルール
+
+- **`git push` は自分の判断でしない。** ユーザーが「作業完了を宣言します」と送信したときだけ push する。それまでは commit まで（PR の作成も同様に保留）。
+- `main` へ直接 push / merge しない。作業はブランチで行う。
 
 ## コマンド
+
+Node.js は `^20.19.0 || >=22.12.0`（Vite 8 の要件）。
 
 ```
 npm install
@@ -19,12 +26,17 @@ npm run e2e          # 実 Chromium で検証（要: npm run build と npx playw
 
 lint は未導入。
 
+## テストの方針
+
+- 単体テスト（`src/**/*.test.ts`、ソースと同じ場所）: `chrome.*` に触れない純粋なロジック（本文抽出、Gemini 応答の解釈、URL 判定）。
+- `chrome.*` を使う部分（メッセージ連携、オーバーレイ、ストレージ、UI）は E2E で確認する。`e2e/extension.mjs` は処理の流れとエラー経路、`e2e/ui.mjs` はポップアップと設定画面。どちらも `dist/` を読み込むので、先にビルドすること。テスト用サーバーはポート 5188 を使う。
+
 ## ビルドの仕組み
 
-`scripts/build.mjs` が Vite の JS API を 5 回呼ぶ。`vite.config.ts` は存在しない（vitest 用は `vitest.config.ts`）。
+`scripts/build.mjs` が Vite の JS API を 4 回呼ぶ。`vite.config.ts` は存在しない（vitest 用は `vitest.config.ts`）。
 
-- popup / options（React）: 通常のマルチ HTML ビルド。`public/`（`manifest.json`・`viewer.html`）もここで `dist/` にコピーされる。
-- background / content / viewer: それぞれ **単一ファイルの IIFE**（`src/<name>/index.ts` → `dist/<name>.js`）。コンテンツスクリプトは ES モジュールとして読み込めず、`chrome.scripting.executeScript({ files: ["content.js"] })` で注入されるため。import は束ねられるので、共有コードは `src/shared/` に置いてよい。
+- popup / options（React）: 通常のマルチ HTML ビルド（1 回）。`public/`（`manifest.json`・`viewer.html`）もここで `dist/` にコピーされる。
+- background / content / viewer: それぞれ **単一ファイルの IIFE**（3 回。`src/<name>/index.ts` → `dist/<name>.js`）。コンテンツスクリプトは ES モジュールとして読み込めず、`chrome.scripting.executeScript({ files: ["content.js"] })` で注入されるため。import は束ねられるので、共有コードは `src/shared/` に置いてよい。
 
 ## アーキテクチャ
 
@@ -34,9 +46,9 @@ lint は未導入。
 2. **サービスワーカー**（`src/background`）: `jobs.ts` の `startJob` が全体を制御する。同意・キー確認 → URL 検証 → `content.js` 注入 → `EXTRACT` → `gemini.ts` で生成 → `RENDER`。Gemini との通信はここだけ。
 3. **コンテンツスクリプト**（`src/content`）: `extract.ts`（本文抽出）と `overlay.ts`（表示・解除）。リスナーは `window.__pagevizLoaded` で重複登録を防ぐ。
 
-メッセージ型は `src/shared/messages.ts` が唯一の定義。
+メッセージ型は `src/shared/messages.ts` が唯一の定義。設定画面（`src/options`）はサービスワーカーを介さず、`src/shared/storage.ts` で直接 `storage.local` を読み書きする。
 
-**処理状態**はタブごとに `chrome.storage.session`（キー `job:<tabId>`）に置く。ポップアップは `storage.onChanged` で購読するので、閉じて開き直しても追従する。サービスワーカーはタブのクローズ・ページ遷移（`status: "loading"`）で状態を捨てる。`NO_CONSENT` / `NO_API_KEY` は状態として残さず、応答でだけ返す。
+**処理状態**はタブごとに `chrome.storage.session`（キー `job:<tabId>`）に置く。ポップアップは `storage.onChanged` で購読するので、閉じて開き直しても追従する。サービスワーカーはタブのクローズ・ページ遷移（`status: "loading"`）で状態を捨てる。`NO_CONSENT` / `NO_API_KEY` は状態として残さず（前回のエラーも消して）、応答でだけ返す。
 
 **上書き表示の方式**: 元のページには手を加えず、全画面のオーバーレイ（closed Shadow DOM 内の iframe）を重ねる。解除はオーバーレイを外すだけなので、元の表示は必ず復元できる。AI が生成した HTML/JS は `viewer.html`（マニフェストの `sandbox.pages`）の中で実行する。この文書は不透明 origin で、拡張機能 API にも外部ネットワークにも届かない（sandbox CSP の `default-src 'none'`）。コンテンツスクリプトとは `postMessage`（`VIEWER_READY` → `VIEWER_RENDER`）で連携する。
 
@@ -62,7 +74,11 @@ lint は未導入。
 - 実行ボタン名は仮（`ACTION_LABEL`）。設計書では空欄だった。
 - アイコン、プライバシーポリシー、利用規約（Chrome ウェブストア配布の要件）。
 - 生成結果のコピー・保存・再生成。
+- 本文は 6 万字（`MAX_PAGE_CHARS`）を超えると後半を切り捨てる。長文の分割処理は未検討。
 
-## リポジトリの置き場所
+## 開発環境の注意（Windows / Google Drive）
 
-`C:\Users\<USER>\Documents\` 配下には置かない。Google Drive の同期が `.git` 内のファイルをハードリンク化し、Claude Code の worktree 作成が「`.git` の外へ書き込める恐れがある」として失敗するため。作業用のクローンは `C:\Users\<USER>\GitHub\PageViz` にある。
+`C:\Users\<USER>\Documents\` は Google Drive が同期しており、`.git` 内のファイルが Drive のアップロード用一時ファイルとハードリンクされる。その影響は次のとおり。
+
+- Claude Code の `EnterWorktree` が「`.git` の外へ書き込める恐れがある」として失敗し、背景ジョブの編集が隔離ガードに拒否される。worktree が要る作業は、Drive 同期外のクローン（`C:\Users\<USER>\GitHub\PageViz`）で行い、できた commit を `git fetch <そのパス> <ブランチ>:<ブランチ>` で `Documents` 側へ取り込む。
+- `Documents` 側で `npm install` / `npm run build` を実行すると、`node_modules` と `dist` が Drive に同期される。
