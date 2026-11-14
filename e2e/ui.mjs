@@ -51,25 +51,109 @@ try {
   const consent = await sw.evaluate(async () => (await chrome.storage.local.get("consent")).consent);
   ok("同意がストレージに保存される", consent?.version === 1);
 
-  // ---- 設定画面 ----
+  // ---- 設定画面: 認証 → 使えるモデルのプルダウン ----
+  // Google の models.list だけを差し替える。キーが "good-key" のときだけ成功し、それ以外は
+  // 実際の Google の応答（ダミーのキーで確認したもの）と同じ形の 400 を返す。
+  const MODEL_LIST = {
+    models: [
+      { name: "models/gemini-flash-latest", displayName: "Gemini Flash Latest", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/gemini-3.5-flash", displayName: "Gemini 3.5 Flash", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/gemini-3.1-flash-lite", displayName: "Gemini 3.1 Flash-Lite", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/gemini-embedding-001", displayName: "Embedding", supportedGenerationMethods: ["embedContent"] },
+      { name: "models/gemini-2.5-flash-preview-tts", displayName: "TTS", supportedGenerationMethods: ["generateContent"] },
+    ],
+  };
+  const CORS = { "access-control-allow-origin": "*" };
+  let listCalls = 0;
+  let keyLeakedInUrl = false;
+  await context.route("https://generativelanguage.googleapis.com/**", async (route) => {
+    listCalls += 1;
+    const request = route.request();
+    const key = request.headers()["x-goog-api-key"];
+    if (key && request.url().includes(key)) keyLeakedInUrl = true;
+    if (key === "good-key") {
+      return route.fulfill({ status: 200, contentType: "application/json", headers: CORS, body: JSON.stringify(MODEL_LIST) });
+    }
+    const invalid = { error: { code: 400, message: "API key not valid. Please pass a valid API key.", status: "INVALID_ARGUMENT", details: [{ reason: "API_KEY_INVALID" }] } };
+    return route.fulfill({ status: 400, contentType: "application/json", headers: CORS, body: JSON.stringify(invalid) });
+  });
+
   const options = await context.newPage();
-  await options.setViewportSize({ width: 720, height: 640 });
+  await options.setViewportSize({ width: 720, height: 760 });
   options.on("pageerror", (e) => errors.push(String(e)));
   await options.goto(`chrome-extension://${id}/options.html`);
-  await options.getByLabel("Gemini API キー").fill("secret-test-key");
-  await options.getByLabel("モデル名").fill("gemini-test-model");
+  const keyInput = options.getByLabel("Gemini API キー");
+  const modelSelect = options.getByLabel("モデル");
+  const optionTexts = () => modelSelect.locator("option").allInnerTexts();
+  const stored = () => sw.evaluate(() => chrome.storage.local.get(["apiKey", "settings"]));
+
+  ok("認証前: モデルの選択は無効で、「未確認」と分かる", (await modelSelect.isDisabled()) && (await optionTexts()).join().includes("未確認"));
+
+  // 無効なキー: 理由つきのエラーになり、キーは保存されない
+  await keyInput.fill("bad-key");
+  await options.getByRole("button", { name: "認証してモデルを取得" }).click();
+  await options.getByText("API キーが無効です").waitFor();
+  const errorText = await options.locator(".notice.error").innerText();
+  ok("無効なキー: 原因（API_KEY_INVALID）つきのエラーを表示する", errorText.includes("API_KEY_INVALID") && errorText.includes("HTTP 400"), errorText.slice(0, 60));
+  ok("無効なキー: キーは保存されない", (await stored()).apiKey === undefined);
+  ok("無効なキー: モデルの選択は無効のまま", await modelSelect.isDisabled());
+
+  // 有効なキー: 認証でき、使えるモデルだけがプルダウンに出る
+  await keyInput.fill("good-key");
+  await options.getByRole("button", { name: "認証してモデルを取得" }).click();
+  await options.getByText("認証しました。使えるモデルは 3 個です。").waitFor();
+  const texts = await optionTexts();
+  ok("認証後: 使えるモデルがプルダウンに出る（3 個）", texts.length === 3, texts.join(" | "));
+  ok("認証後: 図解に向かないモデル（embedding・TTS）は出ない", !texts.join().match(/embedding|tts/i));
+  ok("認証後: モデルを選べる", await modelSelect.isEnabled());
+  ok("認証後: 既定は gemini-flash-latest が選ばれる", (await modelSelect.inputValue()) === "gemini-flash-latest");
+  ok("認証後: 認証できたキーが保存される", (await stored()).apiKey === "good-key");
+  ok("認証後: 入力欄が空になり、キーが画面に残らない", (await keyInput.inputValue()) === "");
+  ok("API キーは URL に載らない（ヘッダーで送る）", !keyLeakedInUrl);
+
+  // 選んで保存
+  await modelSelect.selectOption("gemini-3.1-flash-lite");
   await options.getByRole("button", { name: "保存", exact: true }).click();
   await options.getByText("保存しました。").waitFor();
   await options.screenshot({ path: `${OUT}/options.png` });
-  const saved = await sw.evaluate(() => chrome.storage.local.get(["apiKey", "settings"]));
-  ok("API キーとモデルが storage.local に保存される", saved.apiKey === "secret-test-key" && saved.settings?.model === "gemini-test-model");
-  ok("保存後は入力欄が空になりキーが画面に残らない", (await options.getByLabel("Gemini API キー").inputValue()) === "");
+  ok("選んだモデルが storage.local に保存される", (await stored()).settings?.model === "gemini-3.1-flash-lite");
   const syncKeys = await sw.evaluate(() => chrome.storage.sync.get(null));
   ok("API キーは storage.sync に入らない", Object.keys(syncKeys).length === 0);
 
+  // 開き直すと、保存済みのキーで自動的に一覧を取得し、保存したモデルが選ばれている
+  const callsBefore = listCalls;
+  await options.reload();
+  await options.getByText("使えるモデルは 3 個です。").waitFor();
+  ok("開き直し: 保存済みのキーで、自動的に一覧を取得する", listCalls > callsBefore);
+  ok("開き直し: 保存したモデルが選ばれている", (await modelSelect.inputValue()) === "gemini-3.1-flash-lite");
+
+  // 保存済みのモデルが、このキーで使えない（一覧にない）場合: 勝手に差し替えず、警告する
+  // （例: 「gemini-」を付け忘れたモデル名）
+  await sw.evaluate(() => chrome.storage.local.set({ settings: { model: "3.1-flash-lite" } }));
+  await options.reload();
+  await options.getByText("一覧にありません。下の一覧から選び直して").waitFor();
+  ok("一覧にないモデル: 警告を表示する", await options.locator(".notice.warn").isVisible());
+  ok("一覧にないモデル: 勝手に別のモデルへ差し替えない", (await modelSelect.inputValue()) === "3.1-flash-lite");
+  ok("一覧にないモデル: 「一覧にありません」と分かる", (await optionTexts()).join().includes("3.1-flash-lite（一覧にありません）"));
+  await modelSelect.selectOption("gemini-3.5-flash");
+  await options.getByRole("button", { name: "保存", exact: true }).click();
+  await options.getByText("保存しました。").waitFor();
+  ok("選び直して保存できる", (await stored()).settings?.model === "gemini-3.5-flash");
+
+  // 無効なキーを入力して「保存」: 認証に失敗したら、何も保存しない
+  await keyInput.fill("bad-key");
+  await modelSelect.selectOption("gemini-3.1-flash-lite");
+  await options.getByRole("button", { name: "保存", exact: true }).click();
+  await options.getByText("API キーが無効です").waitFor();
+  const afterBad = await stored();
+  ok("無効なキーで保存: 保存済みのキーを壊さない", afterBad.apiKey === "good-key");
+  ok("無効なキーで保存: モデルも保存しない", afterBad.settings?.model === "gemini-3.5-flash");
+  await keyInput.fill("");
+
   await options.getByRole("button", { name: "保存済みの API キーを削除" }).click();
   await options.getByText("API キーを削除しました。").waitFor();
-  ok("API キーを削除できる", (await sw.evaluate(() => chrome.storage.local.get("apiKey"))).apiKey === undefined);
+  ok("API キーを削除できる", (await stored()).apiKey === undefined);
+  ok("API キーを削除すると、モデルの選択は無効に戻る", await modelSelect.isDisabled());
   await options.getByRole("button", { name: "同意を取り消す" }).click();
   ok("同意を取り消せる", (await sw.evaluate(() => chrome.storage.local.get("consent"))).consent === undefined);
 

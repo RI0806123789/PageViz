@@ -1,9 +1,10 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { DEFAULT_MODEL } from "../shared/constants";
+import { type ModelInfo, ModelListError, listModels, pickDefaultModel } from "../shared/models";
 import {
   clearApiKey,
   getApiKey,
-  getSettings,
+  getSavedModel,
   hasConsent,
   revokeConsent,
   saveSettings,
@@ -11,44 +12,129 @@ import {
 } from "../shared/storage";
 import { Header } from "../ui/Header";
 
-export function Options() {
-  const [hasKey, setHasKey] = useState(false);
-  const [keyInput, setKeyInput] = useState("");
-  const [model, setModel] = useState(DEFAULT_MODEL);
-  const [consented, setConsented] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+interface Notice {
+  kind: "ok" | "warn" | "error";
+  text: string;
+}
 
+export function Options() {
+  // 保存済みの API キー（画面の中でだけ持つ。表示はしない）
+  const [apiKey, setApiKeyState] = useState<string | null>(null);
+  const [keyInput, setKeyInput] = useState("");
+  // 利用者が選んで保存したモデル。選んでいなければ null
+  const [savedModel, setSavedModel] = useState<string | null>(null);
+  const [selectedModel, setSelectedModel] = useState("");
+  // 認証して取得した、使えるモデルの一覧。未認証・失敗なら null
+  const [models, setModels] = useState<ModelInfo[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [consented, setConsented] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+
+  // 一覧を画面に反映する。保存済みのモデルがこのキーで使えない場合は、勝手に差し替えず、警告する。
+  const applyModels = (list: ModelInfo[], saved: string | null, authenticated: boolean) => {
+    setModels(list);
+    setSelectedModel(saved ?? pickDefaultModel(list, DEFAULT_MODEL) ?? "");
+    if (saved && !list.some((model) => model.id === saved)) {
+      setNotice({
+        kind: "warn",
+        text: `保存済みのモデル「${saved}」は、この API キーで使えるモデルの一覧にありません。下の一覧から選び直して、保存してください。`,
+      });
+    } else {
+      setNotice({
+        kind: "ok",
+        text: `${authenticated ? "認証しました。" : ""}使えるモデルは ${list.length} 個です。`,
+      });
+    }
+  };
+
+  const failWith = (error: unknown) => {
+    setModels(null);
+    setNotice({ kind: "error", text: error instanceof ModelListError ? error.message : String(error) });
+  };
+
+  // 開いたとき: 保存済みの API キーがあれば、使えるモデルの一覧を取得する。
   useEffect(() => {
     void (async () => {
-      setHasKey((await getApiKey()) !== null);
-      setModel((await getSettings()).model);
-      setConsented(await hasConsent());
+      const [key, saved, consent] = await Promise.all([getApiKey(), getSavedModel(), hasConsent()]);
+      setApiKeyState(key);
+      setSavedModel(saved);
+      setSelectedModel(saved ?? DEFAULT_MODEL);
+      setConsented(consent);
+      if (!key) return;
+
+      setLoading(true);
+      try {
+        applyModels(await listModels(key), saved, false);
+      } catch (error) {
+        failWith(error);
+      } finally {
+        setLoading(false);
+      }
     })();
   }, []);
 
+  /** 入力したキー（なければ保存済みのキー）で認証し、使えるモデルを取得する。成功したら true。 */
+  const authenticate = async (): Promise<boolean> => {
+    const typed = keyInput.trim();
+    const key = typed || apiKey;
+    if (!key) {
+      setNotice({ kind: "warn", text: "API キーを入力してください。" });
+      return false;
+    }
+
+    setLoading(true);
+    setNotice(null);
+    try {
+      const list = await listModels(key);
+      // 認証できたキーだけを保存する（無効なキーを保存しない）。
+      if (typed) {
+        await setApiKey(typed);
+        setApiKeyState(typed);
+        setKeyInput("");
+      }
+      applyModels(list, savedModel, true);
+      return true;
+    } catch (error) {
+      failWith(error);
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (keyInput.trim() !== "") {
-      await setApiKey(keyInput);
-      setKeyInput("");
-      setHasKey(true);
-    }
-    await saveSettings({ model: model.trim() || DEFAULT_MODEL });
-    setModel((await getSettings()).model);
-    setMessage("保存しました。");
+    // 新しいキーが入力されていれば、まず認証する（失敗したら、何も保存しない）。
+    if (keyInput.trim() && !(await authenticate())) return;
+
+    const model = selectedModel || DEFAULT_MODEL;
+    await saveSettings({ model });
+    setSavedModel(model);
+    setNotice({ kind: "ok", text: "保存しました。" });
   };
 
   const removeKey = async () => {
     await clearApiKey();
-    setHasKey(false);
-    setMessage("API キーを削除しました。");
+    setApiKeyState(null);
+    setModels(null);
+    setNotice({ kind: "ok", text: "API キーを削除しました。" });
   };
 
   const withdrawConsent = async () => {
     await revokeConsent();
     setConsented(false);
-    setMessage("同意を取り消しました。次回の実行時に再度確認します。");
+    setNotice({ kind: "ok", text: "同意を取り消しました。次回の実行時に再度確認します。" });
   };
+
+  // プルダウンの選択肢。保存済みのモデルが一覧にないときは、その旨を添えて残す。
+  const options: { id: string; label: string }[] = models ? [...models] : [];
+  if (models && selectedModel && !models.some((model) => model.id === selectedModel)) {
+    options.unshift({ id: selectedModel, label: `${selectedModel}（一覧にありません）` });
+  }
+  if (!models) {
+    const current = selectedModel || savedModel || DEFAULT_MODEL;
+    options.push({ id: current, label: `${current}（未確認）` });
+  }
 
   return (
     <div className="panel">
@@ -62,7 +148,7 @@ export function Options() {
               type="password"
               autoComplete="off"
               value={keyInput}
-              placeholder={hasKey ? "設定済み（新しく入力すると上書きします）" : "AIza..."}
+              placeholder={apiKey ? "設定済み（新しく入力すると上書きします）" : "AIza..."}
               onChange={(event) => setKeyInput(event.target.value)}
             />
             <span className="hint">
@@ -73,24 +159,47 @@ export function Options() {
               </a>
             </span>
           </label>
-          {hasKey && (
-            <button type="button" onClick={() => void removeKey()}>
-              保存済みの API キーを削除
+          <div className="row">
+            <button type="button" disabled={loading} onClick={() => void authenticate()}>
+              {loading ? "確認中…" : "認証してモデルを取得"}
             </button>
-          )}
+            {apiKey && (
+              <button type="button" onClick={() => void removeKey()}>
+                保存済みの API キーを削除
+              </button>
+            )}
+          </div>
         </section>
 
         <section className="card">
           <label>
-            モデル名
-            <input type="text" value={model} onChange={(event) => setModel(event.target.value)} />
+            モデル
+            <select
+              value={selectedModel}
+              disabled={!models || loading}
+              onChange={(event) => setSelectedModel(event.target.value)}
+            >
+              {options.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
             <span className="hint">
-              既定は {DEFAULT_MODEL}。応答が遅い・エラーになる場合は、利用可能なモデル名に変更してください。
+              {models
+                ? "この API キーで使えるモデルです。応答の速さを重視するなら、flash や flash-lite がおすすめです。"
+                : "API キーを認証すると、使えるモデルが一覧に表示され、選べるようになります。"}
             </span>
           </label>
         </section>
 
-        <button type="submit" className="primary">
+        {notice && (
+          <p className={`notice ${notice.kind}`} role="status">
+            {notice.text}
+          </p>
+        )}
+
+        <button type="submit" className="primary" disabled={loading}>
           保存
         </button>
       </form>
@@ -104,12 +213,6 @@ export function Options() {
           </button>
         )}
       </section>
-
-      {message && (
-        <p className="notice ok" role="status">
-          {message}
-        </p>
-      )}
     </div>
   );
 }

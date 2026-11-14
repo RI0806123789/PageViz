@@ -1,5 +1,6 @@
 // Gemini API（generateContent）の呼び出し。API キーは URL に載せずヘッダーで送る。
 import { API_TIMEOUT_MS, GEMINI_ENDPOINT } from "../shared/constants";
+import { describeApiError, parseApiError } from "../shared/geminiError";
 import type { ErrorCode, ExtractedPage } from "../shared/messages";
 import { SYSTEM_INSTRUCTION, buildUserText } from "./prompt";
 
@@ -59,20 +60,6 @@ export function parseGeminiResponse(body: GeminiResponseBody): string {
   return html;
 }
 
-function describeHttpError(status: number, apiMessage: string | undefined): string {
-  if (status === 400 || status === 401 || status === 403) {
-    return "API キーが無効か、このモデルを使う権限がありません。設定で API キーとモデル名を確認してください。";
-  }
-  if (status === 404) {
-    return "指定したモデルが見つかりません。設定でモデル名を確認してください。";
-  }
-  if (status === 429) {
-    return "API の利用上限に達しました。しばらく待ってからやり直してください。";
-  }
-  const detail = apiMessage ? `: ${apiMessage}` : "";
-  return `Gemini API がエラーを返しました（HTTP ${status}${detail}）。`;
-}
-
 export interface GenerateOptions {
   apiKey: string;
   model: string;
@@ -104,7 +91,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<string
 
     const body = (await response.json().catch(() => ({}))) as GeminiResponseBody;
     if (!response.ok) {
-      throw new GeminiError("API_ERROR", describeHttpError(response.status, body.error?.message));
+      throw new GeminiError("API_ERROR", describeApiError(parseApiError(response.status, body), [apiKey]));
     }
     return parseGeminiResponse(body);
   } catch (error) {

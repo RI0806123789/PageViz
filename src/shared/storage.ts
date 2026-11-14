@@ -52,6 +52,14 @@ export async function getSettings(): Promise<Settings> {
   return { model: model ? model : DEFAULT_MODEL };
 }
 
+// 利用者が明示的に選んで保存したモデル。まだ選んでいなければ null（既定値は含めない）。
+export async function getSavedModel(): Promise<string | null> {
+  const stored = await chrome.storage.local.get(KEY_SETTINGS);
+  const settings = stored[KEY_SETTINGS] as Partial<Settings> | undefined;
+  const model = settings?.model?.trim();
+  return model ? model : null;
+}
+
 export async function saveSettings(settings: Settings): Promise<void> {
   await chrome.storage.local.set({ [KEY_SETTINGS]: { model: settings.model.trim() } });
 }

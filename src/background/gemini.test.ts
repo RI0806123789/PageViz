@@ -11,6 +11,16 @@ function candidate(text: string, finishReason = "STOP") {
   return { candidates: [{ content: { parts: [{ text }] }, finishReason }] };
 }
 
+// 拒否される Promise から、エラーを取り出す（成功してしまったら、テストを失敗させる）
+async function rejection(promise: Promise<unknown>): Promise<Error> {
+  try {
+    await promise;
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error("拒否されるはずが、成功した");
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -63,10 +73,52 @@ describe("generateArtifact", () => {
     expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("test-key");
   });
 
-  it.each([400, 403])("HTTP %i は API キー確認を促すエラーにする", async (status) => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ error: { message: "x" } }, status)));
+  // 実際の Google の応答の形（ダミーのキーで確認したもの）
+  const invalidKeyBody = {
+    error: {
+      code: 400,
+      message: "API key not valid. Please pass a valid API key.",
+      status: "INVALID_ARGUMENT",
+      details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "API_KEY_INVALID" }],
+    },
+  };
+  const deniedBody = {
+    error: {
+      code: 403,
+      message: "Permission denied on the service.",
+      status: "PERMISSION_DENIED",
+      details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "ACCESS_DENIED" }],
+    },
+  };
 
-    await expect(generateArtifact(options)).rejects.toThrow(/API キー/);
+  it("HTTP 400 + API_KEY_INVALID は、キーが無効と伝え、理由も添える", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(invalidKeyBody, 400)));
+
+    await expect(generateArtifact(options)).rejects.toThrow(/API キーが無効.*HTTP 400 API_KEY_INVALID/);
+  });
+
+  it("HTTP 403 は、キーが無効とは決めつけず、権限・制限の確認を促し、理由も添える", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(deniedBody, 403)));
+
+    const error = await rejection(generateArtifact(options));
+    expect(error.message).toMatch(/この API キーでは利用できません/);
+    expect(error.message).toMatch(/HTTP 403 ACCESS_DENIED/);
+    expect(error.message).not.toMatch(/キーが無効/);
+  });
+
+  it("理由のない HTTP 400 は、キーのせいにしない（原因を隠さない）", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ error: { message: "bad request body" } }, 400)));
+
+    const error = await rejection(generateArtifact(options));
+    expect(error.message).toMatch(/リクエストが受け付けられませんでした/);
+    expect(error.message).toContain("bad request body");
+    expect(error.message).not.toMatch(/キーが無効/);
+  });
+
+  it("HTTP 404 は、モデル一覧から選び直すよう促す", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ error: { message: "models/x is not found" } }, 404)));
+
+    await expect(generateArtifact(options)).rejects.toThrow(/モデルが見つかりません.*一覧から選び直/);
   });
 
   it("HTTP 429 は利用上限のエラーにする", async () => {

@@ -149,11 +149,27 @@ for (const scheme of ["light", "dark"]) {
     await verify(popup, "エラー");
 
     // ---- 設定画面 ----
+    // 設定画面は、保存済みのキーで「使えるモデルの一覧」を取得する。Google への通信だけ差し替える。
+    await context.route("https://generativelanguage.googleapis.com/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify({
+          models: ["gemini-flash-latest", "gemini-3.5-flash", "gemini-3.1-flash-lite"].map((n) => ({
+            name: `models/${n}`,
+            displayName: n,
+            supportedGenerationMethods: ["generateContent"],
+          })),
+        }),
+      }),
+    );
     await sw.evaluate(() => chrome.storage.local.set({ apiKey: "dummy-key", settings: { model: "gemini-flash-latest" } }));
     const options = await context.newPage();
     await options.setViewportSize({ width: 760, height: 700 });
     await options.goto(`chrome-extension://${id}/options.html`);
     await options.getByRole("button", { name: "保存", exact: true }).waitFor();
+    await options.getByText("使えるモデルは 3 個です。").waitFor(); // プルダウンに一覧が出た状態を検査する
     await options.getByRole("button", { name: "保存", exact: true }).click();
     await options.getByText("保存しました。").waitFor();
     await options.setViewportSize({ width: 760, height: await options.evaluate(() => document.documentElement.scrollHeight) });
