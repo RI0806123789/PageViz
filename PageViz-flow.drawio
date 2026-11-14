@@ -28,7 +28,7 @@
         <mxCell id="p_unsupp" value="エラー表示&lt;br&gt;「このページでは実行できません」&lt;br&gt;UNSUPPORTED_PAGE" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="475" width="280" height="70" as="geometry" />
         </mxCell>
-        <mxCell id="p_loading" value="円形プログレスバーで「生成中」を表示&lt;br&gt;（段階を storage.session から購読）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="p_loading" value="円形プログレスバーと「中止」を表示&lt;br&gt;（段階を storage.session から購読）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="590" width="280" height="60" as="geometry" />
         </mxCell>
         <mxCell id="p_short" value="エラー表示&lt;br&gt;「図解できる本文がありません」&lt;br&gt;EXTRACT_FAILED / EMPTY_PAGE" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
@@ -94,8 +94,8 @@
         <mxCell id="c_restore" value="結果を下から上へ引き戻して除去&lt;br&gt;（逆向きの演出 → スクロール固定を解除）&lt;br&gt;※ページ上のボタンでも解除可&lt;br&gt;（OVERLAY_CLOSED を通知して待機へ）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="760" y="1505" width="260" height="90" as="geometry" />
         </mxCell>
-        <mxCell id="note_err" value="どの失敗でも:&lt;br&gt;・状態「エラー」を保存し、ポップアップに表示&lt;br&gt;・元のページは変更されない&lt;br&gt;　（上書きは最後の RENDER だけ）&lt;br&gt;&lt;br&gt;同意・API キーの不足だけは&lt;br&gt;状態に残さず、応答で直接返す" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;spacingLeft=8;fillColor=#fff9e6;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="760" y="325" width="260" height="150" as="geometry" />
+        <mxCell id="note_err" value="どの失敗でも:&lt;br&gt;・状態「エラー」を保存し、ポップアップに表示&lt;br&gt;・元のページは変更されない&lt;br&gt;　（上書きは最後の RENDER だけ）&lt;br&gt;&lt;br&gt;同意・API キーの不足だけは&lt;br&gt;状態に残さず、応答で直接返す&lt;br&gt;&lt;br&gt;「中止」を押すと:&lt;br&gt;・Gemini への通信を打ち切る&lt;br&gt;・状態を待機に戻す&lt;br&gt;　（元のページは無変更）" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;spacingLeft=8;fillColor=#fff9e6;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="760" y="282.5" width="260" height="235" as="geometry" />
         </mxCell>
         <mxCell id="a_gen" value="図解 HTML を生成&lt;br&gt;（generateContent）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="1100" y="935" width="180" height="70" as="geometry" />

@@ -19,7 +19,7 @@ function useNow(intervalMs: number): number {
   return now;
 }
 
-export function GenerationProgress({ job }: { job: LoadingJob }) {
+export function GenerationProgress({ job, onCancel }: { job: LoadingJob; onCancel: () => void }) {
   const now = useNow(200);
   const percent = estimateProgress(job.stage, now - job.stageStartedAt);
   const elapsedSeconds = Math.max(0, Math.floor((now - job.startedAt) / 1000));
@@ -77,6 +77,10 @@ export function GenerationProgress({ job }: { job: LoadingJob }) {
       </ol>
 
       <p className="muted">進み具合は目安です。通常は 10 秒前後かかります。</p>
+
+      <button type="button" className="cancel" onClick={onCancel}>
+        中止
+      </button>
     </div>
   );
 }

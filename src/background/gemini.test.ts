@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { JobCancelledError } from "./cancel";
 import { GeminiError, generateArtifact, parseGeminiResponse, stripCodeFence } from "./gemini";
 
 const page = { title: "題", url: "https://example.com/", text: "本文", truncated: false };
@@ -149,5 +150,71 @@ describe("generateArtifact", () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     await assertion;
+  });
+
+  describe("中止（signal）", () => {
+    // 通信中に abort されると、fetch が AbortError で拒否される実際の動きを真似る
+    const hangingFetch = () =>
+      vi.fn((_url: string, init: RequestInit) => {
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        });
+      });
+
+    it("すでに中止されていれば、通信を始めずに JobCancelledError", async () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      const controller = new AbortController();
+      controller.abort();
+
+      const error = await rejection(generateArtifact({ ...options, signal: controller.signal }));
+
+      expect(error).toBeInstanceOf(JobCancelledError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("通信中に中止されると、通信を打ち切り、JobCancelledError（API_ERROR や TIMEOUT ではない）", async () => {
+      const fetchMock = hangingFetch();
+      vi.stubGlobal("fetch", fetchMock);
+      const controller = new AbortController();
+
+      const result = rejection(generateArtifact({ ...options, signal: controller.signal }));
+      controller.abort();
+      const error = await result;
+
+      expect(error).toBeInstanceOf(JobCancelledError);
+      expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].signal?.aborted).toBe(true);
+    });
+
+    it("中止がタイムアウトより先なら、中止として扱う", async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("fetch", hangingFetch());
+      const controller = new AbortController();
+
+      const result = rejection(generateArtifact({ ...options, timeoutMs: 5000, signal: controller.signal }));
+      await vi.advanceTimersByTimeAsync(1000);
+      controller.abort();
+
+      expect(await result).toBeInstanceOf(JobCancelledError);
+    });
+
+    it("中止されなければ、通常どおり結果を返す（信号を渡しても邪魔をしない）", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(candidate("<p>ok</p>"))));
+
+      const html = await generateArtifact({ ...options, signal: new AbortController().signal });
+
+      expect(html).toBe("<p>ok</p>");
+    });
+
+    it("完了後に abort されても、何も起きない（後始末で、リスナーが外れている）", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(candidate("<p>ok</p>"))));
+      const controller = new AbortController();
+      const removeSpy = vi.spyOn(controller.signal, "removeEventListener");
+
+      await generateArtifact({ ...options, signal: controller.signal });
+      controller.abort();
+
+      expect(removeSpy).toHaveBeenCalledWith("abort", expect.any(Function));
+    });
   });
 });

@@ -180,6 +180,17 @@ try {
   const fillOffset = await popup.locator(".ring-fill").getAttribute("stroke-dashoffset");
   ok("生成中: 円弧が進み具合に対応する", Number(fillOffset) > 0 && Number(fillOffset) < 2 * Math.PI * 55);
 
+  // ---- 「中止」ボタン ----
+  const cancelButton = popup.getByRole("button", { name: "中止" });
+  ok("生成中: 「中止」ボタンが表示される", await cancelButton.isVisible());
+  ok("生成中: 「ページを図解する」ボタンは隠れる（押せないボタンと並べない）", (await popup.getByRole("button", { name: "ページを図解する" }).count()) === 0);
+  await cancelButton.click();
+  await popup.getByText("生成を中止しました。元のページは変更されていません。").waitFor({ timeout: 3000 });
+  ok("中止: プログレスバーが消える", (await popup.getByRole("progressbar").count()) === 0);
+  ok("中止: 「中止しました」の通知が出る", await popup.locator(".notice.ok").isVisible());
+  ok("中止: 「ページを図解する」ボタンが戻る（もう一度実行できる）", await popup.getByRole("button", { name: "ページを図解する" }).isEnabled());
+  ok("中止: サービスワーカーに伝わり、状態が待機に戻る", (await popup.evaluate(([t]) => chrome.runtime.sendMessage({ type: "GET_STATE", tabId: t }), [popupTabId])).status === "idle");
+
   await setJob({ status: "loading", stage: "render", startedAt: now - 9000, stageStartedAt: Date.now() });
   await popup.locator(".step.current").getByText("表示").waitFor({ timeout: 3000 });
   ok("段階が進むと、完了の印が増える", (await popup.locator(".step.done").count()) === 3);

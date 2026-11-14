@@ -30,6 +30,7 @@ export function loadingState(stage: LoadingStage, startedAt: number = Date.now()
 export type BackgroundRequest =
   | { type: "START"; tabId: number }
   | { type: "RESTORE"; tabId: number }
+  | { type: "CANCEL"; tabId: number } // 生成中の「中止」
   | { type: "GET_STATE"; tabId: number };
 
 // コンテンツスクリプト → サービスワーカー

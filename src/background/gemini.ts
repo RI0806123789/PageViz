@@ -1,6 +1,7 @@
 // Gemini API（generateContent）の呼び出し。API キーは URL に載せずヘッダーで送る。
 import { API_TIMEOUT_MS, GEMINI_ENDPOINT } from "../shared/constants";
 import { describeApiError, parseApiError } from "../shared/geminiError";
+import { JobCancelledError } from "./cancel";
 import type { ErrorCode, ExtractedPage } from "../shared/messages";
 import { SYSTEM_INSTRUCTION, buildUserText } from "./prompt";
 
@@ -65,10 +66,13 @@ export interface GenerateOptions {
   model: string;
   page: ExtractedPage;
   timeoutMs?: number;
+  /** 利用者の「中止」で打ち切るための信号。打ち切られたら JobCancelledError を投げる。 */
+  signal?: AbortSignal;
 }
 
 export async function generateArtifact(options: GenerateOptions): Promise<string> {
-  const { apiKey, model, page, timeoutMs = API_TIMEOUT_MS } = options;
+  const { apiKey, model, page, timeoutMs = API_TIMEOUT_MS, signal } = options;
+  if (signal?.aborted) throw new JobCancelledError();
 
   const controller = new AbortController();
   let timedOut = false;
@@ -76,6 +80,9 @@ export async function generateArtifact(options: GenerateOptions): Promise<string
     timedOut = true;
     controller.abort();
   }, timeoutMs);
+  // 外からの中止の信号を、この通信の打ち切りにつなぐ。
+  const onCancel = (): void => controller.abort();
+  signal?.addEventListener("abort", onCancel, { once: true });
 
   try {
     const response = await fetch(`${GEMINI_ENDPOINT}/${encodeURIComponent(model)}:generateContent`, {
@@ -95,6 +102,8 @@ export async function generateArtifact(options: GenerateOptions): Promise<string
     }
     return parseGeminiResponse(body);
   } catch (error) {
+    // 中止が最優先（打ち切られた通信は、タイムアウトや接続エラーに見えるため）
+    if (signal?.aborted) throw new JobCancelledError();
     if (error instanceof GeminiError) throw error;
     if (timedOut) {
       throw new GeminiError("TIMEOUT", "応答に時間がかかりすぎたため中断しました。");
@@ -102,5 +111,6 @@ export async function generateArtifact(options: GenerateOptions): Promise<string
     throw new GeminiError("API_ERROR", "Gemini API に接続できませんでした。ネットワークを確認してください。");
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", onCancel);
   }
 }

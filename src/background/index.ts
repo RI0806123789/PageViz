@@ -2,7 +2,7 @@
 import type { BackgroundRequest, ContentEvent } from "../shared/messages";
 import { getJobState, setJobState } from "../shared/storage";
 import { seedDevApiKey } from "./dev-key";
-import { restoreJob, startJob } from "./jobs";
+import { cancelJob, restoreJob, startJob } from "./jobs";
 
 // インストール・更新・再読み込みのとき（開発ビルドでのみ API キーを初期化する）
 chrome.runtime.onInstalled.addListener(() => {
@@ -17,6 +17,9 @@ chrome.runtime.onMessage.addListener(
         return true; // 非同期で応答する
       case "RESTORE":
         restoreJob(message.tabId).then(sendResponse);
+        return true;
+      case "CANCEL":
+        cancelJob(message.tabId).then(sendResponse);
         return true;
       case "GET_STATE":
         getJobState(message.tabId).then(sendResponse);

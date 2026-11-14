@@ -17,6 +17,7 @@ export function App() {
   const [job, setJob] = useState<JobState>(IDLE);
   const [showConsent, setShowConsent] = useState(false);
   const [needsApiKey, setNeedsApiKey] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
 
   // 操作対象のタブと、その現在の処理状態を取得する。
   useEffect(() => {
@@ -48,6 +49,7 @@ export function App() {
   const start = useCallback(async () => {
     if (tabId === null) return;
     setNeedsApiKey(false);
+    setCancelled(false);
     setJob(loadingState("prepare"));
 
     const result = await send({ type: "START", tabId });
@@ -67,6 +69,14 @@ export function App() {
     setJob(await send({ type: "RESTORE", tabId }));
   }, [tabId]);
 
+  // 「中止」: Gemini への通信を打ち切り、待機に戻す。元のページには何もしない。
+  const cancel = useCallback(async () => {
+    if (tabId === null) return;
+    setCancelled(true);
+    setJob(IDLE); // すぐに画面を戻す（サービスワーカーの応答を待たない）
+    setJob(await send({ type: "CANCEL", tabId }));
+  }, [tabId]);
+
   const accept = useCallback(async () => {
     await giveConsent();
     setShowConsent(false);
@@ -83,7 +93,13 @@ export function App() {
     <div className="panel">
       <Header sub="ページを、図と表に変換" />
 
-      {job.status === "loading" && <GenerationProgress job={job} />}
+      {job.status === "loading" && <GenerationProgress job={job} onCancel={() => void cancel()} />}
+
+      {cancelled && job.status === "idle" && (
+        <p className="notice ok" role="status">
+          生成を中止しました。元のページは変更されていません。
+        </p>
+      )}
 
       {job.status === "done" && (
         <>
@@ -105,7 +121,7 @@ export function App() {
         </>
       )}
 
-      {job.status !== "done" && !needsApiKey && (
+      {job.status !== "done" && !needsApiKey && !loading && (
         <button
           type="button"
           className="primary"
