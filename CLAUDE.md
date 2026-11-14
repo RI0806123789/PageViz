@@ -30,7 +30,7 @@ lint は未導入。
 ## テストの方針
 
 - 単体テスト（`src/**/*.test.ts`、ソースと同じ場所）: `chrome.*` に触れない純粋なロジック（本文抽出、Gemini 応答の解釈、URL 判定）。
-- `chrome.*` を使う部分（メッセージ連携、オーバーレイ、ストレージ、UI）は E2E で確認する。`e2e/extension.mjs` は処理の流れとエラー経路、`e2e/ui.mjs` はポップアップと設定画面。どちらも `dist/` を読み込むので、先にビルドすること。テスト用サーバーはポート 5188 を使う。
+- `chrome.*` を使う部分（メッセージ連携、オーバーレイ、ストレージ、UI）は E2E で確認する。`e2e/extension.mjs` は処理の流れとエラー経路、`e2e/ui.mjs` はポップアップと設定画面、`e2e/animation.mjs` は切り替えアニメーション（CDP の Animation ドメインで時刻を固定し、画素の色で「上は結果・下は元のページ」を確かめる）。いずれも `dist/` を読み込むので、先にビルドすること。テスト用サーバーはポート 5188（`animation.mjs` は 5189）を使う。
 
 ## ビルドの仕組み
 
@@ -52,6 +52,12 @@ lint は未導入。
 **処理状態**はタブごとに `chrome.storage.session`（キー `job:<tabId>`）に置く。ポップアップは `storage.onChanged` で購読するので、閉じて開き直しても追従する。サービスワーカーはタブのクローズ・ページ遷移（`status: "loading"`）で状態を捨てる。`NO_CONSENT` / `NO_API_KEY` は状態として残さず（前回のエラーも消して）、応答でだけ返す。
 
 **上書き表示の方式**: 元のページには手を加えず、全画面のオーバーレイ（closed Shadow DOM 内の iframe）を重ねる。解除はオーバーレイを外すだけなので、元の表示は必ず復元できる。AI が生成した HTML/JS は `viewer.html`（マニフェストの `sandbox.pages`）の中で実行する。この文書は不透明 origin で、拡張機能 API にも外部ネットワークにも届かない（sandbox CSP の `default-src 'none'`）。コンテンツスクリプトとは `postMessage`（`VIEWER_READY` → `VIEWER_RENDER`）で連携する。
+
+**切り替えのアニメーション**（`overlay.ts` の `playReveal`）: 結果を上から下へ塗り替えるように見せる。iframe の `clip-path` を上端から下端へ広げ、その縁に光る「筆」（`.brush`）を同じ長さ・同じ緩急で走らせる（1.4 秒、`cubic-bezier(0.45, 0, 0.2, 1)`。「ぬるっと」始まり・止まる形で、弾ませない）。守ること:
+- 結果が届くまで iframe は `clip-path` で完全に隠し、元のページを見せる（白い画面を先にかぶせない）。
+- `prefers-reduced-motion: reduce` ではアニメーションなしで即表示する。
+- `showOverlay` はアニメーションの完了を待たない。タブが裏にあると描画が止まり、`RENDER` の応答が返らず処理が「処理中」のまま残るため。
+- 終了後は `clip-path` を外し、アニメーションを `cancel()` して通常の表示に戻す。
 
 ## API キーと .env（開発用）
 
