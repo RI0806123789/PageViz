@@ -1,0 +1,99 @@
+// 抽出した本文（extract.ts が作る簡易 Markdown 風のテキスト）の構成を、機械的に集計する。
+// 見出し・表・箇条書きの数を Gemini に渡し、「見出しごとに図や表を作る」ための手がかりにする。
+// 集計はこちらで行うので、モデルの解釈に頼らない。
+
+export interface Heading {
+  level: number;
+  text: string;
+}
+
+export interface PageStructure {
+  /** 先頭から MAX_HEADINGS 個まで */
+  headings: Heading[];
+  /** 見出しの総数（headings より多い場合がある） */
+  headingTotal: number;
+  tableCount: number;
+  listCount: number;
+}
+
+const MAX_HEADINGS = 40;
+const MAX_HEADING_CHARS = 80;
+
+// プロンプト中のデータ区画の目印。ページ本文に同じ文字列があると、区画から抜け出したように
+// 見せかけられるため、本文中のものは全角の「＜」に置き換えて無力化する。
+const SECTION_TAG = /<(\/?)(page_content|page_outline)/gi;
+
+/** ページ由来の文字列が、データ区画の終わりを偽装できないようにする。 */
+export function neutralizeSectionTags(text: string): string {
+  return text.replace(SECTION_TAG, "＜$1$2");
+}
+
+export function analyzeStructure(text: string): PageStructure {
+  const headings: Heading[] = [];
+  let headingTotal = 0;
+  let tableCount = 0;
+  let listCount = 0;
+
+  let inFence = false;
+  let inTable = false;
+  let inList = false;
+
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+
+    // コードブロックの中は、見出しや表として数えない（コメントの「# …」など）。
+    if (line.startsWith("```")) {
+      inFence = !inFence;
+      inTable = false;
+      inList = false;
+      continue;
+    }
+    if (inFence) continue;
+
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+    if (heading) {
+      headingTotal += 1;
+      if (headings.length < MAX_HEADINGS) {
+        headings.push({ level: heading[1]!.length, text: heading[2]!.slice(0, MAX_HEADING_CHARS) });
+      }
+      inTable = false;
+      inList = false;
+      continue;
+    }
+
+    if (line.startsWith("|")) {
+      if (!inTable) tableCount += 1;
+      inTable = true;
+      inList = false;
+    } else if (/^(- |\d+\. )/.test(line)) {
+      if (!inList) listCount += 1;
+      inList = true;
+      inTable = false;
+    } else {
+      // 空行や段落は、表・箇条書きのまとまりを区切る。
+      inTable = false;
+      inList = false;
+    }
+  }
+
+  return { headings, headingTotal, tableCount, listCount };
+}
+
+/** <page_outline> の中身（見出しの一覧と、表・箇条書きの数）。 */
+export function formatOutline(structure: PageStructure): string {
+  const { headings, headingTotal, tableCount, listCount } = structure;
+  const lines: string[] = [];
+
+  if (headingTotal === 0) {
+    lines.push("見出し: なし（内容のまとまりごとに、図や表を作る）");
+  } else {
+    const more = headingTotal > headings.length ? `（先頭の ${headings.length} 個を表示）` : "";
+    lines.push(`見出し: 全 ${headingTotal} 個${more}`);
+    for (const heading of headings) {
+      lines.push(`- ${"  ".repeat(Math.max(0, heading.level - 1))}${neutralizeSectionTags(heading.text)}`);
+    }
+  }
+  lines.push(`表: ${tableCount} 個`);
+  lines.push(`箇条書き: ${listCount} 個`);
+  return lines.join("\n");
+}

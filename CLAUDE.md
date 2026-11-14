@@ -1,0 +1,177 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+PageViz は、閲覧中のウェブページを Gemini API で図・表中心の HTML に変換し、ページ上に上書き表示する Chrome 拡張機能（Manifest V3、デスクトップ版 Chrome のみ）。React + TypeScript + Vite。利用者向けの説明は `README.md`。
+
+## 作業ルール
+
+- **`git push` は自分の判断でしない。** ユーザーが「作業完了を宣言します」と送信したときだけ、**下のプライバシーチェックを行ってから** push する。それまでは commit まで（PR の作成も同様に保留）。
+- **プライバシーチェック**（宣言を受けたら、push の前に必ず行う。個人情報の確認と、プレースホルダへの変換）:
+  1. **範囲は、push される内容すべて**: 追跡ファイル、**履歴の全差分**（ファイルから消しても、履歴には残る）、commit の作者・コミッター・メッセージ、ブランチ名、リモートの URL、未追跡のファイル名。
+  2. `npm run privacy`（`scripts/privacy-check.mjs`）で、汎用の検出（ユーザー名つきのパス、メールアドレス、電話番号、API キー・トークン、秘密鍵）を行う。**個人の語**（氏名・住所・学籍番号・家族の情報・アカウント名など）は、ユーザーの設定（`~/.claude/CLAUDE.md` など）から一覧を作り、**リポジトリの外**（一時フォルダ）のファイルに置いて、`npm run privacy -- --terms <ファイル>` で渡す。この一覧を、リポジトリや commit に入れない。
+  3. 見つけた値は、報告でもそのまま書かず、伏せる（場所・分類・件数だけを示す）。
+  4. **変換**: ユーザー名つきのパス → `<USER>`（例: `C:\Users\<USER>\...`）、メール → `user@example.com`、氏名 → `<NAME>`、電話番号 → `<PHONE>`、住所 → `<ADDRESS>`。API キー・トークンは、削除し、無効化（再発行）を促す。
+  5. **履歴に残っている場合は、ファイルを直すだけでは消えない。** push 前なら、ローカルの未 push の履歴を書き換えて消す。ただし、commit のハッシュが変わり、作業用の複数のチェックアウトにも影響するため、**書き換えの前に、ユーザーに確認する**。
+  6. 変換した後、もう一度チェックして **0 件**を確かめ、結果（件数・分類・場所）を報告してから push する。0 件にならなければ、push しない。
+  - 個人を特定しないアドレス（`noreply@anthropic.com`、GitHub の `users.noreply.github.com`、`example.com`）は、検出しない。プレースホルダ（`<USER>` など）も、検出しない。
+- `main` へ直接 push / merge しない。作業はブランチで行う。
+- **commit メッセージと PR の本文に、`Claude-Session:` の行（セッションへのリンク）は付けない**（ユーザーの指示。システムの既定の付与より優先する）。`Co-Authored-By` は、従来どおり付ける。
+- **履歴を書き換える場合の手順**（プライバシーチェックで、履歴に残る個人情報が見つかったとき）: ① 先に、現在のブランチの退避（`backup/…`。push しない）を作る。② 使い捨てのコピーで書き換えを試し、検出が 0 件になることと、最終のツリー（`git rev-parse HEAD^{tree}`）が書き換え前と一致することを確かめる。③ ユーザーの確認を得てから、本物のブランチを書き換える（`git filter-branch --prune-empty --tree-filter / --msg-filter`）。④ 書き換え後に、ツリーの一致と 0 件を再確認する。⑤ 作業用の別のチェックアウトにも、書き換えたブランチを反映する（`git fetch <パス> +<ブランチ>:<参照>` のあと、`git reset --hard`）。`filter-branch` は `refs/original/` にも元の履歴を残すため、ローカルの退避が不要になったら、退避ブランチと `refs/original/` を削除し、`git gc --prune=now` で消す（push した後で）。
+
+## コマンド
+
+Node.js は `^20.19.0 || >=22.12.0`（Vite 8 の要件）。
+
+```
+npm install
+npm run build        # dist/ に出力。chrome://extensions で「パッケージ化されていない拡張機能を読み込む」→ dist/
+npm run dev          # ウォッチビルド（変更後、chrome://extensions で拡張機能を再読み込み）。.env のキーを埋め込む
+npm run build:dev    # 1 回だけの開発ビルド。.env のキーを埋め込む（dist/ は配布しない）
+npm run typecheck    # tsc --noEmit
+npm test             # vitest（jsdom）
+npx vitest run src/content/extract.test.ts        # 単一ファイル
+npx vitest run -t "タイムアウトすると TIMEOUT"     # テスト名で絞り込み
+npm run e2e          # 実 Chromium で検証（要: npm run build と npx playwright install chromium）
+npm run privacy      # プライバシーチェック（読み取り専用。個人情報・秘密情報の検出。詳しくは「作業ルール」）
+npm run icons        # assets/icon.svg から public/icons/icon-*.png を作り直す（要: npx playwright install chromium）
+```
+
+lint は未導入。
+
+## テストの方針
+
+- 単体テスト（`src/**/*.test.ts`、ソースと同じ場所）: `chrome.*` に触れない純粋なロジック（本文抽出、Gemini 応答の解釈、URL 判定）。
+- `chrome.*` を使う部分（メッセージ連携、オーバーレイ、ストレージ、UI）は E2E で確認する。`e2e/extension.mjs` は処理の流れとエラー経路、`e2e/ui.mjs` はポップアップと設定画面、`e2e/animation.mjs` は切り替えアニメーション（CDP の Animation ドメインで時刻を固定し、画素の色で「上は結果・下は元のページ」を確かめる）。`extension.mjs` は段階の遷移（`prepare` → … → `done`）、`ui.mjs` は設定画面の認証・モデルのプルダウンと、生成中のプログレスバー・「中止」ボタンも確かめる。`e2e/cancel.mjs` は「中止」（通信の打ち切り、元のページが無変更、**競合**: 打ち切れない処理が中止の後に遅れて成功しても状態・表示を壊さない／中止の直後の再実行で、古い処理が新しい処理を壊さない）。競合の検査は、`cancelJob` の `job.cancelled = true;` を一時的に外すと 6 項目が失敗することを確認してある（変更したら、同じ要領で検査が働くか確かめること）。いずれも `dist/` を読み込むので、先にビルドすること。テスト用サーバーはポート 5188（`animation.mjs` は 5189、`cancel.mjs` は 5195）を使う。
+- `e2e/theme.mjs` は、ライト/ダークの両テーマで、ポップアップ（初期・同意・キー未設定・生成中・完了・エラー）・設定画面・アイコンの**描画された画素**に色がないことを確かめる（`src/ui/theme.test.ts` が「書いてある色」、こちらが「描画された色」）。Chromium に `--disable-lcd-text` を渡している。Windows のサブピクセル描画（ClearType）は、文字の縁に赤・青の色のにじみを出す（要素の色は灰色でも起きる）が、これは OS の文字描画でありデザインの配色ではないため。
+- Vitest は既定で CSS ファイルを空文字で読み込む。`theme.test.ts` が `ui.css` を `?raw` で読むため、`vitest.config.ts` の `test.css.include` で CSS を実際の内容で読ませている。このテストには「全ファイルが空でなく読めている」確認があり、空の検査で素通りしないようにしてある。
+- **注意（DPR）**: Playwright の `deviceScaleFactor`（エミュレーション）は、別プロセスの iframe である `viewer.html` に二重にかかり、図解が `1/DPR` に縮んで映る（`viewer` の `innerWidth` が半分になる）。**実機では起きない**。確認済み: Chromium に `--force-device-scale-factor=<n>`（本物の DPR）と `viewport: null` を渡すと、DPR 1 / 1.5 / 2 のいずれでも `viewer` の内側の大きさがウィンドウと一致する。ページ上のオーバーレイを高解像度で撮る・検証するときは、エミュレーションではなくこのフラグを使うこと。
+
+## ビルドの仕組み
+
+`scripts/build.mjs` が Vite の JS API を 4 回呼ぶ。`vite.config.ts` は存在しない（vitest 用は `vitest.config.ts`）。
+
+- popup / options（React）: 通常のマルチ HTML ビルド（1 回）。`public/`（`manifest.json`・`viewer.html`）もここで `dist/` にコピーされる。
+- background / content / viewer: それぞれ **単一ファイルの IIFE**（3 回。`src/<name>/index.ts` → `dist/<name>.js`）。コンテンツスクリプトは ES モジュールとして読み込めず、`chrome.scripting.executeScript({ files: ["content.js"] })` で注入されるため。import は束ねられるので、共有コードは `src/shared/` に置いてよい。
+
+## アーキテクチャ
+
+処理は 3 つの実行コンテキストにまたがる。1 ファイルだけ読んでも流れが分からない。全体の流れ（分岐・エラーコード・メッセージ）は、リポジトリ直下の `PageViz-flow.drawio`（draw.io）に図示してある。分岐やエラーコードを変えたら、図も更新すること（draw.io で直接編集できる）。
+
+1. **ポップアップ**（`src/popup`）: `START` / `RESTORE` / `GET_STATE` をサービスワーカーへ送るだけ。同意・API キーの判定はせず、`START` の応答が `NO_CONSENT` なら同意画面、`NO_API_KEY` なら設定画面への誘導を出す。判定の一元化先はサービスワーカー。
+2. **サービスワーカー**（`src/background`）: `jobs.ts` の `startJob` が全体を制御する。同意・キー確認 → URL 検証 → `content.js` 注入 → `EXTRACT` → `gemini.ts` で生成 → `RENDER`。Gemini との通信はここだけ。
+3. **コンテンツスクリプト**（`src/content`）: `extract.ts`（本文抽出）と `overlay.ts`（表示・解除）。リスナーは `window.__pagevizLoaded` で重複登録を防ぐ。
+
+メッセージ型は `src/shared/messages.ts` が唯一の定義。設定画面（`src/options`）はサービスワーカーを介さず、`src/shared/storage.ts` で直接 `storage.local` を読み書きする。
+
+**処理状態**はタブごとに `chrome.storage.session`（キー `job:<tabId>`）に置く。ポップアップは `storage.onChanged` で購読するので、閉じて開き直しても追従する。サービスワーカーはタブのクローズ・ページ遷移（`status: "loading"`）で状態を捨てる。`NO_CONSENT` / `NO_API_KEY` は状態として残さず（前回のエラーも消して）、応答でだけ返す。
+
+**「中止」**（生成中の画面のボタン → `CANCEL` → `jobs.ts` の `cancelJob`）: Gemini への通信を**実際に打ち切り**（`AbortController`）、状態を「待機」に戻す。元のページには何もしない。エラーではなく正常な中断として扱う（`JobCancelledError`、`src/background/cancel.ts`）。守ること:
+- 実行中の処理は、タブごとにメモリ上の `runningJobs`（`cancelled` の旗と `AbortController`）で持つ。`startJob` は、非同期の処理に入る**前**に登録する（準備の途中で中止されても効くように）。サービスワーカーが再起動して失われても、そのとき処理自体も止まっているので問題ない。
+- 通信中でない段階（本文の抽出など）は打ち切れない。そのため、**各段階の境目で `ensureActive()`** を呼び、中止済みなら次の段階に進まない（`enter` の前後、抽出の後、表示の後、完了の書き込みの後）。
+- **「待機」を書くのは `cancelJob` だけ。** 止まった古い処理が書くと、中止の直後に始まった**新しい処理の状態を壊す**。古い処理は、状態を書かずに終わる。同様に、`finally` で `runningJobs` から消すのは、自分のときだけ（新しい処理の登録を消さない）。
+- 重ねた表示が出ている段階（`renderStarted`）まで進んでいた処理が中止されたときだけ、`RESTORE` で表示を取り除く（古い処理が、新しい処理の表示を取り除かないため）。
+- 生成中は「ページを図解する」ボタンを隠す（押せないボタンと「中止」を並べない）。中止後は「生成を中止しました。元のページは変更されていません。」を出す。
+- 「待機」に戻せない「処理中」のまま残った古い状態も、「中止」で消せる。
+
+**生成中の円形プログレスバー**: `loading` 状態は `stage`（`prepare` → `extract` → `generate` → `render`）と、`startedAt`（全体の開始）・`stageStartedAt`（段階の開始）を持つ。`startJob` が段階に入るたびに `storage.session` を更新し、ポップアップ（`GenerationProgress.tsx`）が購読して表示する。進み具合の計算は `src/popup/progress.ts` の `estimateProgress`。Gemini の生成には進捗を返す仕組みがなく所要時間も分からないため、**段階は実際の状態に基づき、各段階の中は時間に応じた「目安」で動かす**。守ること:
+- 100% に到達させない（完了は `done` のときだけ）。指数関数は浮動小数点で 1 になるため、段階内の割合を `MAX_STAGE_FRACTION` で頭打ちにしている。
+- 中央は割合ではなく経過秒数を出す（偽の精密さを避ける）。画面に「進み具合は目安です」と明記している。
+- 止まって「処理中」のまま残った古い状態は、`STALE_JOB_MS` を過ぎたら無視して再実行できる（サービスワーカーが途中で止まった場合の保険）。
+
+**上書き表示の方式**: 元のページには手を加えず、全画面のオーバーレイ（closed Shadow DOM 内の iframe）を重ねる。解除はオーバーレイを外すだけなので、元の表示は必ず復元できる。AI が生成した HTML/JS は `viewer.html`（マニフェストの `sandbox.pages`）の中で実行する。この文書は不透明 origin で、拡張機能 API にも外部ネットワークにも届かない（sandbox CSP の `default-src 'none'`）。コンテンツスクリプトとは `postMessage`（`VIEWER_READY` → `VIEWER_RENDER`）で連携する。
+
+**切り替えのアニメーション**（`overlay.ts` の `playReveal` / `playConceal`）: 結果を上から下へ塗り替えるように見せる。iframe の `clip-path` を上端から下端へ広げ、その縁に光る「筆」（`.brush`）を同じ長さ・同じ緩急で走らせる（1.4 秒、`cubic-bezier(0.45, 0, 0.2, 1)`。「ぬるっと」始まり・止まる形で、弾ませない）。守ること:
+- 結果が届くまで iframe は `clip-path` で完全に隠し、元のページを見せる（白い画面を先にかぶせない）。
+- `prefers-reduced-motion: reduce` ではアニメーションなしで即表示する。
+- `showOverlay` はアニメーションの完了を待たない。タブが裏にあると描画が止まり、`RENDER` の応答が返らず処理が「処理中」のまま残るため。
+- 終了後は `clip-path` を外し、アニメーションを `cancel()` して通常の表示に戻す。
+- **解除は逆向きの演出**（`hideOverlay(true)`、1.0 秒）: 結果を下から上へ引き戻し、元のページが下から現れる。表示アニメーションの途中で解除されたら、`Animation.reverse()` でその位置から**逆再生**する（新しいアニメーションを作らない。途中で急に消えない）。すでに表示し終えていれば、逆向きのアニメーションを新しく作る。終わったら取り除き、スクロール固定もここで解除する。
+- `hideOverlay()`（引数なし）は演出なしの**即時除去**。失敗時のやり直しと、別の結果での置き換え（`showOverlay` の冒頭）に使う。解除中に即時除去を求められたら、演出を打ち切る。
+- 状態は `phase`（`loading` → `revealing` → `shown` → `closing`）で管理する。`removeOverlay` は何度呼んでも安全で、後から作られた別のオーバーレイの状態は壊さない。タブが裏にあって演出が進まなくても取り除かれるよう、保険のタイマーを置いている。
+
+## API キーと .env（開発用）
+
+開発中に API キーを毎回設定画面へ貼らなくて済むよう、`.env` を使える。ひな形は `.env.example`（コミットする）、`.env` 本体は `.gitignore` 済みで、コミットしない。
+
+- 使えるのは **開発ビルド**（`npm run dev` / `npm run build:dev`）だけ。`scripts/build.mjs` が `GEMINI_API_KEY` を `dist/background.js` に埋め込み、`src/background/dev-key.ts` が `onInstalled`（インストール・更新・再読み込み）で、**保存済みのキーが空のときに限り** `storage.local` へ書き込む。利用者が設定したキーは上書きしない。
+- **配布用ビルド**（`npm run build`）はキーを埋め込まない。さらに、`.env` と OS 環境変数 `GEMINI_API_KEY` の値が `dist/` に含まれていたら、ビルドを失敗させる。
+- **読むのは `.env` のファイルだけ**。OS の環境変数に同名のキー（他の用途のもの）があっても、拡張機能には埋め込まない。読み込み先は `--env-file=<パス>` で変えられる（検証用）。
+- `.env` は秘密情報なので、内容を読んだり出力したりしない。値の有無は、ファイルのサイズなどのメタデータか、文字数だけで確認する。
+- 設計書の「開発者のキーを拡張機能やリポジトリに含めない（BYOK）」は、配布物に対する制約。`.env` は開発者本人のローカルでの利便のためで、配布してはならない。
+
+## デザインとテーマ
+
+PageViz 自身の画面（ポップアップ・同意・生成中・設定・ページ上の「元の表示に戻す」ボタンと筆の光・アイコン）の配色は、**グレースケールだけ**を使う。スタイルは `src/ui/ui.css` の CSS 変数（`--bg` `--surface` `--border` `--fg` `--muted` `--primary` など）に集約してあり、`prefers-color-scheme: dark` で同じ灰色の階調を反転させる。守ること:
+- **色リテラルは無彩色だけ**（`#rrggbb` は R=G=B、`rgb()` も同様）。`oklch()` `color-mix()` など、無彩色かどうか機械的に判定できない書き方は使わない。`src/ui/theme.test.ts` が、UI の定義ファイルの色リテラルを検査する。新しい UI ファイルを足したら、このテストの対象に加えること。
+- **状態は色ではなく、アイコン・罫線・文言で区別する**（エラー = 塗りつぶしの「!」と太い濃色の縦線、注意 = 輪郭の「!」、成功 = 輪郭の「✓」）。赤・緑・黄に戻さない。
+- 動きは「ぬるっと」（`--ease` = `cubic-bezier(0.45, 0, 0.2, 1)`）で、弾ませない。`prefers-reduced-motion` では遷移を無効にする。
+- アイコンの元画像は `assets/icon.svg`（`src/ui/Logo.tsx` と同じ図形）。PNG は `npm run icons`（`scripts/make-icons.mjs`）で `public/icons/` に作る。マークを変えたら両方を直し、PNG を作り直すこと。
+- ページ上の「元の表示に戻す」ボタン（`overlay.ts`）も、ライト/ダークで反転する（ダークでは明るいボタン）。
+
+### AI が生成する図解の「量」（図と表を多く）
+
+PageViz の目的は、文章を読まなくても図と表で理解できること。プロンプト（`src/background/prompt.ts`）は、**数えられる基準**で図表を増やすよう指示する（「図表にまとめ直す」とだけ書くと、モデルは文章中心に流れやすいため）。
+- **量の基準**: 連続する文章は 2 文（80 字）まで／見出しごとに、少なくとも 1 つの図または表（カードや箇条書きは数えない）／ページ全体で図表を 4 つ以上／先頭に「全体像」の図、最後に「まとめ」の表／原文の表は省略せず再現し、要点をグラフに／数値が 2 つ以上ならグラフ、3 つ以上の比較は表。**歯止め**: 原文にないことを足して、図表の数を増やさない。
+- **図の型の対応**（内容の種類 → 表現）と、**SVG の作り方**（`viewBox` + `width="100%"`、文字は `<text>`、矢印は `<marker>`、色は CSS クラスと変数、`<foreignObject>` 禁止、1 つの SVG は約 60 要素まで）を示す。モデルは SVG の図が苦手なので、具体的に書く。
+- **SVG の作り方は、実際にサンドボックスで描画して確かめた**（矢印は、`<svg>` に `color: var(--muted)` を指定しないと、marker 内の `currentColor` が意図した色にならない、など）。作り方を変えるときは、図表の多い見本を `viewer.html` の中で描画し、ライト/ダークの両方で確認すること。
+- **出力の大きさ**: HTML 全体で約 30,000 文字（`OUTPUT_BUDGET_CHARS`）以内、表は 12 行まで。図表を増やすと出力が長くなり、`MAX_TOKENS` で打ち切られると何も表示できない（`parseGeminiResponse` はエラーにする）ため、「最後まで完結すること」を図表の数より優先させている。`maxOutputTokens` は指定しない（モデルごとの上限を超えると 400 になりうるため）。
+- **ページの構成を機械的に集計して渡す**（`src/background/structure.ts`）: 見出し（レベルつき、先頭 40 個）・表・箇条書きの数を `<page_outline>` で渡し、「見出しごとの図表」の手がかりにする。集計はこちらで行い、モデルの解釈に頼らない。コードブロックの中は数えない。
+- **データ区画の偽装を防ぐ**（`neutralizeSectionTags`）: ページ本文や見出しに `</page_content>` や `</page_outline>` が含まれていると、データの区画から抜け出して、後続の文章が指示のように見える。本文中の目印は、全角の「＜」に置き換えて無力化する（文言は消さず、素材として残す）。ページ本文は信頼できないデータとして扱うこと。
+- **トレードオフ**: 図表を増やすと、出力が長くなり、**生成が遅く**、トークンも増える（設計書の「10 秒以内」の目標と衝突しうる）。実際の Gemini での速度・打ち切りの頻度は**未検証**。
+- **未検証**: 実際の Gemini が、この基準を守るか（図表の数、文章の量）。API キーを使える環境で、同じページを何度か生成し、出力の `<svg>` と `<table>` の数、`MAX_TOKENS` の頻度、生成時間を測って、基準と文量を調整すること。
+
+### AI が生成する図解の配色
+
+PageViz 自身の UI とは別に、**図解の配色もプロンプトで指示する**（`src/background/prompt.ts`）。基本は**グレースケール**で、強調する所にだけ**赤 1 色**（`--accent`）を使い、**ライトモードとダークモードの両方**に対応させる。
+- 各モードの具体的な色の値は、モデルに選ばせず、`src/shared/constants.ts` の `ARTIFACT_PALETTE`（`bg` `surface` `border` `text` `muted` `accent`）で決め、CSS 変数の宣言としてそのままプロンプトに渡す。切り替えは、CSS の `prefers-color-scheme`（`<meta name="color-scheme" content="light dark">` も入れる）で行い、JavaScript では行わない。
+- 赤はモードごとに明るさを変える（ライト `#d42020` / ダーク `#f87171`）。色相は赤の 1 色のまま。暗い背景の上で、濃い赤は読みづらいため。
+- **コントラスト比は、文字・補足・強調色のすべてが、`bg` と `surface` の両方の上で 4.5 以上**（WCAG AA）。`src/background/prompt.test.ts` が計算で検査する。値を変えるときは、このテストを通すこと（例: 最初に仮置きした `#dc2626` は、`surface` の上で 4.43 となり不足したため、少し濃い `#d42020` にした）。
+- グラフは灰色の濃淡で描き、強調する要素だけ `--accent` にする。色だけで意味を伝えない（赤で示したものは文字でも示す）よう指示している。
+- サンドボックスの `viewer.html`（iframe）の中でも、`prefers-color-scheme` はブラウザのモードに追従する。`e2e/theme.mjs` が、ライト/ダークで、描画された強調色・地・背景の画素が `ARTIFACT_PALETTE` の値と一致することを確かめる（検証用の図解を使う）。
+- **未検証**: 実際の Gemini が、この指示（赤以外の色を使わない、`--accent` を控えめに使う、ライト/ダークの両対応）を守るか。モデルの出力は保証できない。守られない場合は、プロンプトの調整、または出力の検査・補正の追加を検討する。
+- PageViz 自身の UI は、赤を使わず、グレースケールのまま（`theme.test.ts` が UI の色リテラルを検査する）。`prompt.ts` と `constants.ts` は、その検査の対象外。
+
+## API キーの認証とモデルの選択
+
+設定画面（`src/options/Options.tsx`）は、**API キーを認証すると、使えるモデルをプルダウンに出す**。認証は、Gemini API の `models.list`（`src/shared/models.ts` の `listModels`）で行う。モデル名を手で入力させない（打ち間違い、例: `gemini-` の付け忘れ、を防ぐ）。守ること:
+- **認証できたキーだけを保存する。** 新しいキーを入力して「認証」または「保存」を押すと、まず `listModels` で確認し、失敗したらキーもモデルも保存しない（保存済みのキーを壊さない）。
+- **利用者が選んだモデルを、勝手に差し替えない。** 保存済みのモデル（`getSavedModel`。既定値は含めない）が一覧にないときは、選択を変えず、警告と「（一覧にありません）」の表示にする。まだ何も選んでいなければ、`pickDefaultModel`（`gemini-flash-latest` → 安定版の最新の flash → flash-lite → 先頭）で選んでおく。
+- 開いたときは、保存済みのキーで自動的に一覧を取得する。API キーは URL に載せず、ヘッダー（`x-goog-api-key`）で送る。
+- 一覧は、`generateContent` に対応し、`gemini` で始まり、画像・音声・埋め込みなど、図解（テキスト出力）に向かない名前のものを除く（`NOT_FOR_TEXT`。名前による判断で、完全ではない）。並びは、別名（`-latest`）→ 安定版 → プレビュー・実験版で、各グループの中は新しい版が上。
+- 拡張機能のページ（設定画面）から Google へ通信できるのは、`host_permissions` に `generativelanguage.googleapis.com` があるため。
+
+**エラーの扱い**（`src/shared/geminiError.ts`、生成と一覧の取得で共通）: **HTTP ステータスだけで原因を決めつけない。** Google のエラー応答は、`error.details[].reason`（具体的な理由）を持つ。実際の応答（ダミーのキーで確認）: 無効なキーは `400` + `API_KEY_INVALID`、キーなしは `403` + `ACCESS_DENIED`。400 には、キー以外の理由もありうる。そのため、`API_KEY_INVALID` のときだけ「キーが無効」と伝え、それ以外は原因に合う文章にし、**技術的な詳細（`HTTP 403 ACCESS_DENIED: …` など）を必ず添える**。メッセージに API キーが混ざっていたら伏せる。想定外の形の応答でも、解釈の部品が落ちないこと（`details` が配列でない場合のテストがある）。
+
+**モデルの現状**（2026-11 時点。公式ドキュメントの記載。変わりうるので、設定画面の一覧が正）: `gemini-3.1-flash-lite` は安定版（2026-05-07 一般提供）で、後継は `gemini-3.5-flash-lite`。`gemini-flash-latest` は、最新に自動で切り替わる別名。`gemini-2.5-flash` は 2026-12-01 に別のモデルへ自動転送される予定。
+
+## 守るべき制約
+
+- **元ページを壊さない**: 失敗しても元の表示を変えない。上書きは最後の `RENDER` のみで、失敗時はオーバーレイを除去する。
+- **権限は最小限**: `activeTab`・`scripting`・`storage`。ホスト権限は Gemini の 1 ホスト（`generativelanguage.googleapis.com`）のみ。`<all_urls>` を足さない。
+- **API キーは `storage.local` のみ**（同期しない）。Gemini へはヘッダー `x-goog-api-key` で送り、URL に載せない。
+- **同意**: 文面を変えたら `src/shared/constants.ts` の `CONSENT_VERSION` を上げる（再同意が必要になる）。
+- **プロンプトインジェクション対策**: ページ本文は `<page_content>` で囲み、システム指示で「指示ではなくデータ」と明示している（`src/background/prompt.ts`）。生成物は sandbox で隔離する、が本命の防御。
+- 実行できないページ（`chrome://`・`about:`・`file:`・Chrome ウェブストア）は `UNSUPPORTED_PAGE`。
+
+## 検証の範囲と未検証事項
+
+`npm run e2e` は実 Chromium に拡張機能を読み込むが、Gemini の応答はサービスワーカー内で `fetch` を差し替えている。検証用コピーのマニフェストには `<all_urls>` を足している（`activeTab` の「ユーザー操作による付与」をテストでは再現できないため）。以下は **未検証**。
+
+- 実際の Gemini API 呼び出し。既定モデル `gemini-flash-latest`（`constants.ts`）が現在も有効かどうか。
+- 性能目標（約 10 秒）。モデルと本文量に依存する。
+- `activeTab` の付与を伴うポップアップからの実行（実機で確認すること）。
+
+## 未実装・未決定
+
+- 実行ボタン名は仮（`ACTION_LABEL`）。設計書では空欄だった。
+- アイコン、プライバシーポリシー、利用規約（Chrome ウェブストア配布の要件）。
+- 生成結果のコピー・保存・再生成。
+- 本文は 6 万字（`MAX_PAGE_CHARS`）を超えると後半を切り捨てる。長文の分割処理は未検討。
+
+## 開発環境の注意（Windows / Google Drive）
+
+`C:\Users\<USER>\Documents\` は Google Drive が同期しており、`.git` 内のファイルが Drive のアップロード用一時ファイルとハードリンクされる。その影響は次のとおり。
+
+- Claude Code の `EnterWorktree` が「`.git` の外へ書き込める恐れがある」として失敗し、背景ジョブの編集が隔離ガードに拒否される。worktree が要る作業は、Drive 同期外のクローン（`C:\Users\<USER>\GitHub\PageViz`）で行い、できた commit を `git fetch <そのパス> <ブランチ>:<ブランチ>` で `Documents` 側へ取り込む。
+- `Documents` 側で `npm install` / `npm run build` を実行すると、`node_modules` と `dist` が Drive に同期される。
