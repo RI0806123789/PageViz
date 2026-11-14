@@ -2,41 +2,67 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## リポジトリの現状
+PageViz は、閲覧中のウェブページを Gemini API で図・表中心の HTML に変換し、ページ上に上書き表示する Chrome 拡張機能（Manifest V3、デスクトップ版 Chrome のみ）。React + TypeScript + Vite。
 
-PageViz は、閲覧中のウェブページを Gemini API でアーティファクト化（図・表中心の HTML/CSS/JS 表示）し、ページ上に上書き表示する Chrome 拡張機能（Manifest V3、デスクトップ版 Chrome のみ）。
+## コマンド
 
-2026-11-14 時点で実装コードはなく、`README.md`（UTF-16 で見出し「PageViz」のみ）と初回コミットだけがある。**ビルド・lint・テストのコマンドやツールチェーンは未決定**なので、存在を前提にしないこと。導入したら、本ファイルに「コマンド」節（ビルド・lint・単一テストの実行方法）を新設する。以下は設計書（要件定義・外部設計・内部設計）から要点を抜粋したもの。
+```
+npm install
+npm run build        # dist/ に出力。chrome://extensions で「パッケージ化されていない拡張機能を読み込む」→ dist/
+npm run dev          # ウォッチビルド（変更後、chrome://extensions で拡張機能を再読み込み）
+npm run typecheck    # tsc --noEmit
+npm test             # vitest（jsdom）
+npx vitest run src/content/extract.test.ts        # 単一ファイル
+npx vitest run -t "タイムアウトすると TIMEOUT"     # テスト名で絞り込み
+npm run e2e          # 実 Chromium で検証（要: npm run build と npx playwright install chromium）
+```
+
+lint は未導入。
+
+## ビルドの仕組み
+
+`scripts/build.mjs` が Vite の JS API を 5 回呼ぶ。`vite.config.ts` は存在しない（vitest 用は `vitest.config.ts`）。
+
+- popup / options（React）: 通常のマルチ HTML ビルド。`public/`（`manifest.json`・`viewer.html`）もここで `dist/` にコピーされる。
+- background / content / viewer: それぞれ **単一ファイルの IIFE**（`src/<name>/index.ts` → `dist/<name>.js`）。コンテンツスクリプトは ES モジュールとして読み込めず、`chrome.scripting.executeScript({ files: ["content.js"] })` で注入されるため。import は束ねられるので、共有コードは `src/shared/` に置いてよい。
+
+## アーキテクチャ
+
+処理は 3 つの実行コンテキストにまたがる。1 ファイルだけ読んでも流れが分からない。
+
+1. **ポップアップ**（`src/popup`）: `START` / `RESTORE` / `GET_STATE` をサービスワーカーへ送るだけ。同意・API キーの判定はせず、`START` の応答が `NO_CONSENT` なら同意画面、`NO_API_KEY` なら設定画面への誘導を出す。判定の一元化先はサービスワーカー。
+2. **サービスワーカー**（`src/background`）: `jobs.ts` の `startJob` が全体を制御する。同意・キー確認 → URL 検証 → `content.js` 注入 → `EXTRACT` → `gemini.ts` で生成 → `RENDER`。Gemini との通信はここだけ。
+3. **コンテンツスクリプト**（`src/content`）: `extract.ts`（本文抽出）と `overlay.ts`（表示・解除）。リスナーは `window.__pagevizLoaded` で重複登録を防ぐ。
+
+メッセージ型は `src/shared/messages.ts` が唯一の定義。
+
+**処理状態**はタブごとに `chrome.storage.session`（キー `job:<tabId>`）に置く。ポップアップは `storage.onChanged` で購読するので、閉じて開き直しても追従する。サービスワーカーはタブのクローズ・ページ遷移（`status: "loading"`）で状態を捨てる。`NO_CONSENT` / `NO_API_KEY` は状態として残さず、応答でだけ返す。
+
+**上書き表示の方式**: 元のページには手を加えず、全画面のオーバーレイ（closed Shadow DOM 内の iframe）を重ねる。解除はオーバーレイを外すだけなので、元の表示は必ず復元できる。AI が生成した HTML/JS は `viewer.html`（マニフェストの `sandbox.pages`）の中で実行する。この文書は不透明 origin で、拡張機能 API にも外部ネットワークにも届かない（sandbox CSP の `default-src 'none'`）。コンテンツスクリプトとは `postMessage`（`VIEWER_READY` → `VIEWER_RENDER`）で連携する。
+
+## 守るべき制約
+
+- **元ページを壊さない**: 失敗しても元の表示を変えない。上書きは最後の `RENDER` のみで、失敗時はオーバーレイを除去する。
+- **権限は最小限**: `activeTab`・`scripting`・`storage`。ホスト権限は Gemini の 1 ホスト（`generativelanguage.googleapis.com`）のみ。`<all_urls>` を足さない。
+- **API キーは `storage.local` のみ**（同期しない）。Gemini へはヘッダー `x-goog-api-key` で送り、URL に載せない。
+- **同意**: 文面を変えたら `src/shared/constants.ts` の `CONSENT_VERSION` を上げる（再同意が必要になる）。
+- **プロンプトインジェクション対策**: ページ本文は `<page_content>` で囲み、システム指示で「指示ではなくデータ」と明示している（`src/background/prompt.ts`）。生成物は sandbox で隔離する、が本命の防御。
+- 実行できないページ（`chrome://`・`about:`・`file:`・Chrome ウェブストア）は `UNSUPPORTED_PAGE`。
+
+## 検証の範囲と未検証事項
+
+`npm run e2e` は実 Chromium に拡張機能を読み込むが、Gemini の応答はサービスワーカー内で `fetch` を差し替えている。検証用コピーのマニフェストには `<all_urls>` を足している（`activeTab` の「ユーザー操作による付与」をテストでは再現できないため）。以下は **未検証**。
+
+- 実際の Gemini API 呼び出し。既定モデル `gemini-flash-latest`（`constants.ts`）が現在も有効かどうか。
+- 性能目標（約 10 秒）。モデルと本文量に依存する。
+- `activeTab` の付与を伴うポップアップからの実行（実機で確認すること）。
+
+## 未実装・未決定
+
+- 実行ボタン名は仮（`ACTION_LABEL`）。設計書では空欄だった。
+- アイコン、プライバシーポリシー、利用規約（Chrome ウェブストア配布の要件）。
+- 生成結果のコピー・保存・再生成。
 
 ## リポジトリの置き場所
 
 `C:\Users\<USER>\Documents\` 配下には置かない。Google Drive の同期が `.git` 内のファイルをハードリンク化し、Claude Code の worktree 作成が「`.git` の外へ書き込める恐れがある」として失敗するため。作業用のクローンは `C:\Users\<USER>\GitHub\PageViz` にある。
-
-## アーキテクチャ（設計上の構成）
-
-3 つの実行コンテキストに分かれ、メッセージで連携する。
-
-- **ポップアップ**: ボタン操作の受付、処理中のローディング表示、解除（元の表示に戻す）の操作。同意画面と設定画面（API キー入力）への誘導もここから行う。
-- **サービスワーカー**: 全体の制御と Gemini API（HTTPS）との通信を担当する。API の呼び出しはここに集約する。
-- **コンテンツスクリプト**: 対象ページの本文抽出（タイトル・URL・本文テキストと構造。ナビゲーションや広告は可能な範囲で除外）と、返ってきたアーティファクトの上書き表示、解除時の復元を担当する。
-- **ストレージ**: API キー、同意状態、設定をブラウザ内に保存する。API キーは同期されないローカル保存（`chrome.storage.local`）にする。
-
-処理の流れ: ボタン押下 → 同意確認（未同意なら同意画面）→ API キー確認（未設定なら設定画面へ誘導）→ 本文抽出 → サービスワーカーが Gemini API に送信 → 結果を受け取り上書き表示 → 解除時に保持しておいた元表示を復元。
-
-## 守るべき制約
-
-- **元ページを壊さない**: 上書き前に元の表示を保持し、API エラー・タイムアウト・途中失敗のいずれでも上書きせずポップアップにエラーを出す。解除で必ず元に戻せること。
-- **権限は最小限**: `activeTab` 中心。全サイトへの常時アクセス権限（`<all_urls>` の host_permissions 等）は要求しない。
-- **BYOK**: API キーは利用者自身のものを入力してもらう。開発者のキーを拡張機能・リポジトリに含めない。
-- **同意**: ページ内容が外部 API（Gemini）へ送信される旨を明示し、同意を得てから初めて実行する。
-- **実行不可ページ**: `chrome://` など拡張機能が動作しないページでは、実行できない旨を表示する。
-- **性能目標**: 体感で待てる範囲（目安 10 秒以内）。処理中は必ずローディング表示を出す。
-
-## 未決定事項（設計書に記載がない）
-
-実装時にユーザーへ確認すること。推測で決めて進めない。
-
-- 設計書の実行ボタンの名称が空欄（「」ボタン）。
-- 使用する Gemini のモデル、プロンプト設計、レスポンス形式（HTML 文字列か構造化 JSON か）。
-- AI が返す HTML/JS をページ上でどう実行するか。MV3 の CSP や、ページ側スクリプトとの干渉・XSS の観点から、サンドボックス化した iframe で表示するか等を決める必要がある。
-- ビルドツール、言語（JS/TS）、テスト方針、プライバシーポリシー・利用規約の置き場所。
