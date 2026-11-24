@@ -187,6 +187,37 @@ try {
     check("実行中でないときの中止で、ページに何も起きない", !(await hasOverlay(page)) && (await h1Text(page)) === "見出し");
     await page.close();
   }
+
+  // ---------- F. 生成中にページが移動する / タブが閉じられる（古い処理が残って、新しい処理を妨げない）----------
+  {
+    const { page, tabId } = await open();
+    await configure("hang");
+    const started = send({ type: "START", tabId });
+    check("[遷移] 生成の段階まで進む", await waitForStage(tabId, "generate"));
+
+    await page.goto("http://localhost:5195/next"); // 通信中にページが移動する
+    const finished = await Promise.race([started, sleep(3000).then(() => "timeout")]);
+    check("[遷移] 実行中だった START は idle で終わる（詰まらない）", finished?.status === "idle", JSON.stringify(finished));
+    const c = await counters();
+    check("[遷移] Gemini への通信が打ち切られた", c.calls === 1 && c.aborted === 1, JSON.stringify(c));
+
+    await configure("fast");
+    const again = await send({ type: "START", tabId });
+    check("[遷移] 移動した先のページで、すぐに実行できる（done になる）", again.status === "done", JSON.stringify(again));
+    check("[遷移] 移動した先のページに結果が表示される", await hasOverlay(page));
+    await send({ type: "RESTORE", tabId });
+    await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).catch(() => {});
+    await page.close();
+  }
+  {
+    const { page, tabId } = await open();
+    await configure("hang");
+    const started = send({ type: "START", tabId });
+    await waitForStage(tabId, "generate");
+    await page.close(); // 通信中にタブが閉じられる
+    const finished = await Promise.race([started, sleep(3000).then(() => "timeout")]);
+    check("[タブを閉じる] 実行中だった START は idle で終わり、通信も打ち切られる", finished?.status === "idle" && (await counters()).aborted === 1, JSON.stringify(finished));
+  }
 } finally {
   await context.close();
   server.close();

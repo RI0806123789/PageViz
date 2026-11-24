@@ -113,16 +113,24 @@ export async function startJob(tabId: number): Promise<JobState> {
 }
 
 /**
+ * 実行中の処理があれば、通信を打ち切り、次の段階に進まないようにする（状態は書かない）。
+ * 「中止」のほか、タブが閉じられた・ページが移動したときにも使う
+ * （古い処理が、新しいページでの処理の開始を妨げたり、結果を書き込んだりしないように）。
+ */
+export function abortRunningJob(tabId: number): void {
+  const job = runningJobs.get(tabId);
+  if (!job) return;
+  job.cancelled = true;
+  job.controller.abort();
+}
+
+/**
  * 「中止」: Gemini への通信を打ち切り、状態を「待機」に戻す。元のページには何もしない。
  * 通信中でない段階（本文の抽出など）は打ち切れないので、実行中の処理が次の段階に進む前に止まる。
  * 「待機」を書くのは、ここだけ（止まった処理が書くと、その後に始まった新しい処理の状態を壊すため）。
  */
 export async function cancelJob(tabId: number): Promise<JobState> {
-  const job = runningJobs.get(tabId);
-  if (job) {
-    job.cancelled = true;
-    job.controller.abort();
-  }
+  abortRunningJob(tabId);
   const idle: JobState = { status: "idle" };
   await setJobState(tabId, idle);
   return idle;
