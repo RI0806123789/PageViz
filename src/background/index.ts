@@ -2,7 +2,7 @@
 import type { BackgroundRequest, ContentEvent } from "../shared/messages";
 import { getJobState, setJobState } from "../shared/storage";
 import { seedDevApiKey } from "./dev-key";
-import { cancelJob, restoreJob, startJob } from "./jobs";
+import { abortRunningJob, cancelJob, restoreJob, startJob } from "./jobs";
 
 // インストール・更新・再読み込みのとき（開発ビルドでのみ API キーを初期化する）
 chrome.runtime.onInstalled.addListener(() => {
@@ -35,9 +35,13 @@ chrome.runtime.onMessage.addListener(
 );
 
 // タブが閉じられた、またはページが移動したら、そのタブの処理状態を捨てる。
+// 実行中の処理も打ち切る（残すと、新しいページでの開始が妨げられる）。
 chrome.tabs.onRemoved.addListener((tabId) => {
+  abortRunningJob(tabId);
   void setJobState(tabId, { status: "idle" });
 });
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status === "loading") void setJobState(tabId, { status: "idle" });
+  if (changeInfo.status !== "loading") return;
+  abortRunningJob(tabId);
+  void setJobState(tabId, { status: "idle" });
 });
