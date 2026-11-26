@@ -191,7 +191,15 @@ for (const scheme of ["light", "dark"]) {
     await sender.goto(`chrome-extension://${id}/options.html`);
     const started = await sender.evaluate((t) => chrome.runtime.sendMessage({ type: "START", tabId: t }), articleTab);
     check(`[${scheme}] 図解: START が done を返す`, started.status === "done", JSON.stringify(started));
-    await article.waitForTimeout(2200); // 表示アニメーション（1.4 秒）の完了後
+    // 塗り替え（1.4 秒）と、その後の図表の描画の完了を待つ。描画中は、図表が描画前の状態（隠れた状態）に
+    // なるため、描画の完了（viewer の pv-armed クラスが外れる）まで待ってから、描画された色を測る。
+    await article.waitForTimeout(1600);
+    const viewerFrame = article.frames().find((f) => f.url().startsWith(`chrome-extension://${id}/viewer.html`));
+    await viewerFrame
+      ?.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 15_000 })
+      .catch(() => {});
+    check(`[${scheme}] 図解: 描画が完了している（隠れた状態が残らない）`, !!viewerFrame
+      && (await viewerFrame.evaluate(() => !document.documentElement.classList.contains("pv-armed"))));
 
     const shotBuf = await article.screenshot({ path: path.join(OUT, `${scheme}-図解（ページ上）.png`) });
     const pixelAt = (buf, x, y) =>

@@ -3,7 +3,7 @@
 // 解除はオーバーレイを取り除くだけなので、元の表示は必ず復元できる。
 // AI が生成した HTML/JS は、拡張機能のサンドボックスページ（viewer.html）の中で
 // 実行する。viewer はページとも拡張機能 API とも切り離され、ネットワークも使えない。
-import { VIEWER_READY, VIEWER_RENDER } from "../shared/messages";
+import { VIEWER_PLAY, VIEWER_READY, VIEWER_RENDER } from "../shared/messages";
 
 const HOST_ID = "pageviz-root";
 const VIEWER_READY_TIMEOUT_MS = 5_000;
@@ -147,9 +147,11 @@ function settle(state: OverlayState): void {
 
 // 結果を上から下へ塗り替えるように表示する。アニメーションの完了は待たない
 // （タブが裏にあっても、呼び出し元の処理を止めないため）。
-function playReveal(state: OverlayState): void {
+// 塗り替えている間、viewer は図表を描画前の状態で待っている（見えるのは白いキャンバスだけ）。
+// 塗り替えが終わったら、描画の合図（VIEWER_PLAY）を送る。合図が来なくても、viewer が自分で完成形にする。
+function playReveal(state: OverlayState, animate: boolean): void {
   state.phase = "revealing";
-  if (!canAnimate()) {
+  if (!animate) {
     settle(state);
     return;
   }
@@ -159,9 +161,11 @@ function playReveal(state: OverlayState): void {
   const brush = state.brush.animate(brushFrames(false), timing);
   state.animations = [wipe, brush];
 
-  // 途中で解除（逆再生）された場合は、phase が変わっているので何もしない。
+  // 途中で解除（逆再生）された場合は、phase が変わっているので何もしない（描画の合図も送らない）。
   const finish = (): void => {
-    if (state.phase === "revealing") settle(state);
+    if (state.phase !== "revealing") return;
+    settle(state);
+    state.frame.contentWindow?.postMessage({ type: VIEWER_PLAY }, "*");
   };
   wipe.finished.then(finish, finish);
 }
@@ -249,8 +253,10 @@ export async function showOverlay(html: string, onClosedByUser: () => void): Pro
   try {
     await waitForViewer(frame);
     // サンドボックスページの origin は不透明なため、targetOrigin は "*" になる。
-    frame.contentWindow?.postMessage({ type: VIEWER_RENDER, html }, "*");
-    playReveal(state);
+    // animate: 描画アニメーションを使うか（「視覚効果を減らす」設定では、完成形をすぐ表示する）。
+    const animate = canAnimate();
+    frame.contentWindow?.postMessage({ type: VIEWER_RENDER, html, animate }, "*");
+    playReveal(state, animate);
   } catch (error) {
     // ページの CSP が拡張機能のフレームを禁じている場合など。元の表示に戻す。
     hideOverlay();

@@ -1,0 +1,78 @@
+// 図表の描画アニメーションの「計画」。DOM に触れない純粋な計算だけを置く（単体テストの対象）。
+// 実際のクラス付与・観測は draw.ts が行う。
+import { DRAW_TOTAL_MAX_MS, DRAW_UNIT_MAX_MS } from "../shared/constants";
+
+// 1 つの要素が出る（線が引かれる・箱が現れる・棒が伸びる）のにかかる時間の目安。
+export const STEP_DURATION_MS = 600;
+// 図の中で、隣り合う要素が始まる間隔の上限。要素が多いと、1 つの図の上限に収まるよう詰める。
+export const STEP_GAP_MS = 120;
+// 文章などの 1 ブロックだけの単位で、次の単位が始まるまでの間隔。
+export const BLOCK_GAP_MS = 80;
+// 図の最後の要素が始まった後、次の単位が始まるまでの余白。
+const UNIT_TAIL_MS = 200;
+
+/** count 個の要素を順に出すときの、隣り合う要素の開始の間隔（ミリ秒）。 */
+export function stepGap(count: number): number {
+  if (count <= 1) return 0;
+  const room = DRAW_UNIT_MAX_MS - STEP_DURATION_MS;
+  return Math.max(0, Math.min(STEP_GAP_MS, room / (count - 1)));
+}
+
+export interface UnitSchedule {
+  /** 描画の合図からの開始時刻。null なら、期限を過ぎているので、アニメーションせず即表示する。 */
+  start: number | null;
+  /** 単位の中の、隣り合う要素の開始の間隔。 */
+  gap: number;
+  /** 次の単位が始められる時刻（直列に並べるための目印）。 */
+  next: number;
+}
+
+/**
+ * 画面に入った単位（図・表・文章のブロック）の開始時刻を決める。
+ * @param count  その単位の要素の数
+ * @param now    描画の合図からの経過時間
+ * @param cursor 前の単位が終わる（次が始められる）時刻
+ */
+export function scheduleUnit(count: number, now: number, cursor: number): UnitSchedule {
+  const start = Math.max(now, cursor);
+  if (start >= DRAW_TOTAL_MAX_MS) return { start: null, gap: 0, next: cursor };
+  const gap = stepGap(count);
+  const span = count <= 1 ? BLOCK_GAP_MS : (count - 1) * gap + UNIT_TAIL_MS;
+  return { start, gap, next: start + span };
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type BarDirection = "up" | "right";
+
+const MIN_BARS = 3;
+
+/**
+ * 棒グラフの棒を見つける。幅と下端がそろった 3 本以上は、下から伸びる棒（"up"）。
+ * 高さと左端がそろった 3 本以上は、左から伸びる棒（"right"）。
+ * 戻り値は boxes と同じ並びで、棒でなければ null。
+ */
+export function findBars(boxes: Box[]): (BarDirection | null)[] {
+  const upKeys = boxes.map((b) => `${Math.round(b.width)}:${Math.round(b.y + b.height)}`);
+  const rightKeys = boxes.map((b) => `${Math.round(b.height)}:${Math.round(b.x)}`);
+  const count = (keys: string[]): Map<string, number> => {
+    const map = new Map<string, number>();
+    keys.forEach((key) => map.set(key, (map.get(key) ?? 0) + 1));
+    return map;
+  };
+  const upCounts = count(upKeys);
+  const rightCounts = count(rightKeys);
+
+  return boxes.map((box, i) => {
+    // 幅も高さも 0 の箱は、棒ではない。
+    if (box.width <= 0 || box.height <= 0) return null;
+    if ((upCounts.get(upKeys[i] as string) ?? 0) >= MIN_BARS) return "up";
+    if ((rightCounts.get(rightKeys[i] as string) ?? 0) >= MIN_BARS) return "right";
+    return null;
+  });
+}
