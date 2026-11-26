@@ -9,6 +9,10 @@
 //  - 合図が来ない・途中で例外・タブが裏でアニメーションが進まない、のいずれでも、
 //    保険のタイマーが、隠した状態をすべて解いて完成形にする。
 //  - 描画は、全体で DRAW_TOTAL_MAX_MS を超えて新しく始めない。超えた分は即表示する。
+//
+// 逐次の表示（streaming）では、文書が書きかけのまま、完結した単位ごとに追記される。そのたびに extend() で、
+// 追加された部分だけを対象に、描画前の状態を作る（すでに対象にした要素は、描画の後でも、やり直さない）。
+// 終わり（finish）までは、描画が済んでも、片付けない（後から単位が届くため）。
 import { DRAW_TOTAL_MAX_MS, DRAW_UNIT_MAX_MS, VIEWER_PLAY_WAIT_MS } from "../shared/constants";
 import { type Box, findBars, scheduleUnit, type BarDirection } from "./drawPlan";
 
@@ -28,6 +32,10 @@ interface Unit {
 export interface Drawing {
   /** 描画を始める（塗り替えが終わった合図）。 */
   play(): void;
+  /** 逐次の表示で、文書に追記した後に呼ぶ。追加された部分を、描画の対象にする。 */
+  extend(): void;
+  /** 逐次の表示が終わった（これ以上、追記されない）。描画が済んだら、片付ける。 */
+  finish(): void;
   /** 隠した状態をすべて解いて完成形にし、タイマーなどを片付ける。何度呼んでも安全。 */
   settle(): void;
 }
@@ -90,18 +98,22 @@ function insideNonRender(el: Element, svg: Element): boolean {
  * 描画前の状態を作る。生成された HTML を書き込んだ直後に呼ぶ。
  * 失敗したら（例外・対象なし）、何も変えずに null を返す。
  */
-export function startDrawing(doc: Document): Drawing | null {
+export function startDrawing(doc: Document, options: { streaming?: boolean } = {}): Drawing | null {
   const view = doc.defaultView;
   const body = doc.body;
   const root = doc.documentElement;
   if (!view || !body) return null;
 
+  const streaming = options.streaming === true;
   const live = new Set<Element>(); // まだ隠した状態（クラスつき）の要素
+  const known = new Set<Element>(); // すでに対象にした単位の根（追記のたびに、やり直さないための目印）
   const units: Unit[] = [];
   const unitOfRoot = new Map<Element, Unit>();
+  const pending: Unit[] = []; // 追加されたが、まだ観測を始めていない単位
   let stepCount = 0;
   let played = false;
   let settled = false;
+  let ended = !streaming; // これ以上、追記されない（一括の表示では、最初から true）
   let playStart = 0;
   let cursor = 0;
   let observer: IntersectionObserver | null = null;
@@ -112,6 +124,7 @@ export function startDrawing(doc: Document): Drawing | null {
   const computed = (el: Element): CSSStyleDeclaration => view.getComputedStyle(el);
 
   function addUnit(unitRoot: Element, steps: Step[]): void {
+    known.add(unitRoot);
     if (steps.length === 0 || units.length >= MAX_UNITS || stepCount + steps.length > MAX_STEPS) return;
     const unit: Unit = { index: units.length, root: unitRoot, steps };
     units.push(unit);
@@ -121,6 +134,7 @@ export function startDrawing(doc: Document): Drawing | null {
       step.el.classList.add(KIND_CLASS[step.kind]);
       live.add(step.el);
     });
+    pending.push(unit);
   }
 
   function cleanup(el: Element): void {
@@ -133,7 +147,7 @@ export function startDrawing(doc: Document): Drawing | null {
   function release(el: Element): void {
     if (!live.delete(el)) return;
     cleanup(el);
-    if (live.size === 0) settle();
+    if (live.size === 0 && ended) settle();
   }
 
   function settle(): void {
@@ -221,19 +235,22 @@ export function startDrawing(doc: Document): Drawing | null {
   function collect(el: Element): void {
     const tag = el.localName.toLowerCase();
     if (SKIP_TAGS.has(tag)) return;
+    // すでに対象にした単位は、描画で作業が済んで（クラスを外して）いても、やり直さない。
+    const already = known.has(el);
 
     if (tag === "svg") {
-      addUnit(el, svgSteps(el as SVGSVGElement));
+      if (!already) addUnit(el, svgSteps(el as SVGSVGElement));
       return;
     }
     if (tag === "table") {
+      if (already) return;
       const table = el as HTMLTableElement;
       const rows: Element[] = [...(table.caption ? [table.caption] : []), ...Array.from(table.rows)];
       addUnit(el, rows.map((row): Step => ({ el: row, kind: "pop" })));
       return;
     }
     if (MEDIA_TAGS.has(tag)) {
-      addUnit(el, [{ el, kind: "pop" }]);
+      if (!already) addUnit(el, [{ el, kind: "pop" }]);
       return;
     }
 
@@ -242,11 +259,11 @@ export function startDrawing(doc: Document): Drawing | null {
 
     if (!hasBlockChild(el)) {
       // 文章のブロック（または、中身のない箱）。文字か、背景・罫線があるものだけを対象にする。
-      if ((el.textContent ?? "").trim() !== "" || hasBox(style)) addUnit(el, [{ el, kind: "pop" }]);
+      if (!already && ((el.textContent ?? "").trim() !== "" || hasBox(style))) addUnit(el, [{ el, kind: "pop" }]);
       return;
     }
     // 背景・罫線のある入れ物（カードなど）は、先に現れ、その中身が続く。
-    if (hasBox(style)) addUnit(el, [{ el, kind: "pop" }]);
+    if (!already && hasBox(style)) addUnit(el, [{ el, kind: "pop" }]);
     Array.from(el.children).forEach(collect);
   }
 
@@ -254,7 +271,7 @@ export function startDrawing(doc: Document): Drawing | null {
 
   function startUnit(unit: Unit): void {
     const now = performance.now() - playStart;
-    const schedule = scheduleUnit(unit.steps.length, now, cursor);
+    const schedule = scheduleUnit(unit.steps.length, now, cursor, streaming ? "stream" : "page");
     if (schedule.start === null) {
       // 期限を過ぎた分は、アニメーションせず、すぐ完成形にする。
       unit.steps.forEach((step) => release(step.el));
@@ -268,20 +285,21 @@ export function startDrawing(doc: Document): Drawing | null {
     });
   }
 
-  function play(): void {
-    if (played || settled) return;
-    played = true;
-    window.clearTimeout(waitTimer);
-    playStart = performance.now();
-    // 期限を過ぎて始めた最後の単位も終わるまでの余裕を見て、残りを片付ける。
+  // 期限を過ぎて始めた最後の単位も終わるまでの余裕を見て、残りを片付ける。
+  // 逐次の表示では、追記が終わってから数える（生成が長くても、その間に片付けてしまわない）。
+  function armEndTimer(): void {
+    window.clearTimeout(endTimer);
     endTimer = window.setTimeout(settle, DRAW_TOTAL_MAX_MS + DRAW_UNIT_MAX_MS + 600);
+  }
 
+  // 画面に入った単位から描く。画面の外の図を先に描き終えない（長い記事向け）。
+  function observePending(): void {
+    const units = pending.splice(0);
     if (typeof IntersectionObserver !== "function") {
       units.forEach(startUnit);
       return;
     }
-    // 画面に入った単位から描く。画面の外の図を先に描き終えない（長い記事向け）。
-    observer = new IntersectionObserver((entries) => {
+    observer ??= new IntersectionObserver((entries) => {
       entries
         .filter((entry) => entry.isIntersecting)
         .map((entry) => unitOfRoot.get(entry.target))
@@ -295,10 +313,33 @@ export function startDrawing(doc: Document): Drawing | null {
     units.forEach((unit) => observer?.observe(unit.root));
   }
 
+  function play(): void {
+    if (played || settled) return;
+    played = true;
+    window.clearTimeout(waitTimer);
+    playStart = performance.now();
+    if (ended) armEndTimer();
+    observePending();
+  }
+
+  function extend(): void {
+    if (settled || !body) return;
+    Array.from(body.children).forEach(collect);
+    if (played) observePending(); // 合図の後に届いた単位は、すぐ観測する（合図の前なら、合図まで待つ）
+  }
+
+  function finish(): void {
+    if (settled || ended) return;
+    ended = true;
+    if (played) armEndTimer();
+    if (live.size === 0) settle();
+  }
+
   // ---------- 準備 ----------
   try {
     Array.from(body.children).forEach(collect);
-    if (units.length === 0) {
+    // 一括の表示で、対象がなければ、何もしない。逐次の表示は、後から単位が届くので、対象がなくても始める。
+    if (units.length === 0 && !streaming) {
       live.forEach(cleanup);
       return null;
     }
@@ -315,5 +356,5 @@ export function startDrawing(doc: Document): Drawing | null {
     return null;
   }
 
-  return { play, settle };
+  return { play, settle, extend, finish };
 }

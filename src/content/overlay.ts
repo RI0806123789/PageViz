@@ -3,7 +3,14 @@
 // 解除はオーバーレイを取り除くだけなので、元の表示は必ず復元できる。
 // AI が生成した HTML/JS は、拡張機能のサンドボックスページ（viewer.html）の中で
 // 実行する。viewer はページとも拡張機能 API とも切り離され、ネットワークも使えない。
-import { VIEWER_PLAY, VIEWER_READY, VIEWER_RENDER } from "../shared/messages";
+import {
+  VIEWER_PLAY,
+  VIEWER_READY,
+  VIEWER_RENDER,
+  VIEWER_STREAM_CHUNK,
+  VIEWER_STREAM_END,
+  VIEWER_STREAM_START,
+} from "../shared/messages";
 
 const HOST_ID = "pageviz-root";
 const VIEWER_READY_TIMEOUT_MS = 5_000;
@@ -30,12 +37,18 @@ interface OverlayState {
   previousOverflow: string;
   phase: Phase;
   animations: Animation[];
+  /** 逐次の表示のときの、処理ごとの識別子（一括の表示では、なし） */
+  streamId?: string;
+  /** 逐次の表示を、終わりまで受け取った */
+  streamEnded: boolean;
 }
 
 let overlay: OverlayState | null = null;
 
-export function isOverlayShown(): boolean {
-  return overlay !== null;
+/** 表示が出ているか。streamId を渡したときは、その処理の逐次の表示が出ているときだけ true。 */
+export function isOverlayShown(streamId?: string): boolean {
+  if (overlay === null) return false;
+  return streamId === undefined || overlay.streamId === streamId;
 }
 
 function canAnimate(): boolean {
@@ -215,7 +228,9 @@ function waitForViewer(frame: HTMLIFrameElement): Promise<void> {
   });
 }
 
-export async function showOverlay(html: string, onClosedByUser: () => void): Promise<void> {
+// オーバーレイを作って重ね、表示用ページ（viewer）の準備ができるまで待つ。
+// この時点では、結果の iframe は完全に隠れていて、元のページが見える。
+async function mountOverlay(onClosedByUser: () => void, streamId?: string): Promise<OverlayState> {
   hideOverlay(); // 前のオーバーレイがあれば、演出なしで即座に取り除く
 
   const host = document.createElement("div");
@@ -247,19 +262,71 @@ export async function showOverlay(html: string, onClosedByUser: () => void): Pro
   const previousOverflow = document.documentElement.style.overflow;
   document.documentElement.append(host);
   document.documentElement.style.overflow = "hidden";
-  const state: OverlayState = { host, frame, brush, closeButton, previousOverflow, phase: "loading", animations: [] };
+  const state: OverlayState = {
+    host,
+    frame,
+    brush,
+    closeButton,
+    previousOverflow,
+    phase: "loading",
+    animations: [],
+    streamId,
+    streamEnded: false,
+  };
   overlay = state;
 
   try {
     await waitForViewer(frame);
-    // サンドボックスページの origin は不透明なため、targetOrigin は "*" になる。
-    // animate: 描画アニメーションを使うか（「視覚効果を減らす」設定では、完成形をすぐ表示する）。
-    const animate = canAnimate();
-    frame.contentWindow?.postMessage({ type: VIEWER_RENDER, html, animate }, "*");
-    playReveal(state, animate);
   } catch (error) {
     // ページの CSP が拡張機能のフレームを禁じている場合など。元の表示に戻す。
     hideOverlay();
     throw error;
   }
+  return state;
+}
+
+export async function showOverlay(html: string, onClosedByUser: () => void): Promise<void> {
+  const state = await mountOverlay(onClosedByUser);
+  // サンドボックスページの origin は不透明なため、targetOrigin は "*" になる。
+  // animate: 描画アニメーションを使うか（「視覚効果を減らす」設定では、完成形をすぐ表示する）。
+  const animate = canAnimate();
+  state.frame.contentWindow?.postMessage({ type: VIEWER_RENDER, html, animate }, "*");
+  playReveal(state, animate);
+}
+
+// ---------- 逐次の表示 ----------
+// 生成の途中から、完結した単位ごとに追記していく。最初の単位が届いた時点で、塗り替えを始める
+// （それまでは、元のページが見え続ける。生成の開始と同時に始めると、最初の内容が届くまで、
+// 全面が白いキャンバスのままになるため）。
+
+/** 逐次の表示を始める。html は、先頭から最初の単位の終わりまで。 */
+export async function startStreamOverlay(streamId: string, html: string, onClosedByUser: () => void): Promise<void> {
+  const state = await mountOverlay(onClosedByUser, streamId);
+  const animate = canAnimate();
+  state.frame.contentWindow?.postMessage({ type: VIEWER_STREAM_START, html, animate }, "*");
+  playReveal(state, animate);
+}
+
+// 追記・終了を送れる表示か（同じ処理の、閉じ始めていない表示のとき）。違えば、続きは捨てる。
+function activeStream(streamId: string): OverlayState | null {
+  const state = overlay;
+  if (!state || state.streamId !== streamId || state.phase === "closing" || state.streamEnded) return null;
+  return state;
+}
+
+/** 続きの単位を追記する。表示がすでに取り除かれている（別の処理に置き換わった等）なら false。 */
+export function pushStreamChunk(streamId: string, html: string): boolean {
+  const state = activeStream(streamId);
+  if (!state) return false;
+  state.frame.contentWindow?.postMessage({ type: VIEWER_STREAM_CHUNK, html }, "*");
+  return true;
+}
+
+/** 残りを追記して、文書を閉じさせる。truncated は、途中で打ち切られたことを、画面に示す。 */
+export function endStream(streamId: string, html: string, truncated: boolean): boolean {
+  const state = activeStream(streamId);
+  if (!state) return false;
+  state.streamEnded = true;
+  state.frame.contentWindow?.postMessage({ type: VIEWER_STREAM_END, html, truncated }, "*");
+  return true;
 }

@@ -94,6 +94,23 @@ describe("システム指示", () => {
   });
 });
 
+describe("文書の構造（逐次の表示のため）", () => {
+  it("<head> に CSS をすべて入れて先に出し、本文は <section> ごとに完結させるよう指示している", () => {
+    expect(SYSTEM_INSTRUCTION).toMatch(/<head> に、<style> をすべて入れ、本文より先に/);
+    expect(SYSTEM_INSTRUCTION).toMatch(/<section> \.\.\. <\/section> で区切り/);
+    expect(SYSTEM_INSTRUCTION).toMatch(/<section> をまたいで開いたままにしない/);
+  });
+
+  it("図・表・文章は <section> の中に置き、入れ子にしないよう指示している", () => {
+    expect(SYSTEM_INSTRUCTION).toMatch(/すべて <section> の中に置き/);
+    expect(SYSTEM_INSTRUCTION).toMatch(/<section> は入れ子にしない/);
+  });
+
+  it("<script> は、最後の </section> の後ろに置くよう指示している", () => {
+    expect(SYSTEM_INSTRUCTION).toMatch(/<script> が必要なときだけ、最後の <\/section> の後ろ/);
+  });
+});
+
 describe("図表の量（もっと図や表で伝える）", () => {
   it("文章の量に上限を設け、超える内容は箇条書き・表・図にするよう指示している", () => {
     expect(SYSTEM_INSTRUCTION).toContain("連続する文章は 2 文");
