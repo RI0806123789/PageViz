@@ -1,0 +1,130 @@
+name: バグ報告
+description: 動かない・表示が崩れる・エラーが出る、などの不具合を報告する
+title: "fix: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        不具合の報告ありがとうございます。再現の手順が分かるほど、早く直せます。
+
+        **次のものは書かないでください（スクリーンショットも同じです）。**
+        - API キー（`AIza…` で始まる文字列など）
+        - 個人情報・機密情報、非公開のページ（メール、ネットバンキング、社内ページなど）の内容
+
+        **セキュリティ上の問題**（図解から外部へ情報が出る、権限を越えて動く、など）は、公開の issue ではなく、`SECURITY.md` の方法で、非公開に報告してください。
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 報告の前に
+      options:
+        - label: 既存の issue を検索して、同じ報告がないことを確かめました。
+          required: true
+        - label: README の「うまく動かないとき」を確認しました。
+          required: true
+        - label: API キー・個人情報・非公開ページの内容を、この報告に含めていません。
+          required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: 何が起きましたか
+      description: 起きたことを、簡潔に書いてください。
+      placeholder: 例）「ページを図解する」を押すと、30 秒ほど「生成中…」のままで、エラーになる。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現の手順
+      description: 手順を、番号をつけて書いてください。
+      placeholder: |
+        1. （ページ）を開く
+        2. 拡張機能のアイコンを押す
+        3. 「ページを図解する」を押す
+        4. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待した動作
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 実際の動作
+      description: 表示されたエラーの文言（`HTTP 403 ACCESS_DENIED` などの技術的な詳細を含めて）を、そのまま貼ってください。API キーが混ざっていないか、確かめてください。
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: どの段階で起きましたか
+      description: 生成中のポップアップに表示される段階です。
+      options:
+        - 準備（同意・API キーの確認）
+        - 本文の抽出
+        - 図解の生成（Gemini との通信）
+        - 表示（ページへの重ね表示・アニメーション）
+        - 元の表示に戻すとき
+        - ポップアップ・設定画面
+        - わからない
+    validations:
+      required: true
+  - type: input
+    id: url
+    attributes:
+      label: 再現するページの URL
+      description: 誰でも開ける公開ページに限ります。ログインが必要なページ・個人のページの URL は書かないでください。
+      placeholder: https://example.com/article
+  - type: input
+    id: pageviz-version
+    attributes:
+      label: PageViz のバージョン
+      description: "`chrome://extensions` の PageViz に表示されるバージョン（例: 0.1.0）。ソースからビルドしたときは、コミットのハッシュ（`git rev-parse --short HEAD`）も書いてください。"
+    validations:
+      required: true
+  - type: input
+    id: chrome-version
+    attributes:
+      label: Chrome のバージョン
+      description: "`chrome://version` で確認できます。"
+      placeholder: 例）131.0.6778.86
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS
+        - Linux
+        - ChromeOS
+        - その他
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: 使用した Gemini のモデル
+      description: 設定画面で選んでいるモデルです。
+      placeholder: 例）gemini-flash-latest
+  - type: textarea
+    id: logs
+    attributes:
+      label: 補足（ログ・スクリーンショットなど）
+      description: |
+        あれば、貼ってください。サービスワーカーのコンソールは、`chrome://extensions` → PageViz →「サービス ワーカー」から開けます。
+        API キー・個人情報・非公開ページの内容が、含まれていないことを確かめてください。
+  - type: checkboxes
+    id: conduct
+    attributes:
+      label: 行動規範
+      options:
+        - label: この issue を投稿することで、このプロジェクトの行動規範（`CODE_OF_CONDUCT.md`）に従うことに同意します。
+          required: true
