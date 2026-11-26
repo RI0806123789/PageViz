@@ -1,0 +1,320 @@
+// E2E: 「白いキャンバスを塗り替え、その中で図表を描く」二段の表示の検証。
+// 事前に: npm run build && npx playwright install chromium
+// 実時間に頼らず、ページ側は CDP の Animation ドメイン、viewer 側（別プロセスの iframe）は
+// Web Animations API（document.getAnimations()）で時刻を固定し、画面の画素の色を調べる。
+//   元のページ = 橙（#ffe4b5）、AI の結果の地 = 白、図表 = 濃い青（#0b3d91）
+import { chromium } from "playwright";
+import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const DIST = fileURLToPath(new URL("../dist", import.meta.url));
+const work = fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-draw-"));
+const EXT = path.join(work, "ext");
+fs.cpSync(DIST, EXT, { recursive: true });
+const manifestPath = path.join(EXT, "manifest.json");
+const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+manifest.host_permissions = ["<all_urls>"]; // activeTab の付与を再現できないため、検証用コピーのみ
+fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+
+const ORIGINAL = [255, 228, 181];
+const WHITE = [255, 255, 255];
+const BLUE = [11, 61, 145];
+const REVEAL_MS = 1400;
+const PLAY_WAIT_MS = 4000; // src/shared/constants.ts の VIEWER_PLAY_WAIT_MS
+
+const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title>
+<style>html,body{margin:0;background:#ffe4b5;height:3000px}</style></head><body>
+<main><h1>見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
+
+// 図表の見本。svg は左上に 1:1 で置く（画素の位置が、図の座標と一致する）。
+//   線: (100,50)→(700,50) 太さ 12 / 棒: 幅 100・下端 300 の 3 本 / 文字 / 表
+const FIGURE = `<svg width="800" height="400" viewBox="0 0 800 400">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0b3d91"/></marker></defs>
+  <path d="M 100 50 L 700 50" stroke="#0b3d91" stroke-width="12" fill="none" marker-end="url(#a)"/>
+  <rect x="100" y="150" width="100" height="150" fill="#0b3d91"/>
+  <rect x="250" y="100" width="100" height="200" fill="#0b3d91"/>
+  <rect x="400" y="200" width="100" height="100" fill="#0b3d91"/>
+  <text x="100" y="340" font-size="20" fill="#0b3d91">ラベル</text>
+</svg>`;
+const figurePage = (extra = "") =>
+  `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#fff;color:#0b3d91}
+  table{border-collapse:collapse}td{padding:4px 12px}</style></head><body>${FIGURE}
+  <table><tr><td>a</td><td>1</td></tr><tr><td>b</td><td>2</td></tr><tr><td>c</td><td>3</td></tr></table>
+  <div style="position:absolute;left:600px;top:450px;width:300px;padding:20px;background:#f5f5f5"><p style="margin:0;height:40px">カード</p></div>${extra}</body></html>`;
+// 画面の外（下）にもう 1 つ図がある長い記事
+const LONG = figurePage(
+  `<div style="height:2400px"></div>
+  <svg id="far" width="800" height="400" viewBox="0 0 800 400">
+    <rect x="100" y="150" width="100" height="150" fill="#0b3d91"/>
+    <rect x="250" y="100" width="100" height="200" fill="#0b3d91"/>
+    <rect x="400" y="200" width="100" height="100" fill="#0b3d91"/>
+  </svg>`,
+);
+
+const server = http.createServer((_req, res) => {
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+  res.end(ARTICLE);
+});
+await new Promise((r) => server.listen(5196, r));
+
+let failed = 0;
+const check = (name, ok, detail = "") => {
+  if (!ok) failed += 1;
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
+};
+const near = (a, b, tol = 14) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
+
+const context = await chromium.launchPersistentContext(path.join(work, "profile"), {
+  channel: "chromium",
+  headless: true,
+  viewport: { width: 1280, height: 800 },
+  args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+});
+
+try {
+  let [sw] = context.serviceWorkers();
+  if (!sw) sw = await context.waitForEvent("serviceworker");
+  const id = new URL(sw.url()).host;
+  await sw.evaluate(() => chrome.storage.local.set({ apiKey: "k", consent: { version: 1, acceptedAt: 1 } }));
+  const setResult = (html) =>
+    sw.evaluate((h) => {
+      self.fetch = async () =>
+        new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: h }] }, finishReason: "STOP" }] }));
+    }, html);
+
+  const sender = await context.newPage();
+  await sender.goto(`chrome-extension://${id}/popup.html`);
+  const send = (msg) => sender.evaluate((m) => chrome.runtime.sendMessage(m), msg);
+
+  const decoder = await context.newPage();
+  const pixel = async (page, x, y) => {
+    const png = await page.screenshot();
+    return decoder.evaluate(
+      async ({ b64, x, y }) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await img.decode();
+        const canvas = new OffscreenCanvas(img.width, img.height);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        return [...ctx.getImageData(x, y, 1, 1).data].slice(0, 3);
+      },
+      { b64: png.toString("base64"), x, y },
+    );
+  };
+
+  const openArticle = async (reducedMotion) => {
+    const page = await context.newPage();
+    await page.emulateMedia({ reducedMotion });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto("http://localhost:5196/");
+    const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ url: "http://localhost:5196/*" })).pop()?.id);
+    await page.bringToFront();
+    return { page, tabId, errors };
+  };
+  const viewerOf = async (page) => {
+    for (let i = 0; i < 60; i++) {
+      const frame = page.frames().find((f) => f.url().startsWith(`chrome-extension://${id}/viewer.html`));
+      if (frame) return frame;
+      await page.waitForTimeout(50);
+    }
+    return null;
+  };
+  const isArmed = (viewer) => viewer.evaluate(() => document.documentElement.classList.contains("pv-armed"));
+
+  // 塗り替え（ページ側の 2 つのアニメーション）を止め、指定の時刻へ動かす。
+  const holdWipe = async (page) => {
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Animation.enable");
+    const ids = [];
+    cdp.on("Animation.animationStarted", (e) => ids.length < 2 && ids.push(e.animation.id));
+    return {
+      ids,
+      pause: async () => {
+        for (let i = 0; i < 40 && ids.length < 2; i++) await page.waitForTimeout(50);
+        await cdp.send("Animation.setPaused", { animations: ids, paused: true });
+      },
+      seek: async (ms) => {
+        await cdp.send("Animation.seekAnimations", { animations: ids, currentTime: ms });
+        await page.waitForTimeout(150);
+      },
+      resume: () => cdp.send("Animation.setPaused", { animations: ids, paused: false }),
+    };
+  };
+
+  // viewer の描画アニメーションを止め、種類ごとに途中（時間の 40%）へ動かす。
+  const holdDrawAt40 = (viewer) =>
+    viewer.evaluate(() => {
+      const all = document.getAnimations();
+      all.forEach((a) => a.pause());
+      all.forEach((a) => {
+        const t = a.effect.getComputedTiming();
+        a.currentTime = Number(t.delay) + Number(t.duration) * 0.4;
+      });
+      return all.map((a) => a.animationName);
+    });
+  const finishDraw = (viewer) => viewer.evaluate(() => document.getAnimations().forEach((a) => a.finish()));
+
+  // ---------- A. 二段の流れ: 元のページ → 白いキャンバス → 描画の途中 → 完成形 ----------
+  {
+    await setResult(figurePage());
+    const { page, tabId, errors } = await openArticle("no-preference");
+    const wipe = await holdWipe(page);
+    const result = await send({ type: "START", tabId });
+    check("A: START が done を返す", result.status === "done", JSON.stringify(result));
+    await wipe.pause();
+    const viewer = await viewerOf(page);
+    check("A: viewer フレームが存在する", !!viewer);
+
+    // 塗り替えの途中: 上は白いキャンバス、下は元のページ。図の要素はまだ見えない。
+    await wipe.seek(REVEAL_MS * 0.5);
+    check("A: 塗り替えの途中: 上は白いキャンバス、下は元のページ",
+      near(await pixel(page, 1000, 100), WHITE) && near(await pixel(page, 1000, 700), ORIGINAL),
+      `上=${await pixel(page, 1000, 100)} 下=${await pixel(page, 1000, 700)}`);
+
+    // 塗り替えの直後（合図の前）: 全面が白いキャンバスで、図表は描画前の状態。
+    await wipe.seek(REVEAL_MS);
+    check("A: 塗り替えの直後: 図表が描画前の状態（viewer が待機している）", await isArmed(viewer));
+    const rowsHidden = await viewer.evaluate(() => document.querySelectorAll("tr.pv-pop").length);
+    check("A: 表の行が、描画前の状態になっている", rowsHidden === 3, `行: ${rowsHidden}`);
+    const early = [await pixel(page, 150, 50), await pixel(page, 150, 250), await pixel(page, 450, 250)];
+    check("A: 塗り替えの直後: 線・棒はまだ見えず、全面が白いキャンバス", early.every((p) => near(p, WHITE)), JSON.stringify(early));
+    const card = await pixel(page, 930, 520); // 背景つきの入れ物（カード）の、文字のない所
+    check("A: 塗り替えの直後: 背景つきのカードも、描画前は見えない（白いキャンバスのまま）", near(card, WHITE, 3), `カード=${card}`);
+    await page.screenshot({ path: path.join(os.tmpdir(), "pageviz-draw-canvas.png") });
+
+    // 合図が届く（塗り替えが終わる）と、描画が始まる。
+    await wipe.resume();
+    await viewer.waitForFunction(() => document.querySelector(".pv-on") !== null, null, { timeout: 5000 }).catch(() => {});
+    const names = await holdDrawAt40(viewer);
+    check("A: 合図の後、線・棒・文字・表の行の描画が始まる",
+      ["pv-draw", "pv-grow-y", "pv-pop"].every((n) => names.includes(n)), JSON.stringify(names));
+    await page.waitForTimeout(200);
+
+    // 描画の途中（時間の 40%）: 線は途中まで、棒は下から途中まで。
+    const lineLeft = await pixel(page, 150, 50);
+    const lineRight = await pixel(page, 680, 50);
+    check("A: 描画の途中: 線が途中まで引かれている（左は引かれ、右端はまだ）",
+      near(lineLeft, BLUE) && near(lineRight, WHITE), `左=${lineLeft} 右端=${lineRight}`);
+    const barBottom = await pixel(page, 150, 290);
+    const barTop = await pixel(page, 150, 160);
+    check("A: 描画の途中: 棒が基線（下）から途中まで伸びている", near(barBottom, BLUE) && near(barTop, WHITE),
+      `下=${barBottom} 上=${barTop}`);
+    await page.screenshot({ path: path.join(os.tmpdir(), "pageviz-draw-mid.png") });
+
+    // 完成形
+    await finishDraw(viewer);
+    await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(150);
+    check("A: 描画の後: 隠れた状態が残らない", !(await isArmed(viewer)));
+    const leftovers = await viewer.evaluate(() => document.querySelectorAll('[class*="pv-"]').length);
+    check("A: 描画の後: 付けたクラスが残らない（作者の指定どおりの見た目に戻る）", leftovers === 0, `残り: ${leftovers}`);
+    const done = [await pixel(page, 680, 50), await pixel(page, 150, 160), await pixel(page, 450, 250)];
+    check("A: 描画の後: 完成形（線の右端・棒の上端・棒）が見える", done.every((p) => near(p, BLUE)), JSON.stringify(done));
+    const cardDone = await pixel(page, 930, 520);
+    check("A: 描画の後: カードの背景が、作者の指定どおり（#f5f5f5）に見える", near(cardDone, [245, 245, 245], 3), `カード=${cardDone}`);
+    check("A: 例外が出ない", errors.length === 0, errors.join(" / "));
+    await send({ type: "RESTORE", tabId });
+    await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 3000 }).catch(() => {});
+    await page.close();
+  }
+
+  // ---------- B. 合図が来ない（タブが裏などで塗り替えが終わらない）→ 保険で完成形 ----------
+  {
+    await setResult(figurePage());
+    const { page, tabId } = await openArticle("no-preference");
+    const wipe = await holdWipe(page);
+    await send({ type: "START", tabId });
+    await wipe.pause();
+    await wipe.seek(REVEAL_MS); // 塗り替えは終わらせない（再開しない）ので、合図は届かない
+    const viewer = await viewerOf(page);
+    check("B: 合図の前は、図表が描画前の状態", !!viewer && (await isArmed(viewer)) && near(await pixel(page, 150, 250), WHITE));
+    await page.waitForTimeout(PLAY_WAIT_MS + 800);
+    check("B: 合図が来なくても、保険のタイマーで隠れた状態が解ける", !!viewer && !(await isArmed(viewer)));
+    const done = [await pixel(page, 680, 50), await pixel(page, 150, 250), await pixel(page, 450, 250)];
+    check("B: 合図が来なくても、完成形が見える（何も見えないまま残らない）", done.every((p) => near(p, BLUE)), JSON.stringify(done));
+    await send({ type: "RESTORE", tabId });
+    await page.close();
+  }
+
+  // ---------- C. 「視覚効果を減らす」設定: 白いキャンバスを経由せず、完成形をすぐ表示 ----------
+  {
+    await setResult(figurePage());
+    const { page, tabId } = await openArticle("reduce");
+    await send({ type: "START", tabId });
+    await page.waitForTimeout(400);
+    const viewer = await viewerOf(page);
+    check("C: 視覚効果を減らす設定: 隠れた状態を作らない", !!viewer && !(await isArmed(viewer)));
+    const done = [await pixel(page, 680, 50), await pixel(page, 150, 250), await pixel(page, 450, 250)];
+    check("C: 視覚効果を減らす設定: 完成形をすぐ表示する", done.every((p) => near(p, BLUE)), JSON.stringify(done));
+    await send({ type: "RESTORE", tabId });
+    await page.close();
+  }
+
+  // ---------- D. 描画の途中で「元の表示に戻す」 ----------
+  {
+    await setResult(figurePage());
+    const { page, tabId, errors } = await openArticle("no-preference");
+    const wipe = await holdWipe(page);
+    await send({ type: "START", tabId });
+    await wipe.pause();
+    await wipe.seek(REVEAL_MS);
+    const viewer = await viewerOf(page);
+    await wipe.resume();
+    await viewer?.waitForFunction(() => document.querySelector(".pv-on") !== null, null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(250); // 描画の途中
+    await send({ type: "RESTORE", tabId });
+    const gone = await page
+      .waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 3000 })
+      .then(() => true, () => false);
+    check("D: 描画の途中で解除しても、オーバーレイが取り除かれる", gone);
+    check("D: 描画の途中で解除しても、元のページに戻る", near(await pixel(page, 640, 400), ORIGINAL));
+    check("D: 描画の途中で解除しても、スクロール固定が解除される", (await page.evaluate(() => document.documentElement.style.overflow)) === "");
+    check("D: 描画の途中で解除しても、例外が出ない", errors.length === 0, errors.join(" / "));
+    await page.close();
+  }
+
+  // ---------- E. 長い記事: 画面の外の図は、画面に入ってから描く ----------
+  {
+    await setResult(LONG);
+    const { page, tabId } = await openArticle("no-preference");
+    const wipe = await holdWipe(page);
+    await send({ type: "START", tabId });
+    await wipe.pause();
+    await wipe.seek(REVEAL_MS);
+    const viewer = await viewerOf(page);
+    await wipe.resume();
+    await viewer.waitForFunction(() => document.querySelector(".pv-on") !== null, null, { timeout: 5000 }).catch(() => {});
+    await viewer.evaluate(() => document.getAnimations().forEach((a) => a.finish())); // 最初の画面の図は描き終える
+    await page.waitForTimeout(300);
+    const state = () =>
+      viewer.evaluate(() => {
+        const bar = document.querySelector("#far rect");
+        return { armed: document.documentElement.classList.contains("pv-armed"), hidden: bar.classList.contains("pv-grow-y") && !bar.classList.contains("pv-on"), started: bar.classList.contains("pv-on") };
+      });
+    const before = await state();
+    check("E: 最初の画面の図が描き終わっても、画面の外の図は描画前のまま", before.armed && before.hidden, JSON.stringify(before));
+    await viewer.evaluate(() => window.scrollTo(0, 2300));
+    const started = await viewer
+      .waitForFunction(() => {
+        const bar = document.querySelector("#far rect");
+        return bar.classList.contains("pv-on") || !bar.classList.contains("pv-grow-y");
+      }, null, { timeout: 3000 })
+      .then(() => true, () => false);
+    check("E: 画面に入ったら、その図の描画が始まる", started);
+    await finishDraw(viewer);
+    await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 3000 }).catch(() => {});
+    check("E: すべて描き終えたら、隠れた状態が残らない", !(await isArmed(viewer)));
+    await send({ type: "RESTORE", tabId });
+    await page.close();
+  }
+} finally {
+  await context.close();
+  server.close();
+  console.log(failed ? `\n${failed} 件失敗` : "\nすべて成功");
+  process.exitCode = failed ? 1 : 0;
+}
