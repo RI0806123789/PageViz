@@ -36,11 +36,9 @@ const PALETTE = {
 // 検証用の図解の帯（上から 80px ずつ）。残りは背景（bg）。
 const BANDS = ["accent", "surface", "primary", "caution", "positive"];
 const hexToRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-const vars = (values) => Object.entries(values).map(([name, value]) => `--${name}:${value}`).join(";");
-// 検証用の図解: プロンプトで指示するのと同じ作り（CSS 変数 + prefers-color-scheme）。
+// 検証用の図解: プロンプトで指示するのと同じ作り。色の変数は宣言しない（viewer の部品集 src/viewer/kit.ts が、
+// モードごとに宣言する。#16 段階 2）。ここで描かれる色が、部品集の宣言を確かめる。
 const MOCK_ARTIFACT = `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>
-:root{${vars(PALETTE.light)}}
-@media (prefers-color-scheme: dark){:root{${vars(PALETTE.dark)}}}
 html,body{margin:0;min-height:100%;background:var(--bg)}
 ${BANDS.map((name) => `.${name}{height:80px;background:var(--${name})}`).join("")}
 </style></head><body>${BANDS.map((name) => `<div class="${name}"></div>`).join("")}</body></html>`;
