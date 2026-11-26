@@ -6,13 +6,19 @@ export const DEFAULT_MODEL = "gemini-flash-latest";
 
 export const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
 
-// Gemini API 呼び出しのタイムアウト（ミリ秒）。性能目標は約10秒だが、
-// 長文では超えうるため、失敗とみなすまでの上限は余裕を持たせる。
-export const API_TIMEOUT_MS = 60_000;
+// Gemini API の応答の待ち時間（ミリ秒）。応答は逐次に届くので、届いている間は打ち切らない。
+// （以前は、全体に 60 秒の 1 本だけだった。図表を増やして出力が長くなると、届き続けていても 60 秒で打ち切られ、
+//   描いていた図解まで消えた。）
+// - 最初の応答（本文の最初のデータ）まで。モデルが考えている時間を含むため、長めにする。
+export const API_FIRST_RESPONSE_TIMEOUT_MS = 60_000;
+// - 届き始めた後、次のデータが来ない時間。これを超えたら、通信が止まったとみなす（失敗）。
+export const API_IDLE_TIMEOUT_MS = 30_000;
+// - 全体の上限。届き続けていても、ここで打ち切る。届いた単位があれば、そこまでを表示する（MAX_TOKENS と同じ扱い）。
+export const API_TOTAL_TIMEOUT_MS = 180_000;
 
 // 「処理中」のまま、これだけ時間が経った状態は、止まったものとみなして無視する。
-// （API のタイムアウト + 抽出・表示の余裕。サービスワーカーが途中で止まった場合の保険）
-export const STALE_JOB_MS = API_TIMEOUT_MS + 60_000;
+// （API の全体の上限 + 抽出・表示の余裕。サービスワーカーが途中で止まった場合の保険）
+export const STALE_JOB_MS = API_TOTAL_TIMEOUT_MS + 60_000;
 
 // Gemini へ送る本文の最大文字数。超えた分は切り捨てる。
 export const MAX_PAGE_CHARS = 60_000;

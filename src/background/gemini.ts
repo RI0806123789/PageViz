@@ -1,6 +1,11 @@
 // Gemini API（streamGenerateContent）の呼び出し。API キーは URL に載せずヘッダーで送る。
 // 応答は少しずつ届く。完結した <section> の単位が出来るたびに、呼び出し側へ渡す（逐次の表示）。
-import { API_TIMEOUT_MS, GEMINI_ENDPOINT } from "../shared/constants";
+import {
+  API_FIRST_RESPONSE_TIMEOUT_MS,
+  API_IDLE_TIMEOUT_MS,
+  API_TOTAL_TIMEOUT_MS,
+  GEMINI_ENDPOINT,
+} from "../shared/constants";
 import { describeApiError, parseApiError } from "../shared/geminiError";
 import { JobCancelledError } from "./cancel";
 import type { ErrorCode, ExtractedPage } from "../shared/messages";
@@ -64,11 +69,36 @@ export function parseGeminiResponse(body: GeminiResponseBody): string {
   return html;
 }
 
+/** 応答の待ち時間（ミリ秒）。省略した値は、constants.ts の既定値を使う。 */
+export interface GenerateTimeouts {
+  /** 最初の応答（本文の最初のデータ）まで */
+  firstResponseMs: number;
+  /** 届き始めた後、次のデータが来ない時間 */
+  idleMs: number;
+  /** 全体の上限（届き続けていても打ち切る） */
+  totalMs: number;
+}
+
+type TimeoutKind = "first" | "idle" | "total";
+
+const seconds = (ms: number): number => Math.round(ms / 1000);
+
+function timeoutMessage(kind: TimeoutKind, limits: GenerateTimeouts): string {
+  switch (kind) {
+    case "first":
+      return `Gemini からの応答が ${seconds(limits.firstResponseMs)} 秒以内に始まりませんでした。時間をおいて再実行するか、別のモデルをお試しください。`;
+    case "idle":
+      return `Gemini の応答が ${seconds(limits.idleMs)} 秒以上止まったため中断しました。ネットワークを確認して、再実行してください。`;
+    case "total":
+      return `生成が ${seconds(limits.totalMs)} 秒を超えたため中断しました。ページを短くするか、より速いモデルをお試しください。`;
+  }
+}
+
 export interface GenerateOptions {
   apiKey: string;
   model: string;
   page: ExtractedPage;
-  timeoutMs?: number;
+  timeouts?: Partial<GenerateTimeouts>;
   /** 利用者の「中止」で打ち切るための信号。打ち切られたら JobCancelledError を投げる。 */
   signal?: AbortSignal;
   /**
@@ -83,17 +113,23 @@ export interface ArtifactResult {
   streamed: boolean;
   /** streamed のとき: 最後の単位より後ろの残り（</main> や <script> など）。打ち切られたときは空。 */
   tail: string;
-  /** streamed のとき: 途中で打ち切られた（MAX_TOKENS）。届いた分までを表示できる。 */
+  /** streamed のとき: 途中で打ち切られた（MAX_TOKENS、または全体の時間の上限）。届いた分までを表示できる。 */
   truncated: boolean;
   /** streamed でないとき: 完成した HTML（一括の表示に使う） */
   html: string;
 }
 
 // 応答（SSE、または、全体を 1 つの JSON にしたもの）を、チャンクごとに handle へ渡す。
-async function forEachChunk(response: Response, handle: (chunk: GeminiResponseBody) => Promise<void>): Promise<void> {
+// データが届くたびに onData を呼ぶ（待ち時間の張り替えに使う）。
+async function forEachChunk(
+  response: Response,
+  handle: (chunk: GeminiResponseBody) => Promise<void>,
+  onData: () => void,
+): Promise<void> {
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("text/event-stream")) {
-    // SSE ではない応答。全体を JSON として読む（配列なら、チャンクの並び）。
+    // SSE ではない応答。全体を JSON として読む（配列なら、チャンクの並び）。読み終わるまでは、途切れの待ちで見張る。
+    onData();
     const parsed = (await response.json().catch(() => ({}))) as GeminiResponseBody | GeminiResponseBody[];
     for (const chunk of Array.isArray(parsed) ? parsed : [parsed]) await handle(chunk);
     return;
@@ -105,6 +141,7 @@ async function forEachChunk(response: Response, handle: (chunk: GeminiResponseBo
   let pending = "";
   for (;;) {
     const { done, value } = await reader.read();
+    if (value && value.length > 0) onData();
     pending += decoder.decode(value, { stream: !done });
     // 終わりでは、区切りのない最後のイベントも、完結したものとして扱う。
     const { events, rest } = takeSseEvents(done ? `${pending}\n\n` : pending);
@@ -123,15 +160,29 @@ async function forEachChunk(response: Response, handle: (chunk: GeminiResponseBo
 }
 
 export async function generateArtifact(options: GenerateOptions): Promise<ArtifactResult> {
-  const { apiKey, model, page, timeoutMs = API_TIMEOUT_MS, signal, onUnit } = options;
+  const { apiKey, model, page, signal, onUnit } = options;
+  const limits: GenerateTimeouts = {
+    firstResponseMs: API_FIRST_RESPONSE_TIMEOUT_MS,
+    idleMs: API_IDLE_TIMEOUT_MS,
+    totalMs: API_TOTAL_TIMEOUT_MS,
+    ...options.timeouts,
+  };
   if (signal?.aborted) throw new JobCancelledError();
 
+  // 待ち時間は 3 つ。全体の上限と、「最初の応答まで」→（データが届くたびに）「次のデータまで」に張り替える待ち。
+  // 届き続けている間は、全体の上限まで打ち切らない。
   const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
+  let timedOut: TimeoutKind | null = null;
+  const expire = (kind: TimeoutKind) => (): void => {
+    timedOut ??= kind;
     controller.abort();
-  }, timeoutMs);
+  };
+  const totalTimer = setTimeout(expire("total"), limits.totalMs);
+  let waitTimer = setTimeout(expire("first"), limits.firstResponseMs);
+  const onData = (): void => {
+    clearTimeout(waitTimer);
+    waitTimer = setTimeout(expire("idle"), limits.idleMs);
+  };
   // 外からの中止の信号を、この通信の打ち切りにつなぐ。
   const onCancel = (): void => controller.abort();
   signal?.addEventListener("abort", onCancel, { once: true });
@@ -185,7 +236,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
           throw error;
         }
       }
-    });
+    }, onData);
 
     const truncated = finishReason === "MAX_TOKENS";
     if (splitter && splitter.emitted > 0) {
@@ -200,15 +251,19 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     if (signal?.aborted) throw new JobCancelledError();
     if (sinkFailure) throw sinkFailure.error;
     if (error instanceof GeminiError) throw error;
-    if (timedOut) {
-      throw new GeminiError("TIMEOUT", "応答に時間がかかりすぎたため中断しました。");
+    if (timedOut === "total" && splitter && splitter.emitted > 0) {
+      // 届き続けていたが、全体の上限に達した。届いた単位は表示済みなので、MAX_TOKENS と同じく「打ち切り」として、
+      // そこまでを活かす（書きかけの残りは捨てる）。途切れ（idle）は通信の失敗なので、従来どおりエラーにする。
+      return { streamed: true, tail: splitter.finish(true), truncated: true, html: "" };
     }
+    if (timedOut) throw new GeminiError("TIMEOUT", timeoutMessage(timedOut, limits));
     if (text) {
       throw new GeminiError("API_ERROR", "Gemini の応答が途中で途切れました。ネットワークを確認してください。");
     }
     throw new GeminiError("API_ERROR", "Gemini API に接続できませんでした。ネットワークを確認してください。");
   } finally {
-    clearTimeout(timer);
+    clearTimeout(totalTimer);
+    clearTimeout(waitTimer);
     signal?.removeEventListener("abort", onCancel);
     // 読み終えていれば、何も起きない。途中で呼び出し側が失敗・中断したときは、応答の通信を開いたままにしない。
     controller.abort();
