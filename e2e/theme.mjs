@@ -28,19 +28,22 @@ fs.writeFileSync(manifestPath, JSON.stringify(manifest));
 const MAX_CHROMA = 6;
 
 // ---- AI が生成する図解の配色（src/shared/constants.ts の ARTIFACT_PALETTE と同じ値）----
+// 限定パレット: primary（青）・accent（赤）・caution（琥珀）・positive（青緑）。
 const PALETTE = {
-  light: { bg: "#ffffff", surface: "#f5f5f5", accent: "#d42020" },
-  dark: { bg: "#0a0a0a", surface: "#171717", accent: "#f87171" },
+  light: { bg: "#ffffff", surface: "#f5f5f5", accent: "#d42020", primary: "#1d4ed8", caution: "#b45309", positive: "#0f766e" },
+  dark: { bg: "#0a0a0a", surface: "#171717", accent: "#f87171", primary: "#7aa7ff", caution: "#fbbf24", positive: "#2dd4bf" },
 };
+// 検証用の図解の帯（上から 80px ずつ）。残りは背景（bg）。
+const BANDS = ["accent", "surface", "primary", "caution", "positive"];
 const hexToRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const vars = (values) => Object.entries(values).map(([name, value]) => `--${name}:${value}`).join(";");
 // 検証用の図解: プロンプトで指示するのと同じ作り（CSS 変数 + prefers-color-scheme）。
-// 上から順に、強調色の帯・地（surface）の帯、残りが背景（bg）。
 const MOCK_ARTIFACT = `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>
-:root{--bg:#ffffff;--surface:#f5f5f5;--accent:#d42020}
-@media (prefers-color-scheme: dark){:root{--bg:#0a0a0a;--surface:#171717;--accent:#f87171}}
+:root{${vars(PALETTE.light)}}
+@media (prefers-color-scheme: dark){:root{${vars(PALETTE.dark)}}}
 html,body{margin:0;min-height:100%;background:var(--bg)}
-.accent{height:80px;background:var(--accent)}.surface{height:80px;background:var(--surface)}
-</style></head><body><div class="accent"></div><div class="surface"></div></body></html>`;
+${BANDS.map((name) => `.${name}{height:80px;background:var(--${name})}`).join("")}
+</style></head><body>${BANDS.map((name) => `<div class="${name}"></div>`).join("")}</body></html>`;
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title><style>html,body{margin:0;background:#fff}</style></head><body><main><h1>見出し</h1><p>${"検証用の本文です。".repeat(30)}</p></main></body></html>`;
 const server = http.createServer((_q, r) => {
   r.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -217,9 +220,12 @@ for (const scheme of ["light", "dark"]) {
       );
     const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     const expected = PALETTE[scheme];
-    const [accentPx, surfacePx, bgPx] = [await pixelAt(shotBuf, 640, 40), await pixelAt(shotBuf, 640, 120), await pixelAt(shotBuf, 640, 600)];
-    check(`[${scheme}] 図解: 強調色が、このモードの値（${expected.accent}）になる`, near(accentPx, hexToRgb(expected.accent)), `実測=${accentPx}`);
-    check(`[${scheme}] 図解: 地（surface）が、このモードの値（${expected.surface}）になる`, near(surfacePx, hexToRgb(expected.surface)), `実測=${surfacePx}`);
+    const LABELS = { accent: "強調色（赤）", surface: "地（surface）", primary: "主役の色（青）", caution: "注意の色（琥珀）", positive: "肯定の色（青緑）" };
+    for (const [i, name] of BANDS.entries()) {
+      const px = await pixelAt(shotBuf, 640, 40 + i * 80);
+      check(`[${scheme}] 図解: ${LABELS[name]}が、このモードの値（${expected[name]}）になる`, near(px, hexToRgb(expected[name])), `実測=${px}`);
+    }
+    const bgPx = await pixelAt(shotBuf, 640, 600);
     check(`[${scheme}] 図解: 背景が、このモードの値（${expected.bg}）になる`, near(bgPx, hexToRgb(expected.bg)), `実測=${bgPx}`);
 
     // ---- アイコン ----
