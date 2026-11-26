@@ -1,0 +1,75 @@
+name: 機能の提案
+description: 新しい機能や、使い勝手の改善を提案する
+title: "feat: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提案ありがとうございます。**解決したいこと**を先に書いてもらえると、より良い形を一緒に考えられます。
+
+        PageViz には、利用者の安全のための設計上の約束があります（権限は最小限、API キーはブラウザ内だけ、生成物はサンドボックスで実行、など）。詳しくは `CONTRIBUTING.md` の「守ってほしい設計上の約束」を見てください。
+
+        **API キーや個人情報、非公開ページの内容は書かないでください。**
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 提案の前に
+      options:
+        - label: 既存の issue を検索して、同じ提案がないことを確かめました。
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 困っていること・解決したいこと
+      description: どんな場面で、何に困っていますか。
+      placeholder: 例）長い技術記事を図解すると、表が多くなりすぎて、全体像がつかみにくい。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 提案する解決方法
+      description: どう変わると良いかを書いてください。画面の案や、手書きの図でも構いません。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 検討した他の方法
+      description: ほかに考えた方法や、今の回避策があれば書いてください。
+  - type: dropdown
+    id: constraints
+    attributes:
+      label: 設計上の約束との関係
+      description: 提案は、権限の追加や、新しい外部への通信を伴いますか。
+      options:
+        - 伴わない
+        - 権限の追加を伴う（理由を、下に書きます）
+        - 新しい外部への通信を伴う（理由を、下に書きます）
+        - わからない
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 補足
+      description: 上で「伴う」を選んだときは、理由と、利用者の安全への影響をここに書いてください。そのほかの補足も、ここへ。
+  - type: dropdown
+    id: contribution
+    attributes:
+      label: 実装への参加
+      options:
+        - 提案だけです
+        - 実装を手伝えます
+        - 自分で実装したいです（プルリクエストを送ります）
+    validations:
+      required: true
+  - type: checkboxes
+    id: conduct
+    attributes:
+      label: 行動規範
+      options:
+        - label: この issue を投稿することで、このプロジェクトの行動規範（`CODE_OF_CONDUCT.md`）に従うことに同意します。
+          required: true
