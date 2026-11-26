@@ -1,0 +1,124 @@
+import { describe, expect, it } from "vitest";
+import { SectionSplitter } from "./sectionSplitter";
+
+// 文書全体を、指定の長さで区切って渡し、切り出された単位と残りを返す。
+function run(doc: string, size: number, truncated = false) {
+  const splitter = new SectionSplitter();
+  const units: string[] = [];
+  for (let i = 0; i < doc.length; i += size) units.push(...splitter.push(doc.slice(i, i + size)));
+  const tail = splitter.finish(truncated);
+  return { units, tail, emitted: splitter.emitted };
+}
+
+const HEAD = "<!doctype html><html><head><style>a{}</style></head><body><main><h1>題</h1>";
+const A = "<section><p>A</p></section>";
+const B = '<section class="x"><svg viewBox="0 0 1 1"></svg></section>';
+const TAIL = "</main><script>1</script></body></html>";
+const DOC = HEAD + A + B + TAIL;
+
+describe("SectionSplitter", () => {
+  it("最も外側の <section> が閉じるたびに、そこまでを 1 つの単位にする（最初の単位は、先頭から）", () => {
+    const { units, tail, emitted } = run(DOC, DOC.length);
+    expect(units).toEqual([HEAD + A, B]);
+    expect(tail).toBe(TAIL);
+    expect(emitted).toBe(2);
+  });
+
+  it("どんな長さで区切って渡しても、同じ結果になり、つなぐと元の文書に戻る", () => {
+    const expected = run(DOC, DOC.length);
+    for (const size of [1, 2, 3, 5, 11, 40]) {
+      const { units, tail } = run(DOC, size);
+      expect(units, `区切り ${size}`).toEqual(expected.units);
+      expect(tail, `区切り ${size}`).toBe(expected.tail);
+      expect(units.join("") + tail, `区切り ${size}`).toBe(DOC);
+    }
+  });
+
+  it("単位は、その単位が完結した時点で出る（続きを待たない）", () => {
+    const splitter = new SectionSplitter();
+    expect(splitter.push(HEAD + "<section><p>A</p>")).toEqual([]);
+    expect(splitter.push("</section><section>")).toEqual([HEAD + "<section><p>A</p></section>"]);
+  });
+
+  it("入れ子の <section> は、外側が閉じるまで 1 つの単位", () => {
+    const nested = "<section><section>内</section><p>外</p></section>";
+    const { units } = run(HEAD + nested + TAIL, 4);
+    expect(units).toEqual([HEAD + nested]);
+  });
+
+  it("<section> の名前の一部だけが同じタグ（<sectionX>）や、大文字・属性・改行つきを、正しく扱う", () => {
+    const doc = "<sectionX>no</sectionX><SECTION\n  id=a>yes</SECTION>";
+    const { units, tail } = run(doc, 3);
+    expect(units).toEqual(["<sectionX>no</sectionX><SECTION\n  id=a>yes</SECTION>"]);
+    expect(tail).toBe("");
+  });
+
+  it("タグが途中で切れて届いても、読み違えない", () => {
+    const splitter = new SectionSplitter();
+    expect(splitter.push("<sect")).toEqual([]);
+    expect(splitter.push("ion>a</sec")).toEqual([]);
+    expect(splitter.push("tion>")).toEqual(["<section>a</section>"]);
+  });
+
+  it("対応する開きのない </section> は、数えない", () => {
+    const { units, tail, emitted } = run("</section><p>x</p>", 4);
+    expect(units).toEqual([]);
+    expect(emitted).toBe(0);
+    expect(tail).toBe("</section><p>x</p>");
+  });
+
+  it("<section> がなければ、単位は出ず、残りに全体が入る（呼び出し側が、一括の表示に戻す）", () => {
+    const { units, tail, emitted } = run("<!doctype html><p>ok</p>", 5);
+    expect(units).toEqual([]);
+    expect(emitted).toBe(0);
+    expect(tail).toBe("<!doctype html><p>ok</p>");
+  });
+
+  it("閉じていない <section> は、単位にならず、終わったときの残りに入る", () => {
+    const { units, tail } = run(HEAD + A + "<section><p>途中", 7);
+    expect(units).toEqual([HEAD + A]);
+    expect(tail).toBe("<section><p>途中");
+  });
+
+  describe("コードフェンス", () => {
+    it("先頭のフェンスは取り除き、末尾のフェンスは、残りから取り除く", () => {
+      const { units, tail } = run("```html\n" + DOC + "\n```", 6);
+      expect(units).toEqual([HEAD + A, B]);
+      expect(tail).toBe(TAIL);
+    });
+
+    it("言語の指定がなくても、取り除く", () => {
+      expect(run("```\n" + DOC + "```\n", 4).units).toEqual([HEAD + A, B]);
+    });
+
+    it("フェンスが 1 文字ずつ届いても、判断を誤らない（判断できるまで、単位を出さない）", () => {
+      const splitter = new SectionSplitter();
+      const out: string[] = [];
+      for (const ch of "```html\n" + DOC) out.push(...splitter.push(ch));
+      expect(out).toEqual([HEAD + A, B]);
+    });
+
+    it("フェンスがなければ、先頭の空白だけ取り除き、本文は変えない", () => {
+      expect(run("\n  " + DOC, 9).units).toEqual([HEAD + A, B]);
+    });
+  });
+
+  describe("途中で打ち切られた（truncated）", () => {
+    it("届いた単位は出ており、書きかけの残りは、捨てる（途中の要素や script を出さない）", () => {
+      const doc = HEAD + A + "<section><p>書き</p>";
+      const { units, tail } = run(doc, 8, true);
+      expect(units).toEqual([HEAD + A]);
+      expect(tail).toBe("");
+    });
+
+    it("単位が 1 つもなくても、落ちない", () => {
+      const { units, tail } = run("<!doctype html><sec", 4, true);
+      expect(units).toEqual([]);
+      expect(tail).toBe("");
+    });
+  });
+
+  it("何も届かないまま終わっても、落ちない", () => {
+    expect(new SectionSplitter().finish(false)).toBe("");
+  });
+});

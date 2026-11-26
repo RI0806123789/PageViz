@@ -23,15 +23,40 @@ export const MIN_PAGE_CHARS = 100;
 // 同意文面を変更したときに上げる。上げると再同意が必要になる。
 export const CONSENT_VERSION = 1;
 
-// AI が生成する図解の配色。基本はグレースケールで、強調する所にだけ赤 1 色（accent）を使う。
+// AI が生成する図解の配色。基本はグレースケールで、色は、役割を固定した限定パレットの 4 色だけを使う。
+//   primary（青）: 主役・基本の強調 / accent（赤）: 最重要・警告・最大値 /
+//   caution（琥珀）: 注意・中間 / positive（青緑）: 良い・肯定・完了
 // ライトモード・ダークモードの両方に対応するため、各モードの値を決めてプロンプトで指示する
-// （モデルに色を選ばせると、ばらつくため）。赤は、暗い背景でも読めるよう、モードごとに明るさを変える。
-// PageViz 自身の UI はグレースケールのままで、この赤は使わない。
-// 文字・強調色と背景のコントラスト比は、WCAG AA の 4.5 以上に保つ（src/background/prompt.test.ts が検査する）。
+// （モデルに色を選ばせると、ばらつくため）。色は、暗い背景でも読めるよう、モードごとに明るさを変える（色相は同じ）。
+// PageViz 自身の UI はグレースケールのままで、これらの色は使わない。
+// 文字・色と背景のコントラスト比は、WCAG AA の 4.5 以上に保つ（src/background/prompt.test.ts が検査する）。
 export const ARTIFACT_PALETTE = {
-  light: { bg: "#ffffff", surface: "#f5f5f5", border: "#e0e0e0", text: "#0a0a0a", muted: "#666666", accent: "#d42020" },
-  dark: { bg: "#0a0a0a", surface: "#171717", border: "#2e2e2e", text: "#fafafa", muted: "#a3a3a3", accent: "#f87171" },
+  light: {
+    bg: "#ffffff",
+    surface: "#f5f5f5",
+    border: "#e0e0e0",
+    text: "#0a0a0a",
+    muted: "#666666",
+    primary: "#1d4ed8",
+    accent: "#d42020",
+    caution: "#b45309",
+    positive: "#0f766e",
+  },
+  dark: {
+    bg: "#0a0a0a",
+    surface: "#171717",
+    border: "#2e2e2e",
+    text: "#fafafa",
+    muted: "#a3a3a3",
+    primary: "#7aa7ff",
+    accent: "#f87171",
+    caution: "#fbbf24",
+    positive: "#2dd4bf",
+  },
 } as const;
+
+// 限定パレットの色（グレースケール以外）の名前。順は、プロンプトでの説明の順。
+export const ARTIFACT_COLOR_ROLES = ["primary", "accent", "caution", "positive"] as const;
 
 // 描画アニメーションの時間（src/viewer/drawPlan.ts と、viewer の保険のタイマーが使う）。
 // 結果は、白いキャンバスを上から下へ塗り替えた後、その中で図・表が順に描かれる。

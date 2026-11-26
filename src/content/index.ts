@@ -2,7 +2,7 @@
 // 何度注入されても、リスナーは一度しか登録しない。
 import type { ContentEvent, ContentRequest, ContentResponse } from "../shared/messages";
 import { extractPage } from "./extract";
-import { hideOverlay, isOverlayShown, showOverlay } from "./overlay";
+import { endStream, hideOverlay, isOverlayShown, pushStreamChunk, showOverlay, startStreamOverlay } from "./overlay";
 
 declare global {
   interface Window {
@@ -24,9 +24,18 @@ async function handle(request: ContentRequest): Promise<ContentResponse> {
     case "RENDER":
       await showOverlay(request.html, notifyOverlayClosed);
       return { ok: true };
+    case "RENDER_START":
+      await startStreamOverlay(request.streamId, request.html, notifyOverlayClosed);
+      return { ok: true };
+    case "RENDER_CHUNK":
+      // 表示がすでに取り除かれていれば、closed を返す（サービスワーカーが、続きを送らず、生成を打ち切る）。
+      return { ok: true, closed: !pushStreamChunk(request.streamId, request.html) };
+    case "RENDER_END":
+      return { ok: true, closed: !endStream(request.streamId, request.html, request.truncated) };
     case "RESTORE":
       // ユーザー操作による解除なので、結果を下から上へ引き戻す演出をつける。
-      if (isOverlayShown()) hideOverlay(true);
+      // streamId つきは、その処理の表示のときだけ（古い処理が、新しい処理の表示を取り除かないように）。
+      if (isOverlayShown(request.streamId)) hideOverlay(true);
       return { ok: true };
   }
 }

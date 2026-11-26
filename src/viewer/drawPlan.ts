@@ -28,14 +28,23 @@ export interface UnitSchedule {
 }
 
 /**
+ * 描画の期限（DRAW_TOTAL_MAX_MS）の数え方。
+ *  - page: ページ全体を一度に書き込む場合。合図からの経過時間で数える（超えた分は、即表示）。
+ *  - stream: 生成の途中から追記する場合。生成は長引きうるので、経過時間ではなく、描画の遅れ
+ *            （次の単位が始められるまでの待ち）で数える。描画が追いつかないほど遅れたときだけ、即表示にする。
+ */
+export type ScheduleMode = "page" | "stream";
+
+/**
  * 画面に入った単位（図・表・文章のブロック）の開始時刻を決める。
  * @param count  その単位の要素の数
  * @param now    描画の合図からの経過時間
  * @param cursor 前の単位が終わる（次が始められる）時刻
  */
-export function scheduleUnit(count: number, now: number, cursor: number): UnitSchedule {
+export function scheduleUnit(count: number, now: number, cursor: number, mode: ScheduleMode = "page"): UnitSchedule {
   const start = Math.max(now, cursor);
-  if (start >= DRAW_TOTAL_MAX_MS) return { start: null, gap: 0, next: cursor };
+  const overrun = mode === "stream" ? start - now : start;
+  if (overrun >= DRAW_TOTAL_MAX_MS) return { start: null, gap: 0, next: cursor };
   const gap = stepGap(count);
   const span = count <= 1 ? BLOCK_GAP_MS : (count - 1) * gap + UNIT_TAIL_MS;
   return { start, gap, next: start + span };
