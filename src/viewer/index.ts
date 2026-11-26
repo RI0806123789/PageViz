@@ -26,7 +26,7 @@ let drawing: Drawing | null = null;
 let streaming = false; // 文書を開いたまま、追記を受けている
 
 // 応答が長すぎて、途中で打ち切られたときに、画面の最後に示す。生成物が定義する変数があれば使い、なければ既定の色にする。
-const TRUNCATED_NOTICE = `<p class="pv-notice" role="status" style="max-width:960px;margin:32px auto;padding:12px 16px;border:1px solid var(--border,#9a9a9a);border-radius:8px;background:var(--surface,transparent);color:var(--muted,#666);font:14px/1.6 system-ui,sans-serif;text-align:center">ここで打ち切られました（応答が長すぎたため、続きは表示できません）。</p>`;
+const TRUNCATED_NOTICE = `<p class="pv-notice" role="status" style="max-width:960px;margin:32px auto;padding:12px 16px;border:1px solid var(--border,#9a9a9a);border-radius:8px;background:var(--surface,transparent);color:var(--muted,#666);font:14px/1.6 system-ui,sans-serif;text-align:center">ここで打ち切られました（応答が長すぎるか、生成に時間がかかりすぎたため、続きは表示できません）。</p>`;
 
 // 前の表示の描画が残っていれば、片付ける（タイマーなどを持ち越さない）。
 function discardDrawing(): void {
