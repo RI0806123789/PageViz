@@ -20,6 +20,7 @@ import {
   VIEWER_STREAM_START,
 } from "../shared/messages";
 import { type Drawing, startDrawing } from "./draw";
+import { prepareDocument } from "./kit";
 
 let drawing: Drawing | null = null;
 let streaming = false; // 文書を開いたまま、追記を受けている
@@ -27,25 +28,16 @@ let streaming = false; // 文書を開いたまま、追記を受けている
 // 応答が長すぎて、途中で打ち切られたときに、画面の最後に示す。生成物が定義する変数があれば使い、なければ既定の色にする。
 const TRUNCATED_NOTICE = `<p class="pv-notice" role="status" style="max-width:960px;margin:32px auto;padding:12px 16px;border:1px solid var(--border,#9a9a9a);border-radius:8px;background:var(--surface,transparent);color:var(--muted,#666);font:14px/1.6 system-ui,sans-serif;text-align:center">ここで打ち切られました（応答が長すぎたため、続きは表示できません）。</p>`;
 
-// リンクは新しいタブで開く（このフレーム内で遷移させない）。
-// （"<header" に誤一致しないよう、<head の直後は空白か > に限る）
-function withBase(html: string): string {
-  const headTag = /<head(\s[^>]*)?>/i;
-  return headTag.test(html)
-    ? html.replace(headTag, (tag) => `${tag}<base target="_blank">`)
-    : `<base target="_blank">${html}`;
-}
-
 // 前の表示の描画が残っていれば、片付ける（タイマーなどを持ち越さない）。
 function discardDrawing(): void {
   drawing?.settle();
   drawing = null;
 }
 
-// 文書を開いて、書き始める。
+// 文書を開いて、書き始める。先頭に、リンクの開き方（新しいタブ）と、図解の部品集（kit.ts）を入れる。
 function openDocument(html: string): void {
   document.open();
-  document.write(withBase(html));
+  document.write(prepareDocument(html));
   // document.open() は、実装によって window のリスナーを消す。書き込んだ後に、登録し直す
   // （同じ関数なので、消えていなければ二重にならない）。
   window.addEventListener("message", onMessage);

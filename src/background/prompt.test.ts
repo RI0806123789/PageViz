@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { ARTIFACT_COLOR_ROLES, ARTIFACT_PALETTE } from "../shared/constants";
-import { OUTPUT_BUDGET_CHARS, SYSTEM_INSTRUCTION, buildUserText } from "./prompt";
+import { ICON_NAMES } from "../shared/icons";
+import { KIT_CSS } from "../viewer/kit";
+import { FIGURE_WIDTH, OUTPUT_BUDGET_CHARS, SYSTEM_INSTRUCTION, buildUserText } from "./prompt";
+
+// 指示の節を取り出す。見出しが見つからなければ失敗させる（見出しを変えたときに、検査が素通りしないように）。
+function sectionOf(heading: string, next: string): string {
+  const start = SYSTEM_INSTRUCTION.indexOf(`\n# ${heading}`);
+  const end = SYSTEM_INSTRUCTION.indexOf(`\n# ${next}`, start + 1);
+  if (start < 0 || end < 0) throw new Error(`指示の節が見つからない: # ${heading} → # ${next}`);
+  return SYSTEM_INSTRUCTION.slice(start, end);
+}
 
 type Rgb = [number, number, number];
 
@@ -99,15 +109,27 @@ describe("ライトとダークの対応", () => {
 });
 
 describe("システム指示", () => {
-  it("両モードのすべての色の値を、そのまま指示に含める", () => {
+  // 色の値は、viewer の部品集（src/viewer/kit.ts）が宣言する（kit.test.ts が検査する）。
+  // 指示に値を含めると、モデルが宣言を書き、出力が長くなり、値もずれうるため、名前と役割だけを渡す。
+  it("色の値は指示に含めず、変数を宣言しない・色の値を書かないよう指示している", () => {
     for (const mode of MODES) {
-      for (const value of Object.values(ARTIFACT_PALETTE[mode])) expect(SYSTEM_INSTRUCTION).toContain(value);
+      for (const value of Object.values(ARTIFACT_PALETTE[mode])) expect(SYSTEM_INSTRUCTION).not.toContain(value);
     }
+    expect(SYSTEM_INSTRUCTION).toContain("変数を宣言しない");
+    expect(SYSTEM_INSTRUCTION).toMatch(/色の値（#… や rgb\(\)）を書かない/);
   });
 
-  it("ライト・ダークの切り替えを CSS の prefers-color-scheme で行うよう指示している", () => {
-    expect(SYSTEM_INSTRUCTION).toContain("prefers-color-scheme: dark");
+  it("色は、灰色の変数と限定パレットの 4 色の変数だけで指定するよう指示している", () => {
+    const section = sectionOf("ライトモードとダークモード", "配色");
+    for (const name of Object.keys(ARTIFACT_PALETTE.light).filter((n) => !(ARTIFACT_COLOR_ROLES as readonly string[]).includes(n))) {
+      expect(section).toContain(`--${name}`);
+    }
+    expect(section).toContain("限定パレットの 4 色");
+  });
+
+  it("ライト・ダークの両対応で、JavaScript でモードを切り替えないよう指示している", () => {
     expect(SYSTEM_INSTRUCTION).toContain('<meta name="color-scheme" content="light dark">');
+    expect(SYSTEM_INSTRUCTION).toMatch(/表示する側が、モードに合わせて宣言して切り替える/);
     expect(SYSTEM_INSTRUCTION).toMatch(/JavaScript でモードを判定・切り替えしない/);
   });
 
@@ -122,15 +144,13 @@ describe("システム指示", () => {
     ["caution", "注意"],
     ["positive", "良い"],
   ] as const)("--%s の役割（%s）を、配色の節で示している", (role, word) => {
-    const section = SYSTEM_INSTRUCTION.split("# 配色")[1]!.split("# 安全")[0]!;
+    const section = sectionOf("配色", "安全");
     expect(section).toMatch(new RegExp(`--${role}（[^）]+）: [^\\n]*${word}`));
   });
 
-  it("CSS 変数として、限定パレットの 4 色を宣言させている", () => {
-    for (const role of ARTIFACT_COLOR_ROLES) {
-      expect(SYSTEM_INSTRUCTION).toContain(`--${role}: ${ARTIFACT_PALETTE.light[role]};`);
-      expect(SYSTEM_INSTRUCTION).toContain(`--${role}: ${ARTIFACT_PALETTE.dark[role]};`);
-    }
+  it.each(ARTIFACT_COLOR_ROLES)("--%s を、tone のクラス（viz-%s）とともに示している", (role) => {
+    const section = sectionOf("配色", "安全");
+    expect(section).toMatch(new RegExp(`--${role}（[^）]*viz-${role}）`));
   });
 
   it("赤の面積・色の面積・1 つの図の色数に、目安を示している", () => {
@@ -144,8 +164,8 @@ describe("システム指示", () => {
     expect(SYSTEM_INSTRUCTION).toMatch(/色だけで区別せず、✓・✕ などの記号や文言を必ず添える/);
   });
 
-  it("色で塗った図形の上の文字は var(--bg) にするよう指示している", () => {
-    expect(SYSTEM_INSTRUCTION).toContain("色で塗った図形の上の文字は var(--bg) にする");
+  it("色で塗った図形の上の文字は var(--bg)（viz-on-color）にするよう指示している", () => {
+    expect(SYSTEM_INSTRUCTION).toContain("色で塗った図形の上の文字は var(--bg)（viz-on-color）にする");
   });
 
   it("色だけで意味を伝えないよう指示している", () => {
@@ -212,44 +232,44 @@ describe("図表の量（もっと図や表で伝える）", () => {
     "2×2",
     "数値タイル",
   ])("内容の種類に応じた図の型として「%s」を示している", (kind) => {
-    const section = SYSTEM_INSTRUCTION.split("# 図表の選び方")[1]!.split("# 文字の大きさと強弱")[0]!;
-    expect(section).toContain(kind);
+    expect(sectionOf("図表の選び方", "部品")).toContain(kind);
   });
 
   it("図の型ごとに、何を載せるかを具体的に示している", () => {
-    const section = SYSTEM_INSTRUCTION.split("# 図表の選び方")[1]!.split("# 文字の大きさと強弱")[0]!;
+    const section = sectionOf("図表の選び方", "部品");
     expect(section).toMatch(/ガント図（[^）]*横に時間の目盛り/);
     expect(section).toMatch(/棒グラフ（軸・目盛り・各棒の値を書く）/);
     expect(section).toMatch(/各ステップに番号と「動詞 \+ 対象」/);
     expect(section).toMatch(/◎○△×/);
   });
 
-  it("SVG の作り方（viewBox・文字・矢印・配色の変数・使ってはいけない要素）を示している", () => {
-    const section = SYSTEM_INSTRUCTION.split("# SVG の作り方")[1]!.split("# 出力の大きさ")[0]!;
-    expect(section).toContain("viewBox");
+  it("SVG の作り方（viewBox・部品のクラス・矢印・使ってはいけない要素）を示している", () => {
+    const section = sectionOf("SVG の作り方", "出力の大きさ");
+    expect(section).toContain(`<svg class="viz-fig" viewBox="0 0 ${FIGURE_WIDTH} 高さ">`);
+    for (const cls of ["viz-node", "viz-bar", "viz-line", "viz-grid", "viz-title", "viz-label", "viz-value", "viz-caption", "viz-on-color"]) {
+      expect(section).toContain(cls);
+    }
     expect(section).toContain("<marker>");
-    expect(section).toContain("var(--text)");
-    expect(section).toContain("var(--primary)");
-    expect(section).toContain("var(--accent)");
     expect(section).toMatch(/<foreignObject>.*使わない/);
   });
 
-  it("SVG の文字が、本文・表の文字とそろうよう、viewBox の幅・最大幅・文字の大きさを示している", () => {
-    const section = SYSTEM_INSTRUCTION.split("# SVG の作り方")[1]!.split("# 出力の大きさ")[0]!;
-    expect(section).toContain("viewBox の幅は 640〜800");
-    expect(section).toMatch(/max-width:（viewBox の幅）px/);
-    expect(section).toMatch(/ラベル・値を 14〜16/);
+  it("SVG の幅を部品集の最大幅（720px）と同じに固定し、文字の大きさの CSS を書かせない", () => {
+    const section = sectionOf("SVG の作り方", "出力の大きさ");
+    expect(FIGURE_WIDTH).toBe(720);
+    expect(KIT_CSS).toContain(`svg.viz-fig{display:block;width:100%;max-width:${FIGURE_WIDTH}px`);
+    expect(section).toContain(`幅は ${FIGURE_WIDTH} に固定`);
+    expect(section).toMatch(/色・線・文字の大きさの CSS を書かない/);
   });
 
   it("viewBox を中身に合わせて詰め、大きな空白を作らないよう指示している", () => {
-    expect(SYSTEM_INSTRUCTION).toMatch(/viewBox は中身に合わせて詰める/);
+    expect(SYSTEM_INSTRUCTION).toMatch(/viewBox の高さは中身に合わせて詰める/);
     expect(SYSTEM_INSTRUCTION).toMatch(/余白は 16〜24 程度/);
   });
 
-  it("矢印の色が付くよう、<svg> に color を指定する条件まで示している（実際の描画で確認した）", () => {
-    const section = SYSTEM_INSTRUCTION.split("# SVG の作り方")[1]!.split("# 出力の大きさ")[0]!;
-    expect(section).toContain("<svg> に CSS で color: var(--muted) を指定し");
+  it("矢印の色が付くよう、marker の中は currentColor にさせている（viz-fig が color を持つ）", () => {
+    const section = sectionOf("SVG の作り方", "出力の大きさ");
     expect(section).toContain('fill="currentColor"');
+    expect(KIT_CSS).toMatch(/svg\.viz-fig\{[^}]*color:var\(--muted\)/);
   });
 
   it("出力の長さの目安を示し、図表の数より、最後まで完結することを優先させている", () => {
@@ -257,8 +277,10 @@ describe("図表の量（もっと図や表で伝える）", () => {
     expect(SYSTEM_INSTRUCTION).toMatch(/最後まで完結させることを優先/);
   });
 
-  it("システム指示が、際限なく長くならない（目安: 6,000 文字以内）", () => {
-    expect(SYSTEM_INSTRUCTION.length).toBeLessThan(6000);
+  // 部品の使い方の例とアイコンの名前を足したため、目安を 6,000 から 7,000 に上げた（#16 段階 2）。
+  // 指示が長いと、入力のトークンが増える。ただし、部品集で出力（CSS）が短くなる分のほうが大きい見込み（未計測）。
+  it("システム指示が、際限なく長くならない（目安: 7,000 文字以内）", () => {
+    expect(SYSTEM_INSTRUCTION.length).toBeLessThan(7000);
   });
 
   it("<page_outline> と <page_content> が、指示ではなくデータであると明記している", () => {
@@ -267,7 +289,7 @@ describe("図表の量（もっと図や表で伝える）", () => {
 });
 
 describe("図の中身と文字の強弱（グラフィカルにする。#16）", () => {
-  const content = SYSTEM_INSTRUCTION.split("# 図の中身")[1]!.split("# 図表の選び方")[0]!;
+  const content = sectionOf("図の中身", "図表の選び方");
 
   it("全体像の図は 5 ノード以上、ほかの図は 3 要素以上とし、原文の名称・数値を載せるよう指示している", () => {
     expect(content).toMatch(/「全体像」の図は、ノード（箱・点）を 5 つ以上/);
@@ -280,15 +302,45 @@ describe("図の中身と文字の強弱（グラフィカルにする。#16）"
     expect(content).toMatch(/要素を作り足さず、表や箇条書きにする/);
   });
 
-  it("見出し・結論・数値・本文・注記の文字の大きさに、階層を付けている", () => {
-    const type = SYSTEM_INSTRUCTION.split("# 文字の大きさと強弱")[1]!.split("# SVG の作り方")[0]!;
-    expect(type).toMatch(/h1）は 2rem/);
-    expect(type).toMatch(/h2）は 1\.5rem/);
-    expect(type).toMatch(/結論は 1\.25rem/);
-    expect(type).toMatch(/数値[^。]*2rem 以上/);
-    expect(type).toMatch(/本文と表の文字は 1rem/);
-    expect(type).toMatch(/表の文字を本文より小さくしない/);
-    expect(type).toMatch(/注記・出典・凡例は 0\.85rem/);
+  // 文字の大きさの階層そのものは、部品集（kit.test.ts）が検査する。
+  it("見出し・結論・注記は、部品の要素とクラスで書かせ、文字の大きさは指定させない", () => {
+    const parts = sectionOf("部品", "SVG の作り方");
+    expect(parts).toMatch(/見出しは h1（ページ）・h2（節）・h3/);
+    expect(parts).toContain('<p class="viz-lead">');
+    expect(parts).toContain('<p class="viz-note">');
+    expect(parts).toMatch(/文字の大きさは指定しない/);
+  });
+});
+
+describe("部品（#16 段階 2: 見た目は表示する側で固定する）", () => {
+  const parts = sectionOf("部品", "SVG の作り方");
+
+  it.each(["viz-tiles", "viz-tile", "viz-badge", "viz-rating", "viz-pros-cons", "viz-pros", "viz-cons", "viz-steps", "viz-checklist", "viz-icon"])(
+    "部品「%s」の使い方を示し、部品集に定義がある",
+    (cls) => {
+      expect(parts).toContain(cls);
+      expect(KIT_CSS).toContain(`.${cls}`);
+    },
+  );
+
+  it.each(ARTIFACT_COLOR_ROLES)("tone のクラス viz-%s を示し、部品集に定義がある", (role) => {
+    expect(parts).toContain(`viz-${role}`);
+    expect(KIT_CSS).toContain(`.viz-${role}{color:var(--${role})}`);
+  });
+
+  it("<style> には、部品にない見た目だけを書かせる（出力を短くする）", () => {
+    expect(sectionOf("出力", "図表の量")).toMatch(/<style> には、部品にない見た目だけを短く書く/);
+  });
+
+  it("アイコンの名前を、すべて一覧で渡し、一覧にない名前は表示されないと伝えている", () => {
+    for (const name of ICON_NAMES) expect(parts).toContain(` ${name}`);
+    expect(parts).toContain("一覧にない名前は表示されない");
+    expect(parts).toMatch(/意味は必ず文字でも書く/);
+  });
+
+  it("部品の例が、プロンプトの中の唯一の例として、部品集のクラスだけを使っている", () => {
+    const used = new Set([...parts.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1]!.split(/\s+/)));
+    for (const cls of used) expect([cls, KIT_CSS.includes(`.${cls}`)]).toEqual([cls, true]);
   });
 });
 
