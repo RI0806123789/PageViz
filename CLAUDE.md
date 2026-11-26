@@ -22,6 +22,7 @@ PageViz は、閲覧中のウェブページを Gemini API で図・表中心の
   6. 変換した後、もう一度チェックして **0 件**を確かめ、結果（件数・分類・場所）を報告してから push する。0 件にならなければ、push しない。
   - 個人を特定しないアドレス（`noreply@anthropic.com`、GitHub の `users.noreply.github.com`、`example.com`）は、検出しない。プレースホルダ（`<USER>` など）も、検出しない。
 - `main` へ直接 push / merge しない。作業はブランチで行う。
+- **コミュニティ向けの文書**（`LICENSE`・`CODE_OF_CONDUCT.md`・`CONTRIBUTING.md`・`SECURITY.md`・`.github/PULL_REQUEST_TEMPLATE.md`・`.github/ISSUE_TEMPLATE/`）は、この文書の制約と同期させる。権限・API キー・同意・色・サンドボックス・プライバシーチェックのルールを変えたら、`CONTRIBUTING.md` の「守ってほしい設計上の約束」と、PR テンプレートのチェックリストも直す。`LICENSE` の著作権者は「PageViz contributors」にしてある（氏名やアカウント名を入れない。プライバシーチェックの対象のため）。`CODE_OF_CONDUCT.md` は Contributor Covenant 2.1（CC BY 4.0）の日本語版で、「帰属」の節を消さない。通報の窓口は、個人のメールアドレスを載せず、GitHub の Private vulnerability reporting にしてある（公開したら有効にする。有効でないと `SECURITY.md` と行動規範の「非公開で報告」が使えない）。
 - **commit メッセージと PR の本文に、`Claude-Session:` の行（セッションへのリンク）は付けない**（ユーザーの指示。システムの既定の付与より優先する）。`Co-Authored-By` は、従来どおり付ける。
 - **履歴を書き換える場合の手順**（プライバシーチェックで、履歴に残る個人情報が見つかったとき）: ① 先に、現在のブランチの退避（`backup/…`。push しない）を作る。② 使い捨てのコピーで書き換えを試し、検出が 0 件になることと、最終のツリー（`git rev-parse HEAD^{tree}`）が書き換え前と一致することを確かめる。③ ユーザーの確認を得てから、本物のブランチを書き換える（`git filter-branch --prune-empty --tree-filter / --msg-filter`）。④ 書き換え後に、ツリーの一致と 0 件を再確認する。⑤ 作業用の別のチェックアウトにも、書き換えたブランチを反映する（`git fetch <パス> +<ブランチ>:<参照>` のあと、`git reset --hard`）。`filter-branch` は `refs/original/` にも元の履歴を残すため、ローカルの退避が不要になったら、退避ブランチと `refs/original/` を削除し、`git gc --prune=now` で消す（push した後で）。
 
