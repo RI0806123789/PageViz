@@ -135,7 +135,7 @@ describe("generateArtifact", () => {
     await expect(generateArtifact(options)).rejects.toMatchObject({ code: "API_ERROR" });
   });
 
-  it("タイムアウトすると TIMEOUT", async () => {
+  it("最初の応答がないままタイムアウトすると TIMEOUT（応答が始まらなかったと伝える）", async () => {
     vi.useFakeTimers();
     vi.stubGlobal(
       "fetch",
@@ -146,8 +146,8 @@ describe("generateArtifact", () => {
       }),
     );
 
-    const result = generateArtifact({ ...options, timeoutMs: 1000 });
-    const assertion = expect(result).rejects.toMatchObject({ code: "TIMEOUT" });
+    const result = generateArtifact({ ...options, timeouts: { firstResponseMs: 1000 } });
+    const assertion = expect(result).rejects.toMatchObject({ code: "TIMEOUT", message: expect.stringMatching(/1 秒以内に始まりませんでした/) });
     await vi.advanceTimersByTimeAsync(1000);
 
     await assertion;
@@ -192,7 +192,7 @@ describe("generateArtifact", () => {
       vi.stubGlobal("fetch", hangingFetch());
       const controller = new AbortController();
 
-      const result = rejection(generateArtifact({ ...options, timeoutMs: 5000, signal: controller.signal }));
+      const result = rejection(generateArtifact({ ...options, timeouts: { firstResponseMs: 5000 }, signal: controller.signal }));
       await vi.advanceTimersByTimeAsync(1000);
       controller.abort();
 
