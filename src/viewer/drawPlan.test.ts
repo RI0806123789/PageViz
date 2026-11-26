@@ -51,6 +51,25 @@ describe("scheduleUnit", () => {
   });
 });
 
+describe("scheduleUnit（逐次）", () => {
+  it("生成が長引いて、時間がだいぶ経ってから届いた単位も、その場で描く（経過時間で打ち切らない）", () => {
+    expect(scheduleUnit(5, DRAW_TOTAL_MAX_MS * 3, 0, "stream").start).toBe(DRAW_TOTAL_MAX_MS * 3);
+    // 一括（page）なら、同じ時刻は期限切れ
+    expect(scheduleUnit(5, DRAW_TOTAL_MAX_MS * 3, 0, "page").start).toBeNull();
+  });
+
+  it("描画が、期限の長さを超えて遅れたときだけ、即表示にする", () => {
+    const now = 20_000;
+    expect(scheduleUnit(1, now, now + DRAW_TOTAL_MAX_MS - 1, "stream").start).toBe(now + DRAW_TOTAL_MAX_MS - 1);
+    expect(scheduleUnit(1, now, now + DRAW_TOTAL_MAX_MS, "stream").start).toBeNull();
+  });
+
+  it("前の単位が終わるまで待つ（直列）のは、一括と同じ", () => {
+    expect(scheduleUnit(1, 1000, 1500, "stream").start).toBe(1500);
+    expect(scheduleUnit(1, 1000, 500, "stream").start).toBe(1000);
+  });
+});
+
 describe("findBars", () => {
   const bar = (x: number, height: number, width = 40, bottom = 300) => ({ x, y: bottom - height, width, height });
 

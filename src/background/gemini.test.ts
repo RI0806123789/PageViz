@@ -66,11 +66,12 @@ describe("generateArtifact", () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(candidate("<p>ok</p>")));
     vi.stubGlobal("fetch", fetchMock);
 
-    const html = await generateArtifact(options);
+    const result = await generateArtifact(options);
 
-    expect(html).toBe("<p>ok</p>");
+    expect(result).toMatchObject({ streamed: false, html: "<p>ok</p>" });
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).not.toContain("test-key");
+    expect(url).toContain(":streamGenerateContent?alt=sse");
     expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("test-key");
   });
 
@@ -201,9 +202,9 @@ describe("generateArtifact", () => {
     it("中止されなければ、通常どおり結果を返す（信号を渡しても邪魔をしない）", async () => {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(candidate("<p>ok</p>"))));
 
-      const html = await generateArtifact({ ...options, signal: new AbortController().signal });
+      const result = await generateArtifact({ ...options, signal: new AbortController().signal });
 
-      expect(html).toBe("<p>ok</p>");
+      expect(result.html).toBe("<p>ok</p>");
     });
 
     it("完了後に abort されても、何も起きない（後始末で、リスナーが外れている）", async () => {
