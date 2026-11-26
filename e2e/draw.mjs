@@ -338,15 +338,49 @@ try {
     const after = await viewer.evaluate(() => ({
       armed: document.documentElement.classList.contains("pv-armed"),
       leftover: document.querySelectorAll("[class*='pv-']").length,
-      hidden: [...document.querySelectorAll("svg *, table, tr, p, h1, h2, .tile")].filter(
+      hidden: [...document.querySelectorAll("svg *, table, tr, p, h1, h2, li, .viz-tile, .viz-pros, .viz-cons")].filter(
         (el) => getComputedStyle(el).opacity === "0",
       ).length,
-      dash: getComputedStyle(document.querySelector(".grid")).strokeDasharray,
+      dash: getComputedStyle(document.querySelector(".viz-grid")).strokeDasharray,
     }));
     check("F: すべて描き終えたら、隠れた状態・描画用のクラスが残らない", !after.armed && after.leftover === 0, JSON.stringify(after));
     check("F: 描画の後、見えない要素が残らない", after.hidden === 0, `opacity 0 の要素=${after.hidden}`);
-    check("F: 作者の点線（ガント図の目盛り）が、描画の後に元へ戻る", /4/.test(after.dash), `stroke-dasharray=${after.dash}`);
+    check("F: 部品集の点線（ガント図の目盛り）が、描画の後に元へ戻る", /4/.test(after.dash), `stroke-dasharray=${after.dash}`);
     check("F: ページにエラーがない", errors.length === 0, errors.join(" / "));
+
+    // 部品集（#16 段階 2。src/viewer/kit.ts）: 見本は <style> を持たず、クラスだけで描かれる。
+    const kit = await viewer.evaluate(() => {
+      const style = (sel, pseudo) => getComputedStyle(document.querySelector(sel), pseudo);
+      const icons = [...document.querySelectorAll(".viz-icon")];
+      const fig = document.querySelector("svg.viz-fig");
+      return {
+        injected: document.querySelectorAll("head > style#viz-kit").length,
+        bodyFont: style("body").fontSize,
+        tdFont: style("td").fontSize,
+        h2Bar: style("h2").borderLeftWidth,
+        icons: icons.length,
+        // バッジ（inline-flex）の中のアイコンは、flex の子なので display が block になる
+        iconsShown: icons.filter((el) => {
+          const s = getComputedStyle(el);
+          return s.display !== "none" && (s.maskImage || s.webkitMaskImage).startsWith('url("data:image/svg+xml');
+        }).length,
+        step: style(".viz-steps > li", "::before").content,
+        rating: style(".viz-rating", "::before").width,
+        pros: style(".viz-pros li", "::before").content,
+        cons: style(".viz-cons li", "::before").content,
+        figWidth: Math.round(fig.getBoundingClientRect().width),
+        label: style("svg.viz-fig .viz-label").fontSize,
+        labelScreen: Math.round(parseFloat(style("svg.viz-fig .viz-label").fontSize) * document.querySelector("svg.viz-fig .viz-label").getScreenCTM().a),
+      };
+    });
+    check("F: 部品集を <head> に 1 回だけ入れる", kit.injected === 1, JSON.stringify(kit));
+    check("F: 本文は 16px で、表と同じ（拡張機能ページの既定 75% に負けない）", kit.bodyFont === "16px" && kit.tdFont === "16px", `${kit.bodyFont} / ${kit.tdFont}`);
+    check("F: 節の見出しに、主役の色の縦線（4px）が付く", kit.h2Bar === "4px", kit.h2Bar);
+    check("F: アイコンが、すべてマスクの SVG で表示される", kit.icons > 0 && kit.iconsShown === kit.icons, `${kit.iconsShown}/${kit.icons}`);
+    check("F: 手順に、番号（カウンター）が付く", /counter\(viz-step\)/.test(kit.step), kit.step);
+    check("F: 評価の点（--v:2）が、2 個分だけ塗られる", kit.rating === "28px", kit.rating);
+    check("F: 長所・短所に、✓・✕ の記号が付く（色だけで区別しない）", kit.pros === '"✓"' && kit.cons === '"✕"', `${kit.pros} / ${kit.cons}`);
+    check("F: 図は 720px（viewBox 720 を 1:1）で、ラベルは画面上でも 15px", kit.figWidth === 720 && kit.label === "15px" && kit.labelScreen === 15, `${kit.figWidth}px / ${kit.label} / ${kit.labelScreen}px`);
     await send({ type: "RESTORE", tabId });
     await page.close();
   }

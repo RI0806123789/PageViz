@@ -28,8 +28,10 @@ const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title>
 <main><h1 id="h">見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
 
 // 結果。<main> は最初の単位で開いたまま（後の単位は、その中に入る）。<script> は、最後の単位の後ろ。
+// 帯の位置で画素を測るため、viewer の部品集（kit.ts）が付ける main の余白と section の間隔を、生成物の側で打ち消す
+// （生成物の CSS は、部品集より優先される）。
 const HEAD =
-  "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;background:#fff}" +
+  "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;background:#fff}main{max-width:none;padding:0}section{margin:0}" +
   "section{height:200px;color:#fff;font:20px sans-serif}.a{background:#0b3d91}.b{background:#b00020}.c{background:#1b7f3b}" +
   "</style></head><body><main>";
 const SEC = {

@@ -4,7 +4,8 @@
 //   - 表示の方式: 逐次（RENDER_START → RENDER_CHUNK → RENDER_END）か、一括（RENDER）か
 //   - 応答: SSE の形（data: 行の JSON が candidates[0].content.parts[].text を持つか）、finishReason、出力の文字数
 //   - 図解: <svg> の数と要素数、<table> の数と行数、<section> の数、SVG の文字の表示上の大きさ（px）と本文の文字
-//   - 色: 限定パレットの変数（--primary など）を使った回数、パレットにない色の値
+//   - 色: 限定パレットの変数（--primary など）と tone のクラス（viz-primary など）を使った回数、パレットにない色の値
+//   - 部品集（#16 段階 2）: 生成物の <style> の文字数、部品ごとの使用数、一覧にないアイコン名、viz-fig のない SVG の数
 //
 // 事前に: npm run build と npx playwright install chromium
 // 使い方:
@@ -119,17 +120,21 @@ function parseSse(raw) {
   return { text, finishReason, events, unexpected };
 }
 
-// 生成物の文字列から、色の使い方を数える。
+// 生成物の文字列から、色の使い方を数える（変数での使用と、部品集の tone のクラス viz-<役割> での使用）。
 function colorUsage(html) {
   const vars = Object.fromEntries(ROLES.map((role) => [role, (html.match(new RegExp(`var\\(--${role}\\)`, "g")) ?? []).length]));
+  const toneClasses = Object.fromEntries(ROLES.map((role) => [role, (html.match(new RegExp(`\\bviz-${role}\\b`, "g")) ?? []).length]));
   const literals = new Set();
   // url(#id)・href="#id"・数値の文字参照（&#10003;）は、色ではないので除く。
   for (const m of html.matchAll(/(?<![&\w]|url\(|href=["'])#[0-9a-f]{3,8}\b|(?:rgba?|hsla?|oklch|lab|lch)\([^)]*\)/gi)) {
     const value = m[0].toLowerCase();
     if (!paletteValues.has(value)) literals.add(value);
   }
-  return { vars, outsidePalette: [...literals] };
+  return { vars, toneClasses, outsidePalette: [...literals] };
 }
+
+// 生成物の <style> の文字数（部品集で、モデルが書く CSS が短くなったかを見る。#16 段階 2）。
+const styleChars = (html) => [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].reduce((sum, m) => sum + m[1].length, 0);
 
 const median = (values) => {
   if (values.length === 0) return null;
@@ -274,6 +279,7 @@ try {
         },
         sse: { events: sse.events, unexpected: sse.unexpected, finishReason: sse.finishReason },
         outputChars: sse.text.length,
+        styleChars: styleChars(sse.text),
         colors: colorUsage(sse.text),
       };
       fs.writeFileSync(path.join(OUT, `${label}-${run}.html`), sse.text);
@@ -316,6 +322,22 @@ try {
             tables: tables.length,
             tableRows: tables.map((t) => t.rows.length),
             fontPx: { body: fontPx("body"), td: fontPx("td"), h1: fontPx("h1"), h2: fontPx("h2") },
+            // 部品集（#16 段階 2）の使い方。一覧にないアイコンは、表示されない（display: none）。
+            kit: {
+              injected: !!document.getElementById("viz-kit"),
+              tiles: document.querySelectorAll(".viz-tile").length,
+              badges: document.querySelectorAll(".viz-badge").length,
+              ratings: document.querySelectorAll(".viz-rating").length,
+              prosCons: document.querySelectorAll(".viz-pros-cons").length,
+              steps: document.querySelectorAll(".viz-steps").length,
+              checklists: document.querySelectorAll(".viz-checklist").length,
+              icons: document.querySelectorAll(".viz-icon").length,
+              unknownIcons: [...document.querySelectorAll(".viz-icon")]
+                .filter((el) => getComputedStyle(el).display === "none")
+                .map((el) => el.getAttribute("data-icon")),
+              figures: document.querySelectorAll("svg.viz-fig").length,
+              svgWithoutFig: svgs.filter((s) => !s.classList.contains("viz-fig") && !s.closest("svg:not(:scope)")).length,
+            },
             truncatedNotice: !!document.querySelector(".pv-notice"),
             leftoverPvClasses: document.querySelectorAll("[class*='pv-']:not(.pv-notice)").length,
             hiddenAfterDraw: hidden,
