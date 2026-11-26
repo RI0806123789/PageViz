@@ -25,9 +25,14 @@ chrome.runtime.onMessage.addListener(
         getJobState(message.tabId).then(sendResponse);
         return true;
       case "OVERLAY_CLOSED": {
-        // ユーザーがページ上の「元の表示に戻す」ボタンで閉じた場合
+        // ユーザーがページ上の「元の表示に戻す」ボタンで閉じた場合。
+        // 生成の途中から表示（逐次）していたときは、続きを送らず、通信も打ち切る（残すと、閉じた後に表示が戻る・
+        // 無駄に待つ）。
         const tabId = sender.tab?.id;
-        if (tabId !== undefined) void setJobState(tabId, { status: "idle" });
+        if (tabId !== undefined) {
+          abortRunningJob(tabId);
+          void setJobState(tabId, { status: "idle" });
+        }
         return false;
       }
     }

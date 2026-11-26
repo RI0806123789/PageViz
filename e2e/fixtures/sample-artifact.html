@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>優先度スケジューリング（見本）</title>
+<!-- プロンプト（src/background/prompt.ts）の指示に従って手で書いた見本。実際の Gemini の出力ではない。
+     SVG の作り方・文字の階層・限定パレットを、viewer の中で描画して確かめるために使う（e2e/draw.mjs・scripts/measure.mjs）。 -->
+<style>
+:root{--bg:#ffffff;--surface:#f5f5f5;--border:#e0e0e0;--text:#0a0a0a;--muted:#666666;--primary:#1d4ed8;--accent:#d42020;--caution:#b45309;--positive:#0f766e}
+@media (prefers-color-scheme: dark){:root{--bg:#0a0a0a;--surface:#171717;--border:#2e2e2e;--text:#fafafa;--muted:#a3a3a3;--primary:#7aa7ff;--accent:#f87171;--caution:#fbbf24;--positive:#2dd4bf}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.6 system-ui,sans-serif}
+main{max-width:960px;margin:0 auto;padding:32px 20px 48px}
+h1{font-size:2rem;font-weight:800;line-height:1.3;margin:0 0 8px}
+h2{font-size:1.5rem;font-weight:700;margin:40px 0 12px;padding-left:12px;border-left:4px solid var(--primary)}
+.lead{font-size:1.25rem;font-weight:700;margin:0 0 16px}
+.note{font-size:.85rem;color:var(--muted)}
+svg{display:block;width:100%;height:auto;margin:8px auto;color:var(--muted)}
+svg.w720{max-width:720px}
+.box{fill:var(--surface);stroke:var(--border);stroke-width:1.5}
+.box.main{stroke:var(--primary);stroke-width:2.5}
+.box.hot{stroke:var(--accent);stroke-width:2.5}
+.box.cau{stroke:var(--caution);stroke-width:2.5}
+.t{fill:var(--text);font-size:15px}
+.c{text-anchor:middle}
+.ttl{fill:var(--text);font-size:18px;font-weight:700}
+.sm{fill:var(--muted);font-size:12px}
+.arrow{fill:none;stroke:currentColor;stroke-width:1.5}
+.grid{stroke:var(--border);stroke-dasharray:4 4}
+.bar{fill:var(--muted)}
+.bar.main{fill:var(--primary)}
+.bar.hot{fill:var(--accent)}
+.wait{fill:none;stroke:var(--muted);stroke-dasharray:4 3}
+.avg{stroke:var(--primary);stroke-width:2;stroke-dasharray:6 4}
+.tp{fill:var(--primary);font-size:13px;font-weight:700}
+.th{fill:var(--accent);font-size:13px;font-weight:700}
+.t.in{fill:var(--bg)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.tile{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px}
+.tile b{display:block;font-size:2.25rem;line-height:1.1}
+.tile b small{font-size:1rem;font-weight:600;margin-left:4px}
+.tile.main b{color:var(--primary)}
+.tile.hot b{color:var(--accent)}
+table{width:100%;border-collapse:collapse;background:var(--surface)}
+th,td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:left}
+th{color:var(--muted);font-weight:600}
+.good{color:var(--positive);font-weight:700}
+.cau{color:var(--caution);font-weight:700}
+.bad{color:var(--accent);font-weight:700}
+</style>
+</head>
+<body>
+<main>
+<section>
+<h1>優先度スケジューリング</h1>
+<p class="lead">優先度の高いプロセスから CPU を割り当てる。低い優先度は待たされ続ける（飢餓）ので、エージングで防ぐ。</p>
+<svg class="w720" viewBox="0 0 720 280" role="img" aria-label="全体像">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<text class="ttl" x="24" y="32">全体像: 到着から実行まで</text>
+<rect class="box" x="24" y="56" width="140" height="56" rx="8"/><text class="t c" x="94" y="89">プロセス到着</text>
+<rect class="box main" x="200" y="56" width="180" height="56" rx="8"/><text class="t c" x="290" y="80">レディキュー</text><text class="sm c" x="290" y="100">優先度の高い順</text>
+<rect class="box" x="416" y="56" width="130" height="56" rx="8"/><text class="t c" x="481" y="89">スケジューラ</text>
+<rect class="box main" x="582" y="56" width="114" height="56" rx="8"/><text class="t c" x="639" y="89">CPU で実行</text>
+<path class="arrow" d="M164 84H196" marker-end="url(#a1)"/>
+<path class="arrow" d="M380 84H412" marker-end="url(#a1)"/>
+<path class="arrow" d="M546 84H578" marker-end="url(#a1)"/>
+<rect class="box cau" x="24" y="176" width="220" height="56" rx="8"/><text class="t c" x="134" y="200">エージング</text><text class="sm c" x="134" y="220">待つほど優先度を上げる</text>
+<rect class="box hot" x="416" y="176" width="280" height="56" rx="8"/><text class="t c" x="556" y="200">プリエンプション</text><text class="sm c" x="556" y="220">実行中を中断して切り替える</text>
+<path class="arrow" d="M639 112V172" marker-end="url(#a1)"/><text class="sm" x="631" y="148" text-anchor="end">高い優先度が到着</text>
+<path class="arrow" d="M416 204H330V116" marker-end="url(#a1)"/><text class="sm" x="338" y="160">キューへ戻す</text>
+<path class="arrow" d="M222 176V116" marker-end="url(#a1)"/><text class="sm" x="230" y="150">飢餓を防ぐ</text>
+<text class="sm" x="24" y="264">青枠 = 主な流れ ／ 赤枠 = 割り込み（中断） ／ 琥珀枠 = 対策</text>
+</svg>
+</section>
+<section>
+<h2>例: 5 つのプロセスの結果</h2>
+<div class="tiles">
+<div class="tile main"><b>8.2<small>ms</small></b>平均待ち時間</div>
+<div class="tile hot"><b>18<small>ms</small></b>最長の待ち（P4・優先度 5）</div>
+<div class="tile"><b>19<small>ms</small></b>すべて終わるまで</div>
+</div>
+<p class="note">条件: すべて 0 ms に到着、非プリエンプティブ、数字が小さいほど優先度が高い。</p>
+</section>
+<section>
+<h2>実行順（ガント図）</h2>
+<svg class="w720" viewBox="0 0 720 270" role="img" aria-label="ガント図">
+<text class="ttl" x="24" y="32">優先度の順に、1 つずつ実行</text>
+<path class="grid" d="M150 48V218M178 48V218M318 48V218M598 48V218M654 48V218M682 48V218"/>
+<text class="t" x="24" y="73">P2（優先度 1）</text><rect class="bar main" x="150" y="56" width="28" height="24"/>
+<text class="t" x="24" y="109">P5（優先度 2）</text><rect class="wait" x="150" y="92" width="28" height="24"/><rect class="bar main" x="178" y="92" width="140" height="24"/>
+<text class="t" x="24" y="145">P1（優先度 3）</text><rect class="wait" x="150" y="128" width="168" height="24"/><rect class="bar main" x="318" y="128" width="280" height="24"/>
+<text class="t" x="24" y="181">P3（優先度 4）</text><rect class="wait" x="150" y="164" width="448" height="24"/><rect class="bar main" x="598" y="164" width="56" height="24"/>
+<text class="t" x="24" y="217">P4（優先度 5）</text><rect class="wait" x="150" y="200" width="504" height="24"/><rect class="bar hot" x="654" y="200" width="28" height="24"/>
+<text class="sm c" x="150" y="240">0</text><text class="sm c" x="178" y="240">1</text><text class="sm c" x="318" y="240">6</text><text class="sm c" x="598" y="240">16</text><text class="sm c" x="654" y="240">18</text><text class="sm c" x="682" y="240">19</text>
+<text class="sm" x="150" y="262">時間（ms）　塗り = 実行 ／ 点線 = 待ち ／ 赤 = 最後（最も待つ）</text>
+</svg>
+</section>
+<section>
+<h2>待ち時間の比較</h2>
+<svg class="w720" viewBox="0 0 720 250" role="img" aria-label="待ち時間の棒グラフ">
+<text class="ttl" x="24" y="32">プロセスごとの待ち時間（ms）</text>
+<line class="avg" x1="96" y1="144" x2="696" y2="144"/><text class="tp" x="96" y="136">平均 8.2</text>
+<rect class="bar" x="120" y="210" width="64" height="0"/>
+<rect class="bar" x="236" y="202" width="64" height="8"/>
+<rect class="bar" x="352" y="162" width="64" height="48"/>
+<rect class="bar" x="468" y="82" width="64" height="128"/>
+<rect class="bar hot" x="584" y="66" width="64" height="144"/>
+<text class="t c" x="152" y="202">0</text><text class="t c" x="268" y="194">1</text><text class="t c in" x="384" y="192">6</text><text class="t c" x="500" y="74">16</text><text class="th c" x="616" y="58">最長 18</text>
+<path class="arrow" d="M96 210H696"/>
+<text class="t c" x="152" y="232">P2</text><text class="t c" x="268" y="232">P5</text><text class="t c" x="384" y="232">P1</text><text class="t c" x="500" y="232">P3</text><text class="t c" x="616" y="232">P4</text>
+</svg>
+</section>
+<section>
+<h2>方式の比較</h2>
+<table>
+<thead><tr><th>方式</th><th>平均待ち時間</th><th>応答性</th><th>飢餓の起きにくさ</th></tr></thead>
+<tbody>
+<tr><td>到着順（FCFS）</td><td class="cau">△ 長くなりやすい</td><td class="cau">△</td><td class="good">◎ 起きない</td></tr>
+<tr><td>優先度（非プリエンプティブ）</td><td>○</td><td class="cau">△</td><td class="bad">× 起きる</td></tr>
+<tr><td>優先度（プリエンプティブ）</td><td>○</td><td class="good">◎ 速い</td><td class="bad">× 起きる</td></tr>
+<tr><td>優先度 + エージング</td><td>○</td><td class="good">◎</td><td class="good">◎ 防げる</td></tr>
+</tbody>
+</table>
+<p class="note">◎ 優れる ／ ○ 普通 ／ △ 劣る ／ × 問題がある</p>
+</section>
+<section>
+<h2>新しいプロセスが来たとき</h2>
+<svg class="w720" viewBox="0 0 720 240" role="img" aria-label="判断の流れ">
+<defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<rect class="box" x="24" y="40" width="130" height="56" rx="8"/><text class="t c" x="89" y="64">新しい</text><text class="t c" x="89" y="84">プロセス</text>
+<polygon class="box main" points="190,68 290,24 390,68 290,112"/><text class="t c" x="290" y="64">実行中より</text><text class="t c" x="290" y="84">優先度が高い？</text>
+<polygon class="box main" points="430,68 520,24 610,68 520,112"/><text class="t c" x="520" y="73">中断できる方式？</text>
+<rect class="box" x="215" y="160" width="150" height="56" rx="8"/><text class="t c" x="290" y="193">キューで待つ</text>
+<rect class="box hot" x="540" y="160" width="156" height="56" rx="8"/><text class="t c" x="618" y="193">中断して切り替え</text>
+<path class="arrow" d="M154 68H186" marker-end="url(#a2)"/>
+<path class="arrow" d="M390 68H426" marker-end="url(#a2)"/><text class="sm" x="396" y="58">はい</text>
+<path class="arrow" d="M290 112V156" marker-end="url(#a2)"/><text class="sm" x="298" y="140">いいえ</text>
+<path class="arrow" d="M610 68H618V156" marker-end="url(#a2)"/><text class="sm" x="626" y="120">はい</text>
+<path class="arrow" d="M520 112V188H369" marker-end="url(#a2)"/><text class="sm" x="528" y="140">いいえ</text>
+</svg>
+</section>
+<section>
+<h2>まとめ</h2>
+<table>
+<thead><tr><th>要点</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>決め方</td><td>優先度の高い順に CPU を割り当てる</td></tr>
+<tr><td>例の平均待ち時間</td><td>8.2 ms</td></tr>
+<tr><td>弱点</td><td class="bad">✕ 低い優先度が待たされ続ける（飢餓）</td></tr>
+<tr><td>対策</td><td class="good">✓ エージングで、待つほど優先度を上げる</td></tr>
+</tbody>
+</table>
+<p class="note">出典: 優先度スケジューリング（見本のページ）</p>
+</section>
+</main>
+</body>
+</html>

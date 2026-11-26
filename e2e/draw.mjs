@@ -312,6 +312,44 @@ try {
     await send({ type: "RESTORE", tabId });
     await page.close();
   }
+
+  // ---------- F. 見本の図解（#16 の部品: 数値タイル・ガント図・記号つきの表・判断の菱形・点線）----------
+  // e2e/fixtures/sample-artifact.html は、プロンプトの指示に従って手で書いた見本（実際の Gemini の出力ではない）。
+  {
+    const SAMPLE = fs.readFileSync(fileURLToPath(new URL("./fixtures/sample-artifact.html", import.meta.url)), "utf8");
+    await setResult(SAMPLE);
+    const { page, tabId, errors } = await openArticle("no-preference");
+    const result = await send({ type: "START", tabId });
+    check("F: 見本の図解で、START が done を返す", result.status === "done", JSON.stringify(result));
+    const viewer = await viewerOf(page);
+    await viewer.waitForFunction(() => document.querySelector(".pv-on") !== null, null, { timeout: 8000 }).catch(() => {});
+    // 値が 0 の棒（高さ 0）は、伸ばす長さがないため、棒として扱わない（drawPlan.ts の仕様）。
+    const bars = await viewer.evaluate(() => {
+      const rects = [...document.querySelectorAll("svg[aria-label='待ち時間の棒グラフ'] rect")];
+      return { growing: rects.filter((r) => r.classList.contains("pv-grow-y")).length, withHeight: rects.filter((r) => r.getBBox().height > 0).length };
+    });
+    check("F: 棒グラフの、高さのある 4 本は、基線から伸びる棒として描く", bars.growing === 4 && bars.withHeight === 4, JSON.stringify(bars));
+    // 画面の外の単位も描かれるよう、下へ送りながら、描画を終わらせる。
+    for (let i = 0; i < 40 && (await isArmed(viewer)); i++) {
+      await viewer.evaluate((step) => window.scrollTo(0, step * 400), i);
+      await page.waitForTimeout(150);
+      await finishDraw(viewer);
+    }
+    const after = await viewer.evaluate(() => ({
+      armed: document.documentElement.classList.contains("pv-armed"),
+      leftover: document.querySelectorAll("[class*='pv-']").length,
+      hidden: [...document.querySelectorAll("svg *, table, tr, p, h1, h2, .tile")].filter(
+        (el) => getComputedStyle(el).opacity === "0",
+      ).length,
+      dash: getComputedStyle(document.querySelector(".grid")).strokeDasharray,
+    }));
+    check("F: すべて描き終えたら、隠れた状態・描画用のクラスが残らない", !after.armed && after.leftover === 0, JSON.stringify(after));
+    check("F: 描画の後、見えない要素が残らない", after.hidden === 0, `opacity 0 の要素=${after.hidden}`);
+    check("F: 作者の点線（ガント図の目盛り）が、描画の後に元へ戻る", /4/.test(after.dash), `stroke-dasharray=${after.dash}`);
+    check("F: ページにエラーがない", errors.length === 0, errors.join(" / "));
+    await send({ type: "RESTORE", tabId });
+    await page.close();
+  }
 } finally {
   await context.close();
   server.close();

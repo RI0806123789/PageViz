@@ -1,0 +1,251 @@
+// generateArtifact の逐次（onUnit）の動作。応答を SSE として少しずつ流し、単位の切り出し・失敗・中止を確かめる。
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { JobCancelledError } from "./cancel";
+import { generateArtifact } from "./gemini";
+
+const options = { apiKey: "test-key", model: "m", page: { title: "題", url: "https://example.com/", text: "本文", truncated: false } };
+
+const DOC =
+  "<!doctype html><html><head><style>p{margin:0}</style></head><body><main><h1>題</h1>" +
+  "<section><p>一つ目</p></section><section><p>二つ目</p></section></main><script>1</script></body></html>";
+const FIRST =
+  "<!doctype html><html><head><style>p{margin:0}</style></head><body><main><h1>題</h1><section><p>一つ目</p></section>";
+const SECOND = "<section><p>二つ目</p></section>";
+const TAIL = "</main><script>1</script></body></html>";
+
+const event = (text: string, finishReason?: string) => ({
+  candidates: [{ content: { parts: [{ text }] }, ...(finishReason ? { finishReason } : {}) }],
+});
+const sseText = (events: unknown[], eol = "\n\n") => events.map((e) => `data: ${JSON.stringify(e)}${eol}`).join("");
+const sseHeaders = { "content-type": "text/event-stream" };
+const sseResponse = (events: unknown[], eol?: string) => new Response(sseText(events, eol), { headers: sseHeaders });
+
+// バイト列を、指定の長さで区切って流す（通信の区切りが、イベントや文字の途中に来る場合を真似る）
+function chunkedResponse(text: string, size: number): Response {
+  const bytes = new TextEncoder().encode(text);
+  let offset = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= bytes.length) return controller.close();
+      controller.enqueue(bytes.slice(offset, offset + size));
+      offset += size;
+    },
+  });
+  return new Response(stream, { headers: sseHeaders });
+}
+
+function collect() {
+  const units: string[] = [];
+  return { units, onUnit: (html: string) => void units.push(html) };
+}
+
+async function rejection(promise: Promise<unknown>): Promise<Error> {
+  try {
+    await promise;
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error("拒否されるはずが、成功した");
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("generateArtifact（逐次）", () => {
+  it("届いた HTML を、完結した <section> の単位で順に渡す（最初の単位は、先頭から）", async () => {
+    const events = [event(DOC.slice(0, 60)), event(DOC.slice(60, 140)), event(DOC.slice(140), "STOP")];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse(events)));
+    const { units, onUnit } = collect();
+
+    const result = await generateArtifact({ ...options, onUnit });
+
+    expect(units).toEqual([FIRST, SECOND]);
+    expect(result).toEqual({ streamed: true, tail: TAIL, truncated: false, html: "" });
+  });
+
+  it("単位は、その単位が完結した時点で渡す（応答が終わるのを待たない）", async () => {
+    const encoder = new TextEncoder();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(encoder.encode(sseText([event(FIRST)])));
+        await gate; // 残りは、あとから流す
+        controller.enqueue(encoder.encode(sseText([event(SECOND + TAIL, "STOP")])));
+        controller.close();
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(stream, { headers: sseHeaders })));
+    const { units, onUnit } = collect();
+
+    const pending = generateArtifact({ ...options, onUnit });
+    await vi.waitFor(() => expect(units).toEqual([FIRST]));
+    release();
+    const result = await pending;
+
+    expect(units).toEqual([FIRST, SECOND]);
+    expect(result.tail).toBe(TAIL);
+  });
+
+  it("通信の区切りが、イベントや日本語の文字の途中に来ても、正しく読む（CRLF でも）", async () => {
+    const body = sseText([event(DOC.slice(0, 90)), event(DOC.slice(90), "STOP")], "\r\n\r\n");
+    for (const size of [1, 2, 3, 7, 50]) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(chunkedResponse(body, size)));
+      const { units, onUnit } = collect();
+
+      const result = await generateArtifact({ ...options, onUnit });
+
+      expect(units, `区切り ${size} バイト`).toEqual([FIRST, SECOND]);
+      expect(result.tail, `区切り ${size} バイト`).toBe(TAIL);
+    }
+  });
+
+  it("コードフェンスで囲まれていても、単位に分けられる", async () => {
+    const events = [event("```html\n" + DOC.slice(0, 70)), event(DOC.slice(70) + "\n```", "STOP")];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse(events)));
+    const { units, onUnit } = collect();
+
+    const result = await generateArtifact({ ...options, onUnit });
+
+    expect(units).toEqual([FIRST, SECOND]);
+    expect(result.tail).toBe(TAIL);
+  });
+
+  it("onUnit を渡さなければ、逐次にせず、完成した HTML を返す", async () => {
+    const events = [event(DOC.slice(0, 80)), event(DOC.slice(80), "STOP")];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse(events)));
+
+    const result = await generateArtifact(options);
+
+    expect(result).toEqual({ streamed: false, tail: "", truncated: false, html: DOC });
+  });
+
+  it("<section> がなければ、onUnit を呼ばず、一括の表示のために全体を返す", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event("<!doctype html><p>ok"), event("</p>", "STOP")])));
+    const { units, onUnit } = collect();
+
+    const result = await generateArtifact({ ...options, onUnit });
+
+    expect(units).toEqual([]);
+    expect(result).toMatchObject({ streamed: false, html: "<!doctype html><p>ok</p>" });
+  });
+
+  it("SSE でない応答（全体を 1 つの JSON にしたもの）も、単位に分けられる", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(event(DOC, "STOP")))));
+    const { units, onUnit } = collect();
+
+    const result = await generateArtifact({ ...options, onUnit });
+
+    expect(units).toEqual([FIRST, SECOND]);
+    expect(result.tail).toBe(TAIL);
+  });
+
+  it("MAX_TOKENS で打ち切られても、届いた単位までは活かし、書きかけの残りは捨てる", async () => {
+    const cut = DOC.slice(0, DOC.indexOf("二つ目") + 1); // 2 つ目の途中
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event(cut, "MAX_TOKENS")])));
+    const { units, onUnit } = collect();
+
+    const result = await generateArtifact({ ...options, onUnit });
+
+    expect(units).toEqual([FIRST]);
+    expect(result).toEqual({ streamed: true, tail: "", truncated: true, html: "" });
+  });
+
+  it("単位が 1 つもないまま MAX_TOKENS なら、従来どおりエラー", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event("<!doctype html><section><p>途中", "MAX_TOKENS")])));
+    const { onUnit } = collect();
+
+    await expect(generateArtifact({ ...options, onUnit })).rejects.toThrow(/打ち切られ/);
+  });
+
+  it("応答の途中で返されたエラー（HTTP 200 のまま）は、原因に合う文章にする", async () => {
+    const failure = { error: { code: 429, message: "quota", status: "RESOURCE_EXHAUSTED" } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event(FIRST), failure])));
+    const { onUnit } = collect();
+
+    await expect(generateArtifact({ ...options, onUnit })).rejects.toThrow(/利用上限/);
+  });
+
+  it("入力のブロックを、応答の途中で知らされても、API_ERROR にする", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([{ promptFeedback: { blockReason: "SAFETY" } }])));
+    const { onUnit } = collect();
+
+    await expect(generateArtifact({ ...options, onUnit })).rejects.toMatchObject({ code: "API_ERROR" });
+  });
+
+  it("解釈できないイベントは読み飛ばし、続きを処理する", async () => {
+    const body = "data: {壊れた\n\n" + sseText([event(DOC, "STOP")]);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { headers: sseHeaders })));
+    const { units, onUnit } = collect();
+
+    await generateArtifact({ ...options, onUnit });
+
+    expect(units).toEqual([FIRST, SECOND]);
+  });
+
+  it("単位を渡した後に接続が切れたら、「途切れた」と伝える（接続できなかったのではない）", async () => {
+    const encoder = new TextEncoder();
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls === 1) controller.enqueue(encoder.encode(sseText([event(FIRST)])));
+        else controller.error(new TypeError("network error")); // 1 回目を読んだ後に、切れる
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(stream, { headers: sseHeaders })));
+    const { units, onUnit } = collect();
+
+    const error = await rejection(generateArtifact({ ...options, onUnit }));
+
+    expect(units).toEqual([FIRST]);
+    expect(error).toMatchObject({ code: "API_ERROR" });
+    expect(error.message).toMatch(/途中で途切れ/);
+  });
+
+  it("onUnit が投げたエラーは、そのまま伝わり（API_ERROR にならず）、通信も打ち切られる", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(sseResponse([event(DOC, "STOP")]));
+    vi.stubGlobal("fetch", fetchMock);
+    const failure = new Error("表示に失敗");
+
+    const error = await rejection(
+      generateArtifact({
+        ...options,
+        onUnit: () => {
+          throw failure;
+        },
+      }),
+    );
+
+    expect(error).toBe(failure);
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].signal?.aborted).toBe(true);
+  });
+
+  it("単位を受け取っている最中に中止されると、JobCancelledError", async () => {
+    const encoder = new TextEncoder();
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        body = controller;
+        controller.enqueue(encoder.encode(sseText([event(FIRST)]))); // 以降は、届かないまま待つ
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => {
+        // 実際の fetch と同じく、通信を打ち切ると、読み込み中の本文が AbortError で失敗する
+        init.signal?.addEventListener("abort", () => body.error(new DOMException("aborted", "AbortError")));
+        return Promise.resolve(new Response(stream, { headers: sseHeaders }));
+      }),
+    );
+    const controller = new AbortController();
+    const { units, onUnit } = collect();
+
+    const result = rejection(generateArtifact({ ...options, signal: controller.signal, onUnit }));
+    await vi.waitFor(() => expect(units).toEqual([FIRST]));
+    controller.abort();
+
+    expect(await result).toBeInstanceOf(JobCancelledError);
+  });
+});
