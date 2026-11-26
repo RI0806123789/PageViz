@@ -73,6 +73,14 @@ describe("findBars", () => {
     expect(findBars([background, bar(10, 100), bar(70, 150), bar(130, 60)])).toEqual([null, "up", "up", "up"]);
   });
 
+  it("同じ大きさの箱が並んでいるだけ（フローチャートなど）は、棒にしない", () => {
+    const box = (x: number) => ({ x, y: 100, width: 120, height: 50 });
+    expect(findBars([box(0), box(200), box(400)])).toEqual([null, null, null]);
+    // 縦に並べた同じ大きさの箱も同様
+    const stacked = (y: number) => ({ x: 50, y, width: 120, height: 50 });
+    expect(findBars([stacked(0), stacked(100), stacked(200)])).toEqual([null, null, null]);
+  });
+
   it("大きさのない箱は棒にならない", () => {
     const empty = { x: 0, y: 0, width: 0, height: 0 };
     expect(findBars([empty, empty, empty])).toEqual([null, null, null]);

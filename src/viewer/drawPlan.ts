@@ -55,24 +55,34 @@ const MIN_BARS = 3;
 /**
  * 棒グラフの棒を見つける。幅と下端がそろった 3 本以上は、下から伸びる棒（"up"）。
  * 高さと左端がそろった 3 本以上は、左から伸びる棒（"right"）。
+ * ただし、伸びる方向の長さがすべて同じなら、値の違いを表す棒ではなく、並べた箱
+ * （フローチャートの同じ大きさの箱など）とみなし、棒にしない。
  * 戻り値は boxes と同じ並びで、棒でなければ null。
  */
 export function findBars(boxes: Box[]): (BarDirection | null)[] {
-  const upKeys = boxes.map((b) => `${Math.round(b.width)}:${Math.round(b.y + b.height)}`);
-  const rightKeys = boxes.map((b) => `${Math.round(b.height)}:${Math.round(b.x)}`);
-  const count = (keys: string[]): Map<string, number> => {
-    const map = new Map<string, number>();
-    keys.forEach((key) => map.set(key, (map.get(key) ?? 0) + 1));
-    return map;
+  // 同じ並び（key）に属する箱の数と、伸びる方向の長さの種類を数える。
+  const group = (keyOf: (b: Box) => string, lengthOf: (b: Box) => number) => {
+    const keys = boxes.map(keyOf);
+    const counts = new Map<string, number>();
+    const lengths = new Map<string, Set<number>>();
+    boxes.forEach((box, i) => {
+      const key = keys[i] as string;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      lengths.set(key, (lengths.get(key) ?? new Set<number>()).add(Math.round(lengthOf(box))));
+    });
+    return (i: number): boolean => {
+      const key = keys[i] as string;
+      return (counts.get(key) ?? 0) >= MIN_BARS && (lengths.get(key)?.size ?? 0) >= 2;
+    };
   };
-  const upCounts = count(upKeys);
-  const rightCounts = count(rightKeys);
+  const isUp = group((b) => `${Math.round(b.width)}:${Math.round(b.y + b.height)}`, (b) => b.height);
+  const isRight = group((b) => `${Math.round(b.height)}:${Math.round(b.x)}`, (b) => b.width);
 
   return boxes.map((box, i) => {
     // 幅も高さも 0 の箱は、棒ではない。
     if (box.width <= 0 || box.height <= 0) return null;
-    if ((upCounts.get(upKeys[i] as string) ?? 0) >= MIN_BARS) return "up";
-    if ((rightCounts.get(rightKeys[i] as string) ?? 0) >= MIN_BARS) return "right";
+    if (isUp(i)) return "up";
+    if (isRight(i)) return "right";
     return null;
   });
 }
