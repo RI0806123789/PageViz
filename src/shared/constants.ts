@@ -33,6 +33,16 @@ export const ARTIFACT_PALETTE = {
   dark: { bg: "#0a0a0a", surface: "#171717", border: "#2e2e2e", text: "#fafafa", muted: "#a3a3a3", accent: "#f87171" },
 } as const;
 
+// 描画アニメーションの時間（src/viewer/drawPlan.ts と、viewer の保険のタイマーが使う）。
+// 結果は、白いキャンバスを上から下へ塗り替えた後、その中で図・表が順に描かれる。
+// 描画の合図（VIEWER_PLAY）が、この時間までに届かなければ、viewer は自分で完成形を表示する
+// （塗り替えの 1.4 秒 + 余裕。タブが裏にあって塗り替えが終わらない場合の保険）。
+export const VIEWER_PLAY_WAIT_MS = 4_000;
+// 1 つの図・表で、最後の要素が出終わるまでの上限（超える分は、要素の間隔を詰める）。
+export const DRAW_UNIT_MAX_MS = 2_400;
+// 描画の合図から、新しい図・表を描き始めてよい期限。超えたら、残りは即表示する。
+export const DRAW_TOTAL_MAX_MS = 10_000;
+
 // 拡張機能が動作しないページ（URL スキームと Chrome ウェブストア）
 export const SUPPORTED_URL_PATTERN = /^https?:\/\//i;
 export const BLOCKED_URL_PATTERNS: RegExp[] = [

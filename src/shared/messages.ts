@@ -54,7 +54,11 @@ export type ContentResponse =
   | { ok: false; message: string };
 
 // コンテンツスクリプト ⇔ サンドボックス表示ページ（viewer）
+// VIEWER_READY（viewer → 親）→ VIEWER_RENDER（親 → viewer。{ html, animate }）→ VIEWER_PLAY（親 → viewer）。
+// animate が true のとき、viewer は図表を描画前の状態（隠した状態）にして待ち、
+// 上から下への塗り替えが終わった合図（VIEWER_PLAY）で、図表を描いていく。
 export const VIEWER_READY = "PAGEVIZ_VIEWER_READY";
 export const VIEWER_RENDER = "PAGEVIZ_VIEWER_RENDER";
+export const VIEWER_PLAY = "PAGEVIZ_VIEWER_PLAY";
 
 export const jobStorageKey = (tabId: number): string => `job:${tabId}`;

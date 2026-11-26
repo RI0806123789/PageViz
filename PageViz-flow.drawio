@@ -91,6 +91,9 @@
         <mxCell id="c_render" value="オーバーレイを重ねる&lt;br&gt;sandbox の viewer.html で&lt;br&gt;AI 生成の HTML/JS を実行&lt;br&gt;（失敗時はオーバーレイを除去）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="760" y="1160" width="260" height="80" as="geometry" />
         </mxCell>
+        <mxCell id="note_draw" value="二段の表示:&lt;br&gt;① 上から下へ、白いキャンバスを塗り替え&lt;br&gt;　（図表は描画前の状態で待機）&lt;br&gt;② 塗り替えが終わったら VIEWER_PLAY&lt;br&gt;　→ 画面に入った図表から順に描く&lt;br&gt;&lt;br&gt;合図が来ない・失敗・タブが裏でも、&lt;br&gt;保険のタイマーで完成形にする&lt;br&gt;「視覚効果を減らす」では即・完成形" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;spacingLeft=8;fillColor=#fff9e6;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="760" y="1265" width="260" height="150" as="geometry" />
+        </mxCell>
         <mxCell id="c_restore" value="結果を下から上へ引き戻して除去&lt;br&gt;（逆向きの演出 → スクロール固定を解除）&lt;br&gt;※ページ上のボタンでも解除可&lt;br&gt;（OVERLAY_CLOSED を通知して待機へ）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="760" y="1505" width="260" height="90" as="geometry" />
         </mxCell>
