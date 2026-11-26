@@ -249,3 +249,123 @@ describe("generateArtifact（逐次）", () => {
     expect(await result).toBeInstanceOf(JobCancelledError);
   });
 });
+
+describe("generateArtifact（逐次）の待ち時間", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // 指定の間隔で、SSE のイベントを 1 つずつ流す。最後まで流したら閉じる（hang なら、閉じずに止まる）。
+  // 実際の fetch と同じく、通信を打ち切ると、読み込み中の本文が AbortError で失敗する。
+  function timedFetch(steps: { delay: number; text: string; finish?: string }[], end: "close" | "hang" = "close") {
+    return vi.fn((_url: string, init: RequestInit) => {
+      const encoder = new TextEncoder();
+      let index = 0;
+      let failed = false;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          init.signal?.addEventListener("abort", () => {
+            failed = true;
+            controller.error(new DOMException("aborted", "AbortError"));
+          });
+        },
+        async pull(controller) {
+          if (index >= steps.length) {
+            if (end === "close") controller.close();
+            else await new Promise(() => undefined);
+            return;
+          }
+          const step = steps[index++]!;
+          await new Promise((resolve) => setTimeout(resolve, step.delay));
+          if (!failed) controller.enqueue(encoder.encode(sseText([event(step.text, step.finish)])));
+        },
+      });
+      return Promise.resolve(new Response(stream, { headers: sseHeaders }));
+    });
+  }
+
+  const limits = { firstResponseMs: 1_000, idleMs: 1_000, totalMs: 10_000 };
+
+  it("届き続けていれば、最初の応答の待ちを過ぎても打ち切らない（以前は全体で 1 本の待ちだった）", async () => {
+    vi.useFakeTimers();
+    // 0.8 秒ごとに届き、全体で約 3.2 秒（最初の応答の待ち 1 秒・途切れの待ち 1 秒より長いが、間は 1 秒未満）
+    vi.stubGlobal(
+      "fetch",
+      timedFetch([
+        { delay: 800, text: FIRST.slice(0, 50) },
+        { delay: 800, text: FIRST.slice(50) },
+        { delay: 800, text: SECOND },
+        { delay: 800, text: TAIL, finish: "STOP" },
+      ]),
+    );
+    const { units, onUnit } = collect();
+
+    const result = generateArtifact({ ...options, onUnit, timeouts: limits });
+    await vi.advanceTimersByTimeAsync(4_000);
+
+    expect(await result).toEqual({ streamed: true, tail: TAIL, truncated: false, html: "" });
+    expect(units).toEqual([FIRST, SECOND]);
+  });
+
+  it("届き始めた後に、途切れの待ちより長く止まったら TIMEOUT（単位を渡していても、通信の失敗として扱う）", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", timedFetch([{ delay: 100, text: FIRST }], "hang"));
+    const { units, onUnit } = collect();
+
+    const result = rejection(generateArtifact({ ...options, onUnit, timeouts: limits }));
+    await vi.advanceTimersByTimeAsync(1_200);
+
+    const error = await result;
+    expect(units).toEqual([FIRST]);
+    expect(error).toMatchObject({ code: "TIMEOUT", message: expect.stringMatching(/1 秒以上止まった/) });
+  });
+
+  it("全体の上限に達したとき、単位を渡していれば、そこまでで「打ち切り」として返す（書きかけの残りは捨てる）", async () => {
+    vi.useFakeTimers();
+    // 途切れずに届き続けるが、全体の上限（10 秒）を超える
+    const steps = [{ delay: 500, text: FIRST }, ...Array.from({ length: 40 }, () => ({ delay: 500, text: "<section><p>" }))];
+    vi.stubGlobal("fetch", timedFetch(steps));
+    const { units, onUnit } = collect();
+
+    const result = generateArtifact({ ...options, onUnit, timeouts: limits });
+    await vi.advanceTimersByTimeAsync(10_500);
+
+    expect(await result).toEqual({ streamed: true, tail: "", truncated: true, html: "" });
+    expect(units).toEqual([FIRST]);
+  });
+
+  it("全体の上限に達したとき、単位がまだなければ TIMEOUT（表示するものがない）", async () => {
+    vi.useFakeTimers();
+    const steps = Array.from({ length: 40 }, () => ({ delay: 500, text: "<p>単位にならない</p>" }));
+    vi.stubGlobal("fetch", timedFetch(steps));
+    const { units, onUnit } = collect();
+
+    const result = rejection(generateArtifact({ ...options, onUnit, timeouts: limits }));
+    await vi.advanceTimersByTimeAsync(10_500);
+
+    expect(units).toEqual([]);
+    expect(await result).toMatchObject({ code: "TIMEOUT", message: expect.stringMatching(/10 秒を超えた/) });
+  });
+
+  it("中止は、待ち時間より優先する（打ち切られた通信は、タイムアウトに見えるため）", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", timedFetch([{ delay: 100, text: FIRST }], "hang"));
+    const controller = new AbortController();
+    const { onUnit } = collect();
+
+    const result = rejection(generateArtifact({ ...options, onUnit, signal: controller.signal, timeouts: limits }));
+    await vi.advanceTimersByTimeAsync(500);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(await result).toBeInstanceOf(JobCancelledError);
+  });
+
+  it("既定の待ち時間は、最初の応答 60 秒・途切れ 30 秒・全体 180 秒（「処理中」の保険は、全体の上限より長い）", async () => {
+    const constants = await import("../shared/constants");
+    expect(constants.API_FIRST_RESPONSE_TIMEOUT_MS).toBe(60_000);
+    expect(constants.API_IDLE_TIMEOUT_MS).toBe(30_000);
+    expect(constants.API_TOTAL_TIMEOUT_MS).toBe(180_000);
+    expect(constants.STALE_JOB_MS).toBeGreaterThan(constants.API_TOTAL_TIMEOUT_MS);
+  });
+});
