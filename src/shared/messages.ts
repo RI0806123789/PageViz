@@ -22,8 +22,10 @@ export type JobState =
   | { status: "error"; code: ErrorCode; message: string };
 
 // 生成中の状態を作る。段階が進むときは、全体の開始時刻を引き継ぐ。
-export function loadingState(stage: LoadingStage, startedAt: number = Date.now()): JobState {
-  return { status: "loading", stage, startedAt, stageStartedAt: Date.now() };
+// 最初の段階（startedAt を省く）では、全体の開始と段階の開始が同じ時刻になるよう、時刻を 1 回だけ読む。
+export function loadingState(stage: LoadingStage, startedAt?: number): JobState {
+  const now = Date.now();
+  return { status: "loading", stage, startedAt: startedAt ?? now, stageStartedAt: now };
 }
 
 // ポップアップ → サービスワーカー
@@ -57,10 +59,29 @@ export interface ExtractedPage {
   truncated: boolean;
 }
 
-// closed: 逐次の表示が、すでに取り除かれている（利用者が閉じた・別の処理に置き換わった）。続きは送らない。
-export type ContentResponse =
-  | { ok: true; page?: ExtractedPage; closed?: boolean }
-  | { ok: false; message: string };
+// コンテンツスクリプトの応答は、3 通り（ワイヤ上の形は、従来と同じ）。
+/** EXTRACT の成功。本文がある。 */
+export interface ExtractResponse {
+  ok: true;
+  page: ExtractedPage;
+}
+/**
+ * 表示・解除の成功（RENDER* / RESTORE）。
+ * closed: 逐次の表示が、すでに取り除かれている（利用者が閉じた・別の処理に置き換わった）。続きは送らない。
+ */
+export interface AckResponse {
+  ok: true;
+  closed?: boolean;
+}
+export interface FailureResponse {
+  ok: false;
+  message: string;
+}
+export type ContentResponse = ExtractResponse | AckResponse | FailureResponse;
+
+export function isExtractResponse(response: ContentResponse): response is ExtractResponse {
+  return response.ok && "page" in response && typeof response.page === "object" && response.page !== null;
+}
 
 // コンテンツスクリプト ⇔ サンドボックス表示ページ（viewer）
 // VIEWER_READY（viewer → 親）→ VIEWER_RENDER（親 → viewer。{ html, animate }）→ VIEWER_PLAY（親 → viewer）。
@@ -75,5 +96,44 @@ export const VIEWER_PLAY = "PAGEVIZ_VIEWER_PLAY";
 export const VIEWER_STREAM_START = "PAGEVIZ_VIEWER_STREAM_START";
 export const VIEWER_STREAM_CHUNK = "PAGEVIZ_VIEWER_STREAM_CHUNK";
 export const VIEWER_STREAM_END = "PAGEVIZ_VIEWER_STREAM_END";
+
+/** viewer → 親（コンテンツスクリプトのいるページ）。表示の準備ができた。 */
+export interface ViewerReadyMessage {
+  type: typeof VIEWER_READY;
+}
+
+/** 親 → viewer。viewer が受け付けるメッセージのすべて。 */
+export type ViewerMessage =
+  | { type: typeof VIEWER_RENDER; html: string; animate: boolean }
+  | { type: typeof VIEWER_PLAY }
+  | { type: typeof VIEWER_STREAM_START; html: string; animate: boolean }
+  | { type: typeof VIEWER_STREAM_CHUNK; html: string }
+  | { type: typeof VIEWER_STREAM_END; html: string; truncated: boolean };
+
+export function isViewerReady(data: unknown): data is ViewerReadyMessage {
+  return typeof data === "object" && data !== null && (data as { type?: unknown }).type === VIEWER_READY;
+}
+
+/**
+ * postMessage で届いた値を、viewer が受け付ける形に整える。想定外の形（型の違う html など）は null。
+ * animate・truncated は、真偽値の true のときだけ true とみなす。
+ */
+export function parseViewerMessage(data: unknown): ViewerMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, html, animate, truncated } = data as Record<string, unknown>;
+  switch (type) {
+    case VIEWER_PLAY:
+      return { type };
+    case VIEWER_RENDER:
+    case VIEWER_STREAM_START:
+      return typeof html === "string" ? { type, html, animate: animate === true } : null;
+    case VIEWER_STREAM_CHUNK:
+      return typeof html === "string" ? { type, html } : null;
+    case VIEWER_STREAM_END:
+      return typeof html === "string" ? { type, html, truncated: truncated === true } : null;
+    default:
+      return null;
+  }
+}
 
 export const jobStorageKey = (tabId: number): string => `job:${tabId}`;
