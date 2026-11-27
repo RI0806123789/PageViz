@@ -6,8 +6,9 @@ import { getApiKey, setApiKey } from "../shared/storage";
 declare const __DEV_API_KEY__: string;
 
 export async function seedDevApiKey(): Promise<void> {
-  if (!__DEV_API_KEY__) return;
+  const devKey = typeof __DEV_API_KEY__ !== "undefined" ? __DEV_API_KEY__.trim() : "";
+  if (!devKey) return;
   // 利用者が設定画面で入れたキーは上書きしない。
   if (await getApiKey()) return;
-  await setApiKey(__DEV_API_KEY__);
+  await setApiKey(devKey);
 }

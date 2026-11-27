@@ -23,39 +23,82 @@ export class GeminiError extends Error {
   }
 }
 
+interface GeminiPart {
+  text?: string;
+  thought?: boolean;
+}
+
 interface GeminiResponseBody {
   candidates?: {
-    content?: { parts?: { text?: string }[] };
+    content?: { parts?: GeminiPart[] };
     finishReason?: string;
   }[];
   promptFeedback?: { blockReason?: string };
   error?: { code?: number; message?: string; status?: string; details?: unknown };
 }
 
+// 正常終了とみなす finishReason。これ以外（SAFETY・RECITATION・PROHIBITED_CONTENT・SPII 等）は中断エラーとする。
+const NORMAL_FINISH_REASONS = new Set(["STOP", "FINISH_REASON_UNSPECIFIED"]);
+
+// parts 配列から思考パート（thought: true）を除いて本文テキストを取り出す。想定外の形でも落ちない。
+function extractCandidateText(parts: unknown): string {
+  if (!Array.isArray(parts)) return "";
+  return parts
+    .filter(
+      (part): part is GeminiPart =>
+        typeof part === "object" && part !== null && (part as { thought?: unknown }).thought !== true,
+    )
+    .map((part) => (typeof part.text === "string" ? part.text : ""))
+    .join("");
+}
+
+function checkAbnormalFinishReason(finishReason: string | undefined): void {
+  if (!finishReason || NORMAL_FINISH_REASONS.has(finishReason) || finishReason === "MAX_TOKENS") return;
+  throw new GeminiError("API_ERROR", `Gemini の出力が途中で中断されました（${finishReason}）。`);
+}
+
 // モデルがコードフェンスで囲って返した場合に、中身の HTML だけ取り出す。
+// ```html5 等の言語名、1 行フェンス、フェンス前後の短い説明文にも対応する（生 HTML 内部の <pre>```...```</pre> は壊さない）。
 export function stripCodeFence(text: string): string {
   const trimmed = text.trim();
-  const fenced = /^```[a-zA-Z]*\s*\n([\s\S]*?)\n?```\s*$/.exec(trimmed);
-  return (fenced?.[1] ?? trimmed).trim();
+  // 全体がコードフェンスで囲まれている場合（複数行・1 行とも）
+  const wholeMultiline = /^(`{3,})[^\r\n`]*\r?\n([\s\S]*?)\r?\n?\1$/.exec(trimmed);
+  if (wholeMultiline) return wholeMultiline[2]!.trim();
+  const wholeSingleLine = /^(`{3,})(?:[a-zA-Z0-9_+-]+[ \t]+)?([\s\S]+?)\1$/.exec(trimmed);
+  if (wholeSingleLine) return wholeSingleLine[2]!.trim();
+
+  // 先頭または末尾に説明文が付いていて、その中に HTML のコードフェンスがある場合
+  if (!trimmed.startsWith("<") || !trimmed.endsWith(">")) {
+    const embeddedMultiline = /(?:^|\r?\n)[ \t]*(`{3,})[^\r\n`]*\r?\n([\s\S]*?)\r?\n?[ \t]*\1[ \t]*(?=\r?\n|$)/.exec(
+      trimmed,
+    );
+    if (embeddedMultiline?.[2]?.includes("<")) return embeddedMultiline[2].trim();
+    const embeddedSingleLine = /(`{3,})(?:[a-zA-Z0-9_+-]+[ \t]+)?([^\r\n]*<[^\r\n]*)\1/.exec(trimmed);
+    if (embeddedSingleLine?.[2]) return embeddedSingleLine[2].trim();
+  }
+  return trimmed;
 }
 
 export function parseGeminiResponse(body: GeminiResponseBody): string {
+  if (typeof body !== "object" || body === null) {
+    throw new GeminiError("API_ERROR", "Gemini API から不正な形式の応答が返されました。");
+  }
   const blockReason = body.promptFeedback?.blockReason;
   if (blockReason) {
     throw new GeminiError("API_ERROR", `Gemini が入力を処理できませんでした（${blockReason}）。`);
   }
 
-  const candidate = body.candidates?.[0];
-  const text = candidate?.content?.parts
-    ?.map((part) => part.text ?? "")
-    .join("")
-    .trim();
+  const candidate = Array.isArray(body.candidates) ? body.candidates[0] : undefined;
+  const finishReason = typeof candidate?.finishReason === "string" ? candidate.finishReason : undefined;
+  checkAbnormalFinishReason(finishReason);
+
+  const text = extractCandidateText(candidate?.content?.parts).trim();
 
   if (!text) {
-    const reason = candidate?.finishReason ? `（${candidate.finishReason}）` : "";
+    const reason = finishReason ? `（${finishReason}）` : "";
     throw new GeminiError("API_ERROR", `Gemini から結果を受け取れませんでした${reason}。`);
   }
-  if (candidate?.finishReason === "MAX_TOKENS") {
+  if (finishReason === "MAX_TOKENS") {
     throw new GeminiError(
       "API_ERROR",
       "結果が長すぎて途中で打ち切られました。ページを短くするか、別のモデルをお試しください。",
@@ -129,9 +172,25 @@ async function forEachChunk(
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("text/event-stream")) {
     // SSE ではない応答。全体を JSON として読む（配列なら、チャンクの並び）。読み終わるまでは、途切れの待ちで見張る。
+    // 通信中断・タイムアウトの例外は握りつぶさずそのまま呼び出し元へ伝え、不正 JSON は API_ERROR に分類する。
     onData();
-    const parsed = (await response.json().catch(() => ({}))) as GeminiResponseBody | GeminiResponseBody[];
-    for (const chunk of Array.isArray(parsed) ? parsed : [parsed]) await handle(chunk);
+    const rawText = await response.text();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      throw new GeminiError("API_ERROR", "Gemini API から不正な形式の応答が返されました。");
+    }
+    if (typeof parsed !== "object" || parsed === null) {
+      throw new GeminiError("API_ERROR", "Gemini API から不正な形式の応答が返されました。");
+    }
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    for (const chunk of list) {
+      if (typeof chunk !== "object" || chunk === null) {
+        throw new GeminiError("API_ERROR", "Gemini API から不正な形式の応答が返されました。");
+      }
+      await handle(chunk as GeminiResponseBody);
+    }
     return;
   }
   if (!response.body) return;
@@ -221,9 +280,11 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
         throw new GeminiError("API_ERROR", `Gemini が入力を処理できませんでした（${blockReason}）。`);
       }
 
-      const candidate = chunk.candidates?.[0];
-      if (candidate?.finishReason) finishReason = candidate.finishReason;
-      const delta = candidate?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
+      const candidate = Array.isArray(chunk.candidates) ? chunk.candidates[0] : undefined;
+      if (typeof candidate?.finishReason === "string" && candidate.finishReason) {
+        finishReason = candidate.finishReason;
+      }
+      const delta = extractCandidateText(candidate?.content?.parts);
       if (!delta) return;
       text += delta;
 
@@ -238,6 +299,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
       }
     }, onData);
 
+    checkAbnormalFinishReason(finishReason);
     const truncated = finishReason === "MAX_TOKENS";
     if (splitter && splitter.emitted > 0) {
       // 届いた分は、すでに表示している。打ち切られていても、そこまでは活かす。

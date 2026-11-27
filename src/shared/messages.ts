@@ -34,7 +34,7 @@ export type BackgroundRequest =
   | { type: "GET_STATE"; tabId: number };
 
 // コンテンツスクリプト → サービスワーカー
-export type ContentEvent = { type: "OVERLAY_CLOSED" };
+export type ContentEvent = { type: "OVERLAY_CLOSED"; streamId?: string };
 
 // サービスワーカー → コンテンツスクリプト
 // 表示は 2 通り。
@@ -44,11 +44,11 @@ export type ContentEvent = { type: "OVERLAY_CLOSED" };
 //    コンテンツスクリプトは、現在の表示の streamId と違うものを無視する。
 export type ContentRequest =
   | { type: "EXTRACT" }
-  | { type: "RENDER"; html: string }
+  | { type: "RENDER"; html: string; streamId?: string }
   | { type: "RENDER_START"; streamId: string; html: string } // 先頭から最初の <section> の終わりまで
   | { type: "RENDER_CHUNK"; streamId: string; html: string } // 完結した <section> 1 つ分（直前までの続き）
   | { type: "RENDER_END"; streamId: string; html: string; truncated: boolean } // 残り。truncated: 途中で打ち切られた
-  | { type: "RESTORE"; streamId?: string }; // streamId つきは、その表示のときだけ取り除く
+  | { type: "RESTORE"; streamId?: string; immediate?: boolean }; // streamId つきは、その表示のときだけ取り除く
 
 export interface ExtractedPage {
   title: string;

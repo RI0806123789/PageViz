@@ -77,6 +77,6 @@ export const DRAW_TOTAL_MAX_MS = 10_000;
 // 拡張機能が動作しないページ（URL スキームと Chrome ウェブストア）
 export const SUPPORTED_URL_PATTERN = /^https?:\/\//i;
 export const BLOCKED_URL_PATTERNS: RegExp[] = [
-  /^https:\/\/chromewebstore\.google\.com\//i,
-  /^https:\/\/chrome\.google\.com\/webstore/i,
+  /^https?:\/\/chromewebstore\.google\.com(?:[/?#]|$)/i,
+  /^https?:\/\/chrome\.google\.com\/webstore(?:[/?#]|$)/i,
 ];
