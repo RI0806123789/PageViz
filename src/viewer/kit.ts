@@ -115,13 +115,24 @@ export const KIT_CSS = `${UNLAYERED}@layer viz-kit{${BASE}${COMPONENTS}${ICON_RU
 
 export const KIT_STYLE_ID = "viz-kit";
 
+// HTML コメント（<!-- ... -->）を飛ばして、対象の開始タグの終了位置を探す。
+function findTagEndOutsideComments(html: string, tagPattern: string): number | null {
+  const token = new RegExp(`<!--[\\s\\S]*?-->|(${tagPattern})`, "gi");
+  for (let match = token.exec(html); match; match = token.exec(html)) {
+    if (match[1] !== undefined) return match.index + match[0].length;
+  }
+  return null;
+}
+
 // 生成物の HTML の先頭（<head> の直後）に、リンクの開き方（新しいタブ）と部品集を入れる。
 // <head> がなければ、<html> の直後、<!doctype> の直後の順に探す（doctype より前に書くと、互換モードになるため）。
-// （"<header" に誤一致しないよう、<head の直後は空白か > に限る）
+// HTML コメント内の文字列（<!-- <head> --> 等）や <header> には誤一致させない。
 export function prepareDocument(html: string): string {
   const inject = `<base target="_blank"><style id="${KIT_STYLE_ID}">${KIT_CSS}</style>`;
-  for (const tag of [/<head(\s[^>]*)?>/i, /<html(\s[^>]*)?>/i, /<!doctype[^>]*>/i]) {
-    if (tag.test(html)) return html.replace(tag, (found) => `${found}${inject}`);
+  const attr = `(?:\\s(?:[^>"']|"[^"]*"|'[^']*')*)?`;
+  for (const pattern of [`<head${attr}>`, `<html${attr}>`, `<!doctype[^>]*>`]) {
+    const offset = findTagEndOutsideComments(html, pattern);
+    if (offset !== null) return `${html.slice(0, offset)}${inject}${html.slice(offset)}`;
   }
   return `${inject}${html}`;
 }
