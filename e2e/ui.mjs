@@ -16,7 +16,11 @@ const context = await chromium.launchPersistentContext(path.join(work, "profile"
   viewport: { width: 360, height: 520 },
   args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
 });
-const ok = (name, cond, detail = "") => console.log(`${cond ? "PASS" : "FAIL"}  ${name}${detail ? " — " + detail : ""}`);
+let failed = 0;
+const ok = (name, cond, detail = "") => {
+  if (!cond) failed += 1;
+  console.log(`${cond ? "PASS" : "FAIL"}  ${name}${detail ? " — " + detail : ""}`);
+};
 
 try {
   let [sw] = context.serviceWorkers();
@@ -81,6 +85,17 @@ try {
   const options = await context.newPage();
   await options.setViewportSize({ width: 720, height: 760 });
   options.on("pageerror", (e) => errors.push(String(e)));
+  options.on("console", (m) => {
+    if (m.type() !== "error") return;
+    // 無効なキーのテストで意図的に返す HTTP 400 に対する Chromium 標準のネットワーク通知は除外し、アプリ側のエラーだけを拾う
+    if (
+      m.location()?.url?.startsWith("https://generativelanguage.googleapis.com/") &&
+      m.text().startsWith("Failed to load resource:")
+    ) {
+      return;
+    }
+    errors.push(m.text());
+  });
   await options.goto(`chrome-extension://${id}/options.html`);
   const keyInput = options.getByLabel("Gemini API キー");
   const modelSelect = options.getByLabel("モデル");
@@ -204,4 +219,6 @@ try {
   ok("コンソール/ページエラーがない", errors.length === 0, errors.join(" | "));
 } finally {
   await context.close();
+  console.log(failed ? `\n${failed} 件失敗` : "\nすべて成功");
+  if (failed > 0) process.exitCode = 1;
 }

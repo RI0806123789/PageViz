@@ -19,6 +19,15 @@ describe("parseApiError", () => {
     expect(parseApiError(500, "文字列").status).toBe(500);
     expect(parseApiError(500, { error: { details: "配列でない" } }).reason).toBeUndefined();
   });
+
+  it("空文字の reason は飛ばして、後続の有効な reason を拾う", () => {
+    const info = parseApiError(400, {
+      error: {
+        details: [{ reason: "" }, { reason: "   " }, { reason: "API_KEY_INVALID" }],
+      },
+    });
+    expect(info.reason).toBe("API_KEY_INVALID");
+  });
 });
 
 describe("describeApiError", () => {
@@ -59,9 +68,14 @@ describe("describeApiError", () => {
     expect(text).toContain("***");
   });
 
-  it("長すぎるメッセージは切り詰める", () => {
+  it("長すぎるメッセージは切り詰める（絵文字のサロゲートペアを途中で分断しない）", () => {
     const text = describeApiError({ status: 500, message: "x".repeat(1000) });
     expect(text.length).toBeLessThan(400);
     expect(text).toContain("…");
+
+    // 159 文字の ASCII + 絵文字 "😀"（160 文字目が上位サロゲートになる境界）
+    const emojiText = describeApiError({ status: 500, message: `${"a".repeat(159)}😀続き` });
+    expect(emojiText).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    expect(emojiText).toContain(`${"a".repeat(159)}…`);
   });
 });

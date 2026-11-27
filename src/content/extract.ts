@@ -46,16 +46,46 @@ const INLINE_TAGS = new Set([
 
 const MIN_ROOT_CHARS = 200;
 
+const HIDDEN_STYLE_PATTERN =
+  /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|content-visibility\s*:\s*hidden)\b/i;
+
 function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-function inlineText(el: Element): string {
-  if (el.tagName.toLowerCase() === "img") {
+function isHiddenByInlineStyle(el: Element): boolean {
+  const style = el.getAttribute("style");
+  return style !== null && HIDDEN_STYLE_PATTERN.test(style);
+}
+
+// 見出し・表セル・インライン要素の中を再帰的にたどり、<br> の空白化と <img alt> の抽出を行う。
+function extractInline(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return node.textContent ?? "";
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return "";
+
+  const el = node as Element;
+  const tag = el.tagName.toLowerCase();
+  if (tag === "br") return " ";
+  if (tag === "wbr") return "";
+  if (tag === "img") {
     const alt = normalize(el.getAttribute("alt") ?? "");
     return alt ? ` [画像: ${alt}] ` : "";
   }
-  return el.textContent ?? "";
+
+  let out = "";
+  for (const child of Array.from(el.childNodes)) {
+    if (child.nodeType === Node.ELEMENT_NODE) {
+      const childTag = (child as Element).tagName.toLowerCase();
+      if (childTag !== "br" && childTag !== "wbr" && !INLINE_TAGS.has(childTag)) {
+        out += ` ${extractInline(child)} `;
+        continue;
+      }
+    }
+    out += extractInline(child);
+  }
+  return out;
 }
 
 function walkChildren(parent: Element, out: string[], depth: number): void {
@@ -78,7 +108,7 @@ function walkChildren(parent: Element, out: string[], depth: number): void {
     if (tag === "br") {
       buffer += " ";
     } else if (INLINE_TAGS.has(tag)) {
-      buffer += inlineText(el);
+      buffer += extractInline(el);
     } else {
       flush();
       walkBlock(el, tag, out, depth);
@@ -87,10 +117,18 @@ function walkChildren(parent: Element, out: string[], depth: number): void {
   flush();
 }
 
+function codeFenceFor(code: string): string {
+  let maxRun = 0;
+  for (const match of code.matchAll(/`+/g)) {
+    if (match[0].length > maxRun) maxRun = match[0].length;
+  }
+  return "`".repeat(Math.max(3, maxRun + 1));
+}
+
 function walkBlock(el: Element, tag: string, out: string[], depth: number): void {
   const heading = /^h([1-6])$/.exec(tag);
   if (heading) {
-    const text = normalize(el.textContent ?? "");
+    const text = normalize(extractInline(el));
     if (text) out.push(`${"#".repeat(Number(heading[1]))} ${text}`);
     return;
   }
@@ -105,6 +143,11 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
         walkChildren(item, lines, depth + 1);
         const [first, ...rest] = lines;
         if (first === undefined) continue;
+        // 親 <li> に直接の本文がなく子リストだけがある場合（先頭が子リストのインデントで始まる場合）は二重に記号を付けない。
+        if (first.startsWith("  ")) {
+          out.push(first, ...rest);
+          continue;
+        }
         const marker = tag === "ol" ? `${index}.` : "-";
         out.push(`${"  ".repeat(depth)}${marker} ${first}`);
         out.push(...rest);
@@ -113,17 +156,26 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
       return;
     }
     case "table": {
-      for (const row of Array.from(el.querySelectorAll("tr"))) {
-        const cells = Array.from(row.querySelectorAll("th,td")).map((cell) =>
-          normalize(cell.textContent ?? ""),
-        );
+      // 入れ子の表の行・セルを二重に拾わないよう、この表に直接属する行・セルだけを対象にする。
+      const rows = Array.from(el.querySelectorAll("tr")).filter((row) => row.closest("table") === el);
+      for (const row of rows) {
+        const cells = Array.from(row.children)
+          .filter((child) => {
+            const cellTag = child.tagName.toLowerCase();
+            return cellTag === "th" || cellTag === "td";
+          })
+          .map((cell) => normalize(extractInline(cell)).replace(/\|/g, "\\|"));
         if (cells.some((cell) => cell !== "")) out.push(`| ${cells.join(" | ")} |`);
       }
       return;
     }
     case "pre": {
-      const code = (el.textContent ?? "").trim();
-      if (code) out.push(`\`\`\`\n${code}\n\`\`\``);
+      // 1 行目のインデントは保ったまま、前後の空行だけを除く。内部に ``` があればより長いフェンスで囲む。
+      const raw = (el.textContent ?? "").replace(/^\r?\n+|\s+$/g, "");
+      if (raw.trim()) {
+        const fence = codeFenceFor(raw);
+        out.push(`${fence}\n${raw}\n${fence}`);
+      }
       return;
     }
     case "blockquote": {
@@ -156,38 +208,86 @@ function joinBlocks(blocks: string[]): string {
   return result;
 }
 
-function pickRoot(doc: Document): Element {
-  const candidates = ["main", "[role='main']", "article"];
-  for (const selector of candidates) {
-    const el = doc.querySelector(selector);
-    if (el && (el.textContent ?? "").trim().length >= MIN_ROOT_CHARS) return el;
+// 要素の複製から不要要素・非表示要素を取り除く。ルート自身が非表示・不要要素なら null。
+function cleanClone(root: Element, insideArticle = false): Element | null {
+  if (root.matches(NOISE_SELECTOR) || isHiddenByInlineStyle(root)) return null;
+  const clone = root.cloneNode(true) as Element;
+
+  clone.querySelectorAll(NOISE_SELECTOR).forEach((el) => el.remove());
+  clone.querySelectorAll("[style]").forEach((el) => {
+    if (isHiddenByInlineStyle(el)) el.remove();
+  });
+  // header は記事の見出しを含むことがあるため、記事の外にあるものだけ除く。
+  const rootIsArticle = insideArticle || clone.tagName.toLowerCase() === "article";
+  clone.querySelectorAll("header").forEach((el) => {
+    if (!rootIsArticle && !el.closest("article")) el.remove();
+  });
+  return clone;
+}
+
+function pickCleanedRoot(doc: Document): Element | null {
+  for (const selector of ["main", "[role='main']"]) {
+    for (const candidate of Array.from(doc.querySelectorAll(selector))) {
+      const cleaned = cleanClone(candidate, Boolean(candidate.closest("article")));
+      if (cleaned && normalize(cleaned.textContent ?? "").length >= MIN_ROOT_CHARS) {
+        return cleaned;
+      }
+    }
   }
-  return doc.body;
+
+  // <main> がないページでは、トップレベルの <article>（複数並ぶ場合も含む）を集める。
+  const topArticles = Array.from(doc.querySelectorAll("article")).filter(
+    (el) => !el.parentElement?.closest("article"),
+  );
+  if (topArticles.length > 0) {
+    const cleanedArticles = topArticles
+      .map((article) => cleanClone(article, true))
+      .filter((el): el is Element => el !== null);
+    const totalChars = cleanedArticles.reduce((sum, el) => sum + normalize(el.textContent ?? "").length, 0);
+    if (totalChars >= MIN_ROOT_CHARS) {
+      if (cleanedArticles.length === 1) return cleanedArticles[0]!;
+      const wrapper = doc.createElement("div");
+      wrapper.append(...cleanedArticles);
+      return wrapper;
+    }
+  }
+
+  const fallback = doc.body ?? doc.documentElement;
+  if (!fallback) return null;
+  return cleanClone(fallback);
+}
+
+// サロゲートペアを途中で切断しないスライス。
+function safeSlice(text: string, end: number): string {
+  if (end <= 0) return "";
+  if (end >= text.length) return text;
+  const last = text.charCodeAt(end - 1);
+  const safeEnd = last >= 0xd800 && last <= 0xdbff ? end - 1 : end;
+  return text.slice(0, safeEnd);
 }
 
 function truncate(text: string, maxChars: number): { text: string; truncated: boolean } {
+  if (maxChars <= 0) return { text: "", truncated: text.length > 0 };
   if (text.length <= maxChars) return { text, truncated: false };
-  const cut = text.slice(0, maxChars);
+  const cut = safeSlice(text, maxChars);
   const lastBreak = cut.lastIndexOf("\n\n");
   // 段落の切れ目が十分手前にあれば、そこで切る。
-  const end = lastBreak > maxChars * 0.8 ? lastBreak : maxChars;
-  return { text: cut.slice(0, end).trimEnd(), truncated: true };
+  const end = lastBreak > maxChars * 0.8 ? lastBreak : cut.length;
+  return { text: safeSlice(cut, end).trimEnd(), truncated: true };
 }
 
 export function extractPage(doc: Document, maxChars: number = MAX_PAGE_CHARS): ExtractedPage {
-  const clone = pickRoot(doc).cloneNode(true) as Element;
-
-  clone.querySelectorAll(NOISE_SELECTOR).forEach((el) => el.remove());
-  // header は記事の見出しを含むことがあるため、記事の外にあるものだけ除く。
-  clone.querySelectorAll("header").forEach((el) => {
-    if (!el.closest("article")) el.remove();
-  });
-
+  const root = pickCleanedRoot(doc);
   const blocks: string[] = [];
-  walkChildren(clone, blocks, 0);
+  if (root) {
+    walkChildren(root, blocks, 0);
+  }
   const { text, truncated } = truncate(joinBlocks(blocks), maxChars);
 
-  const h1 = normalize(doc.querySelector("h1")?.textContent ?? "");
+  const firstH1 = doc.querySelector("h1");
+  const h1 = firstH1 && !firstH1.matches(NOISE_SELECTOR) && !isHiddenByInlineStyle(firstH1)
+    ? normalize(extractInline(firstH1))
+    : "";
   return {
     title: normalize(doc.title) || h1,
     url: doc.location?.href ?? "",

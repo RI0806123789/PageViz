@@ -217,6 +217,30 @@ try {
     await page.close(); // 通信中にタブが閉じられる
     const finished = await Promise.race([started, sleep(3000).then(() => "timeout")]);
     check("[タブを閉じる] 実行中だった START は idle で終わり、通信も打ち切られる", finished?.status === "idle" && (await counters()).aborted === 1, JSON.stringify(finished));
+    const orphan = await sw.evaluate(async (k) => (await chrome.storage.session.get(k))[k], `job:${tabId}`);
+    check("[タブを閉じる] storage.session に閉じたタブの孤立状態が残らない", orphan === undefined, JSON.stringify(orphan));
+  }
+
+  // ---------- G. SPA 遷移（history.pushState）で状態とオーバーレイがリセットされ、ハッシュ変化では残る ----------
+  {
+    const { page, tabId } = await open();
+    await configure("fast");
+    const first = await send({ type: "START", tabId });
+    check("[SPA 遷移] 初回実行が done になる", first.status === "done", JSON.stringify(first));
+    check("[SPA 遷移] オーバーレイが表示される", await hasOverlay(page));
+
+    // 同一ページの #hash 変化では、状態もオーバーレイも残る
+    await page.evaluate(() => history.pushState({}, "", "/#sec1"));
+    await sleep(300);
+    check("[SPA 遷移] 同一ページのハッシュ変化では done と表示を維持する",
+      (await send({ type: "GET_STATE", tabId })).status === "done" && (await hasOverlay(page)));
+
+    // 別パスへの SPA 遷移では、状態が idle に戻り、残っていたオーバーレイも除去される
+    await page.evaluate(() => history.pushState({}, "", "/spa-next"));
+    const gone = await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).then(() => true, () => false);
+    check("[SPA 遷移] 別パスへの pushState で旧ページのオーバーレイが除去される", gone);
+    check("[SPA 遷移] 別パスへの pushState で状態が idle に戻る", (await send({ type: "GET_STATE", tabId })).status === "idle");
+    await page.close();
   }
 } finally {
   await context.close();

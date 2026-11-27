@@ -1,37 +1,47 @@
 // サービスワーカー。全体の処理を制御し、Gemini API との通信を担当する。
-import type { BackgroundRequest, ContentEvent } from "../shared/messages";
-import { getJobState, setJobState } from "../shared/storage";
+import type { BackgroundRequest, ContentEvent, JobState } from "../shared/messages";
+import { getJobState } from "../shared/storage";
 import { seedDevApiKey } from "./dev-key";
-import { abortRunningJob, cancelJob, restoreJob, startJob } from "./jobs";
+import {
+  cancelJob,
+  handleOverlayClosed,
+  handleTabRemoved,
+  handleTabUpdated,
+  restoreJob,
+  startJob,
+} from "./jobs";
 
 // インストール・更新・再読み込みのとき（開発ビルドでのみ API キーを初期化する）
 chrome.runtime.onInstalled.addListener(() => {
-  void seedDevApiKey();
+  void seedDevApiKey().catch(() => undefined);
 });
+
+function respond(promise: Promise<JobState>, sendResponse: (state: JobState) => void): true {
+  promise.then(sendResponse).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    sendResponse({ status: "error", code: "UNKNOWN", message: `予期しないエラーが発生しました: ${message}` });
+  });
+  return true;
+}
 
 chrome.runtime.onMessage.addListener(
   (message: BackgroundRequest | ContentEvent, sender, sendResponse) => {
     switch (message.type) {
       case "START":
-        startJob(message.tabId).then(sendResponse);
-        return true; // 非同期で応答する
+        return respond(startJob(message.tabId), sendResponse);
       case "RESTORE":
-        restoreJob(message.tabId).then(sendResponse);
-        return true;
+        return respond(restoreJob(message.tabId), sendResponse);
       case "CANCEL":
-        cancelJob(message.tabId).then(sendResponse);
-        return true;
+        return respond(cancelJob(message.tabId), sendResponse);
       case "GET_STATE":
-        getJobState(message.tabId).then(sendResponse);
-        return true;
+        return respond(getJobState(message.tabId), sendResponse);
       case "OVERLAY_CLOSED": {
         // ユーザーがページ上の「元の表示に戻す」ボタンで閉じた場合。
-        // 生成の途中から表示（逐次）していたときは、続きを送らず、通信も打ち切る（残すと、閉じた後に表示が戻る・
-        // 無駄に待つ）。
+        // 生成の途中から表示（逐次）していたときは、続きを送らず、通信も打ち切る。
+        // すでに新しい処理が始まっている場合は、その状態を壊さない。
         const tabId = sender.tab?.id;
         if (tabId !== undefined) {
-          abortRunningJob(tabId);
-          void setJobState(tabId, { status: "idle" });
+          void handleOverlayClosed(tabId, message.streamId).catch(() => undefined);
         }
         return false;
       }
@@ -39,14 +49,11 @@ chrome.runtime.onMessage.addListener(
   },
 );
 
-// タブが閉じられた、またはページが移動したら、そのタブの処理状態を捨てる。
-// 実行中の処理も打ち切る（残すと、新しいページでの開始が妨げられる）。
+// タブが閉じられた、またはページが移動した（SPA の URL 変化を含む）ら、そのタブの処理状態を捨てる。
+// 実行中の処理も打ち切る（残すと、新しいページでの開始が妨げられ、閉じたタブの孤立状態が残る）。
 chrome.tabs.onRemoved.addListener((tabId) => {
-  abortRunningJob(tabId);
-  void setJobState(tabId, { status: "idle" });
+  void handleTabRemoved(tabId).catch(() => undefined);
 });
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status !== "loading") return;
-  abortRunningJob(tabId);
-  void setJobState(tabId, { status: "idle" });
+  void handleTabUpdated(tabId, changeInfo).catch(() => undefined);
 });

@@ -11,8 +11,8 @@
 // <section ...> と </section>。<sectionX> などに誤一致しないよう、名前の直後は空白か > か / に限る。
 const SECTION_TAG = /<(\/?)section(?=[\s>/])[^>]*>/gi;
 
-// モデルが、全体をコードフェンスで囲んで返す場合がある。
-const OPENING_FENCE = /^```[A-Za-z]*[ \t]*\r?\n/;
+// モデルが、全体をコードフェンスで囲んで返す場合がある（```html5 などの数字・記号つき言語名も許容）。
+const OPENING_FENCE = /^```[A-Za-z0-9_+-]*[ \t]*\r?\n/;
 const CLOSING_FENCE = /\r?\n?```\s*$/;
 
 export class SectionSplitter {
