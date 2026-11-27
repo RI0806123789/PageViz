@@ -14,6 +14,7 @@ import {
   type ExtractedPage,
   type JobState,
   type LoadingStage,
+  isExtractResponse,
   loadingState,
 } from "../shared/messages";
 import { getApiKey, getJobState, getSettings, hasConsent, setJobState } from "../shared/storage";
@@ -67,7 +68,7 @@ async function extractFromTab(tabId: number): Promise<ExtractedPage> {
   } catch {
     throw new JobError("EXTRACT_FAILED", "ページの本文を取得できませんでした。");
   }
-  if (!response.ok || !response.page) {
+  if (!isExtractResponse(response)) {
     throw new JobError("EXTRACT_FAILED", "ページの本文を取得できませんでした。");
   }
   if (response.page.text.length < MIN_PAGE_CHARS) {
@@ -87,7 +88,7 @@ async function sendRender(tabId: number, request: ContentRequest): Promise<{ clo
   if (!response.ok) {
     throw new JobError("RENDER_FAILED", `ページへの表示に失敗しました（${response.message}）。`);
   }
-  return { closed: response.closed === true };
+  return { closed: "closed" in response && response.closed === true };
 }
 
 async function renderInTab(tabId: number, html: string, streamId: string): Promise<void> {

@@ -1,4 +1,5 @@
 // Gemini に渡すプロンプトの組み立て。
+import { FIGURE_WIDTH } from "../shared/constants";
 import type { ExtractedPage } from "../shared/messages";
 import { ICON_NAMES } from "../shared/icons";
 import { analyzeStructure, formatOutline, neutralizeSectionTags } from "./structure";
@@ -6,10 +7,6 @@ import { analyzeStructure, formatOutline, neutralizeSectionTags } from "./struct
 // 出力の長さの目安（文字数）。図表を増やすと出力が長くなり、途中で打ち切られると届いた分までしか表示できないため、
 // 上限を示して、完結させることを優先させる。
 export const OUTPUT_BUDGET_CHARS = 30_000;
-
-// 図（SVG）の viewBox の幅。部品集（src/viewer/kit.ts）の svg.viz-fig の最大幅（720px）と同じにし、
-// 大きな画面では 1:1 で表示する（図の中の文字の大きさが、本文・表とそろう）。
-export const FIGURE_WIDTH = 720;
 
 // 色の値は、表示する側（viewer の部品集）が、ARTIFACT_PALETTE からモードごとに宣言する。
 // プロンプトには、変数の名前と役割だけを渡す（モデルに宣言させない。出力が短くなり、値もずれない）。

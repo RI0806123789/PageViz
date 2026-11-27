@@ -171,6 +171,39 @@ describe("extractPage", () => {
     expect(text).toContain("  - 子項目");
   });
 
+  it("<blockquote> は各行を引用にし、中の段落・リストも保つ。<hr> は無視する", () => {
+    const doc = parse(`
+      <body>
+        <blockquote>
+          <p>引用の段落</p>
+          <ul><li>引用の項目A</li><li>引用の項目B</li></ul>
+        </blockquote>
+        <hr>
+        <p>通常の段落</p>
+      </body>`);
+    const { text } = extractPage(doc);
+    expect(text).toContain("> 引用の段落");
+    expect(text).toContain("> - 引用の項目A");
+    expect(text).toContain("> - 引用の項目B");
+    expect(text).toContain("通常の段落");
+    expect(text).not.toContain("hr");
+  });
+
+  it("ネストした順序つきリストは、番号を数え直し、深さをインデントで示す", () => {
+    const doc = parse(`
+      <body>
+        <ol>
+          <li>手順1<ol><li>下位A</li><li>下位B</li></ol></li>
+          <li>手順2</li>
+        </ol>
+      </body>`);
+    const { text } = extractPage(doc);
+    expect(text).toContain("1. 手順1");
+    expect(text).toContain("  1. 下位A");
+    expect(text).toContain("  2. 下位B");
+    expect(text).toContain("2. 手順2");
+  });
+
   it("切り詰めで maxChars <= 0 やサロゲートペアの途中切断を起こさない", () => {
     const doc = parse("<body><p>あ😀い</p></body>");
     expect(extractPage(doc, 0)).toMatchObject({ text: "", truncated: true });

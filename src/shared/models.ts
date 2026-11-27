@@ -3,6 +3,7 @@
 // モデル名の打ち間違い（例: 「gemini-」の付け忘れ）を防ぎ、保存済みのモデルが
 // このキーで使えるかも確認できる。
 import { GEMINI_ENDPOINT } from "./constants";
+import { createFetchGuard } from "./fetchGuard";
 import { describeApiError, parseApiError } from "./geminiError";
 
 export interface ModelInfo {
@@ -109,19 +110,13 @@ export async function listModels(apiKey: string, options?: ListModelsOptions): P
 
   for (let page = 0; page < MAX_PAGES; page++) {
     const query = `pageSize=1000${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
-    const controller = new AbortController();
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, REQUEST_TIMEOUT_MS);
-    const onAbort = (): void => controller.abort();
-    options?.signal?.addEventListener("abort", onAbort, { once: true });
+    const guard = createFetchGuard<"request">(options?.signal);
+    guard.setTimer("request", REQUEST_TIMEOUT_MS);
 
     try {
       const response = await fetch(`${GEMINI_ENDPOINT}?${query}`, {
         headers: { "x-goog-api-key": key },
-        signal: controller.signal,
+        signal: guard.signal,
       });
 
       if (!response.ok) {
@@ -167,11 +162,10 @@ export async function listModels(apiKey: string, options?: ListModelsOptions): P
     } catch (error) {
       if (options?.signal?.aborted) throw new DOMException("aborted", "AbortError");
       if (error instanceof ModelListError) throw error;
-      if (timedOut) throw new ModelListError("応答に時間がかかりすぎたため中断しました。");
+      if (guard.timedOut) throw new ModelListError("応答に時間がかかりすぎたため中断しました。");
       throw new ModelListError("Gemini API に接続できませんでした。ネットワークを確認してください。");
     } finally {
-      clearTimeout(timer);
-      options?.signal?.removeEventListener("abort", onAbort);
+      guard.dispose();
     }
   }
 

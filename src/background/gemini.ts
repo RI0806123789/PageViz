@@ -6,7 +6,8 @@ import {
   API_TOTAL_TIMEOUT_MS,
   GEMINI_ENDPOINT,
 } from "../shared/constants";
-import { describeApiError, parseApiError } from "../shared/geminiError";
+import { createFetchGuard } from "../shared/fetchGuard";
+import { type ApiErrorBody, describeApiError, parseApiError } from "../shared/geminiError";
 import { JobCancelledError } from "./cancel";
 import type { ErrorCode, ExtractedPage } from "../shared/messages";
 import { SYSTEM_INSTRUCTION, buildUserText } from "./prompt";
@@ -28,13 +29,12 @@ interface GeminiPart {
   thought?: boolean;
 }
 
-interface GeminiResponseBody {
+interface GeminiResponseBody extends ApiErrorBody {
   candidates?: {
     content?: { parts?: GeminiPart[] };
     finishReason?: string;
   }[];
   promptFeedback?: { blockReason?: string };
-  error?: { code?: number; message?: string; status?: string; details?: unknown };
 }
 
 // 正常終了とみなす finishReason。これ以外（SAFETY・RECITATION・PROHIBITED_CONTENT・SPII 等）は中断エラーとする。
@@ -229,22 +229,14 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
   if (signal?.aborted) throw new JobCancelledError();
 
   // 待ち時間は 3 つ。全体の上限と、「最初の応答まで」→（データが届くたびに）「次のデータまで」に張り替える待ち。
-  // 届き続けている間は、全体の上限まで打ち切らない。
-  const controller = new AbortController();
-  let timedOut: TimeoutKind | null = null;
-  const expire = (kind: TimeoutKind) => (): void => {
-    timedOut ??= kind;
-    controller.abort();
-  };
-  const totalTimer = setTimeout(expire("total"), limits.totalMs);
-  let waitTimer = setTimeout(expire("first"), limits.firstResponseMs);
+  // 届き続けている間は、全体の上限まで打ち切らない。外からの中止の信号も、この通信の打ち切りにつながる。
+  const guard = createFetchGuard<TimeoutKind>(signal);
+  guard.setTimer("total", limits.totalMs);
+  guard.setTimer("first", limits.firstResponseMs);
   const onData = (): void => {
-    clearTimeout(waitTimer);
-    waitTimer = setTimeout(expire("idle"), limits.idleMs);
+    guard.clearTimer("first");
+    guard.setTimer("idle", limits.idleMs);
   };
-  // 外からの中止の信号を、この通信の打ち切りにつなぐ。
-  const onCancel = (): void => controller.abort();
-  signal?.addEventListener("abort", onCancel, { once: true });
 
   const splitter = onUnit ? new SectionSplitter() : null;
   let text = "";
@@ -261,7 +253,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
         contents: [{ role: "user", parts: [{ text: buildUserText(page) }] }],
         generationConfig: { temperature: 0.4 },
       }),
-      signal: controller.signal,
+      signal: guard.signal,
     });
 
     if (!response.ok) {
@@ -313,6 +305,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     if (signal?.aborted) throw new JobCancelledError();
     if (sinkFailure) throw sinkFailure.error;
     if (error instanceof GeminiError) throw error;
+    const { timedOut } = guard;
     if (timedOut === "total" && splitter && splitter.emitted > 0) {
       // 届き続けていたが、全体の上限に達した。届いた単位は表示済みなので、MAX_TOKENS と同じく「打ち切り」として、
       // そこまでを活かす（書きかけの残りは捨てる）。途切れ（idle）は通信の失敗なので、従来どおりエラーにする。
@@ -324,10 +317,8 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     }
     throw new GeminiError("API_ERROR", "Gemini API に接続できませんでした。ネットワークを確認してください。");
   } finally {
-    clearTimeout(totalTimer);
-    clearTimeout(waitTimer);
-    signal?.removeEventListener("abort", onCancel);
-    // 読み終えていれば、何も起きない。途中で呼び出し側が失敗・中断したときは、応答の通信を開いたままにしない。
-    controller.abort();
+    // タイマーと購読を片付け、通信を打ち切る。読み終えていれば、何も起きない。
+    // 途中で呼び出し側が失敗・中断したときは、応答の通信を開いたままにしない。
+    guard.dispose();
   }
 }

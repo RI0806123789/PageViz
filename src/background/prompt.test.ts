@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { ARTIFACT_COLOR_ROLES, ARTIFACT_PALETTE } from "../shared/constants";
+import { ARTIFACT_COLOR_ROLES, ARTIFACT_PALETTE, FIGURE_WIDTH } from "../shared/constants";
 import { ICON_NAMES } from "../shared/icons";
+// プロンプトの例が、部品集にあるクラスだけを使うことを確かめる整合テスト（テストだけが両方を読む）。
 import { KIT_CSS } from "../viewer/kit";
-import { FIGURE_WIDTH, OUTPUT_BUDGET_CHARS, SYSTEM_INSTRUCTION, buildUserText } from "./prompt";
+import { OUTPUT_BUDGET_CHARS, SYSTEM_INSTRUCTION, buildUserText } from "./prompt";
 
 // 指示の節を取り出す。見出しが見つからなければ失敗させる（見出しを変えたときに、検査が素通りしないように）。
 function sectionOf(heading: string, next: string): string {

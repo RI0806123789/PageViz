@@ -10,7 +10,7 @@
 // - クラス名は viz- で始める（draw.ts が付け外しする pv- と分ける）。
 // - box-sizing などの全体への指定（* セレクタ）は入れない。content-box を前提に書かれた生成物の大きさが変わるため
 //   （e2e/draw.mjs の A で、幅と余白を指定したカードの右端が縮むことを確かめた）。部品は、どちらでも崩れない作りにする。
-import { ARTIFACT_COLOR_ROLES, ARTIFACT_PALETTE } from "../shared/constants";
+import { ARTIFACT_COLOR_ROLES, ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE, FIGURE_WIDTH } from "../shared/constants";
 import { ICON_NAMES, iconDataUrl } from "../shared/icons";
 
 const declare = (values: Record<string, string>): string =>
@@ -30,7 +30,7 @@ const UNLAYERED = `body{margin:0;background:var(--bg);color:var(--text);font:16p
 const BASE = `
 :root{${declare(ARTIFACT_PALETTE.light)};color-scheme:light dark}
 @media (prefers-color-scheme: dark){:root{${declare(ARTIFACT_PALETTE.dark)}}}
-main{max-width:960px;margin:0 auto;padding:32px 20px 48px}
+main{max-width:${ARTIFACT_MAX_WIDTH}px;margin:0 auto;padding:32px 20px 48px}
 section{margin:0 0 40px}
 h1{font-size:2rem;font-weight:800;line-height:1.3;margin:0 0 8px}
 h2{font-size:1.5rem;font-weight:700;line-height:1.4;margin:0 0 12px;padding-left:12px;border-left:4px solid var(--primary)}
@@ -82,6 +82,8 @@ ${eachTone((t) => `.viz-rating.viz-${t}{color:var(--${t})}`)}
 .viz-steps>li::before{content:counter(viz-step);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--primary);color:var(--bg);font-weight:800;line-height:32px;text-align:center}
 .viz-steps>li:not(:last-child)::after{content:"";position:absolute;left:15px;top:36px;bottom:4px;width:2px;background:var(--border)}
 .viz-steps>li>b{display:block;font-size:1.05rem}
+
+.viz-notice{max-width:${ARTIFACT_MAX_WIDTH}px;margin:32px auto;padding:12px 16px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--muted);font-size:.875rem;line-height:1.6;text-align:center}
 `;
 
 // アイコン。一覧にない名前は表示しない（マスクがないと、塗りつぶしの四角になるため）。
@@ -90,9 +92,9 @@ const ICON_RULES = `
 ${ICON_NAMES.map((name) => `.viz-icon[data-icon="${name}"]{display:inline-block;--viz-icon:url("${iconDataUrl(name)}")}`).join("\n")}
 `;
 
-// 図（SVG）の部品。viewBox の幅は 720 に固定させ、最大幅も 720px にする（大きな画面で 1:1、文字が本文とそろう）。
+// 図（SVG）の部品。viewBox の幅は FIGURE_WIDTH に固定させ、最大幅も同じにする（大きな画面で 1:1、文字が本文とそろう）。
 const FIGURE = `
-svg.viz-fig{display:block;width:100%;max-width:720px;height:auto;margin:12px auto;color:var(--muted);overflow:visible}
+svg.viz-fig{display:block;width:100%;max-width:${FIGURE_WIDTH}px;height:auto;margin:12px auto;color:var(--muted);overflow:visible}
 .viz-node{fill:var(--surface);stroke:var(--border);stroke-width:1.5}
 .viz-bar{fill:var(--muted);stroke:none}
 .viz-line{fill:none;stroke:currentColor;stroke-width:1.5}
@@ -114,6 +116,10 @@ text.viz-on-color{fill:var(--bg)}
 export const KIT_CSS = `${UNLAYERED}@layer viz-kit{${BASE}${COMPONENTS}${ICON_RULES}${FIGURE}}`;
 
 export const KIT_STYLE_ID = "viz-kit";
+
+// 応答が長すぎて、途中で打ち切られたときに、画面の最後に示す。見た目は、上の .viz-notice（色は限定パレットの変数）。
+// クラス名は、draw.ts が付け外しする pv- ではなく、部品集の viz- にする。
+export const TRUNCATED_NOTICE = `<p class="viz-notice" role="status">ここで打ち切られました（応答が長すぎるか、生成に時間がかかりすぎたため、続きは表示できません）。</p>`;
 
 // HTML コメント（<!-- ... -->）を飛ばして、対象の開始タグの終了位置を探す。
 function findTagEndOutsideComments(html: string, tagPattern: string): number | null {
