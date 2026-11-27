@@ -36,7 +36,7 @@ export function GenerationProgress({ job, onCancel }: { job: LoadingJob; onCance
         aria-label="生成の進み具合（目安）"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.round(percent)}
+        aria-valuenow={Math.min(99, Math.max(0, Math.round(percent)))}
         aria-valuetext={`${currentLabel}（${current + 1}/${STAGES.length}）`}
       >
         <svg width={RING_SIZE} height={RING_SIZE} viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`} aria-hidden="true">
