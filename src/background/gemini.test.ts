@@ -32,6 +32,19 @@ describe("stripCodeFence", () => {
     expect(stripCodeFence("```html\n<p>a</p>\n```")).toBe("<p>a</p>");
   });
 
+  it("数字や記号つきの言語名（```html5）、1 行フェンス、前後の短い説明文にも対応する", () => {
+    expect(stripCodeFence("```html5\n<p>a</p>\n```")).toBe("<p>a</p>");
+    expect(stripCodeFence("```html <p>a</p>```")).toBe("<p>a</p>");
+    expect(stripCodeFence("以下が図解です:\n```html\n<!doctype html><p>a</p>\n```\n以上です。")).toBe(
+      "<!doctype html><p>a</p>",
+    );
+  });
+
+  it("生の HTML の中にある <pre>```...```</pre> は誤って剥がさない", () => {
+    const rawHtml = "<!doctype html><html><body><pre>\n```js\nconst x = 1;\n```\n</pre></body></html>";
+    expect(stripCodeFence(rawHtml)).toBe(rawHtml);
+  });
+
   it("囲まれていなければそのまま返す", () => {
     expect(stripCodeFence("  <p>a</p>  ")).toBe("<p>a</p>");
   });
@@ -40,6 +53,23 @@ describe("stripCodeFence", () => {
 describe("parseGeminiResponse", () => {
   it("HTML を取り出す", () => {
     expect(parseGeminiResponse(candidate("<!doctype html><p>a</p>"))).toBe("<!doctype html><p>a</p>");
+  });
+
+  it("thought: true の思考パートを除いて HTML だけを取り出す", () => {
+    const body = {
+      candidates: [
+        {
+          content: {
+            parts: [
+              { text: "まず構成を考えます…", thought: true },
+              { text: "```html\n<!doctype html><p>結果</p>\n```" },
+            ],
+          },
+          finishReason: "STOP",
+        },
+      ],
+    };
+    expect(parseGeminiResponse(body)).toBe("<!doctype html><p>結果</p>");
   });
 
   it("入力がブロックされた場合は API_ERROR", () => {
@@ -53,6 +83,13 @@ describe("parseGeminiResponse", () => {
   it("MAX_TOKENS で打ち切られた場合は API_ERROR", () => {
     expect(() => parseGeminiResponse(candidate("<p>途中", "MAX_TOKENS"))).toThrow(/打ち切られ/);
   });
+
+  it.each(["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "SPII"])(
+    "異常な finishReason（%s）で途中終了した場合は、不完全な HTML を返さず API_ERROR にする",
+    (reason) => {
+      expect(() => parseGeminiResponse(candidate("<p>途中</p>", reason))).toThrow(new RegExp(reason));
+    },
+  );
 
   it("HTML でない応答は API_ERROR", () => {
     expect(() => parseGeminiResponse(candidate("申し訳ありませんが"))).toThrow(/HTML/);
@@ -151,6 +188,45 @@ describe("generateArtifact", () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     await assertion;
+  });
+
+  it("HTTP 200 の後、非 SSE ボディ読込中にタイムアウトした場合は API_ERROR ではなく TIMEOUT になる", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init.signal?.addEventListener("abort", () => {
+              controller.error(new DOMException("aborted", "AbortError"));
+            });
+          },
+        });
+        return Promise.resolve(new Response(stream, { status: 200, headers: { "content-type": "application/json" } }));
+      }),
+    );
+
+    const result = generateArtifact({ ...options, timeouts: { idleMs: 1000 } });
+    const assertion = expect(result).rejects.toMatchObject({ code: "TIMEOUT" });
+    await vi.advanceTimersByTimeAsync(1000);
+    await assertion;
+  });
+
+  it("HTTP 200 で不正な JSON や非配列の parts が返った場合は、通信失敗ではなく API_ERROR にする", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>gateway</html>", { status: 200 })));
+    await expect(generateArtifact(options)).rejects.toMatchObject({
+      code: "API_ERROR",
+      message: expect.stringMatching(/不正な形式/),
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(jsonResponse({ candidates: [{ content: { parts: "not-array" } }] }, 200)),
+    );
+    await expect(generateArtifact(options)).rejects.toMatchObject({
+      code: "API_ERROR",
+      message: expect.stringMatching(/結果を受け取れませんでした/),
+    });
   });
 
   describe("中止（signal）", () => {

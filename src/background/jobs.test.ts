@@ -1,5 +1,14 @@
-import { describe, expect, it } from "vitest";
-import { isSupportedUrl } from "./jobs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { seedDevApiKey } from "./dev-key";
+import {
+  cancelJob,
+  handleOverlayClosed,
+  handleTabRemoved,
+  handleTabUpdated,
+  isSupportedUrl,
+  restoreJob,
+  startJob,
+} from "./jobs";
 
 describe("isSupportedUrl", () => {
   it.each(["https://example.com/a", "http://localhost:3000/"])("%s は対象", (url) => {
@@ -12,10 +21,216 @@ describe("isSupportedUrl", () => {
     "about:blank",
     "file:///C:/a.html",
     "https://chromewebstore.google.com/detail/x",
+    "https://chromewebstore.google.com",
+    "http://chromewebstore.google.com/detail/x",
     "https://chrome.google.com/webstore/detail/x",
+    "http://chrome.google.com/webstore",
     "",
     undefined,
   ])("%s は対象外", (url) => {
     expect(isSupportedUrl(url)).toBe(false);
+  });
+});
+
+describe("seedDevApiKey", () => {
+  it("__DEV_API_KEY__ が未定義の環境（Vitest など）で呼んでも ReferenceError にならない", async () => {
+    await expect(seedDevApiKey()).resolves.toBeUndefined();
+  });
+});
+
+describe("ジョブ制御の非同期競合", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function setupChromeMock(overrides?: {
+    onSendMessage?: (tabId: number, msg: unknown) => Promise<unknown>;
+    onSessionRemove?: (key: string) => Promise<void>;
+  }) {
+    const localData: Record<string, unknown> = {
+      consent: { version: 1, acceptedAt: 1 },
+      apiKey: "valid-key",
+      settings: { model: "gemini-flash-latest" },
+    };
+    const sessionData: Record<string, unknown> = {};
+    const sentMessages: { tabId: number; msg: unknown }[] = [];
+
+    const chromeMock = {
+      storage: {
+        local: {
+          get: vi.fn(async (key: string) => ({ [key]: localData[key] })),
+          set: vi.fn(async (items: Record<string, unknown>) => Object.assign(localData, items)),
+          remove: vi.fn(async (key: string) => {
+            delete localData[key];
+          }),
+        },
+        session: {
+          get: vi.fn(async (key: string) => ({ [key]: sessionData[key] })),
+          set: vi.fn(async (items: Record<string, unknown>) => Object.assign(sessionData, items)),
+          remove: vi.fn(async (key: string) => {
+            if (overrides?.onSessionRemove) await overrides.onSessionRemove(key);
+            delete sessionData[key];
+          }),
+        },
+      },
+      tabs: {
+        get: vi.fn(async (tabId: number) => ({ id: tabId, url: "https://example.com/page" })),
+        sendMessage: vi.fn(async (tabId: number, msg: unknown) => {
+          sentMessages.push({ tabId, msg });
+          if (overrides?.onSendMessage) return overrides.onSendMessage(tabId, msg);
+          const type = (msg as { type?: string }).type;
+          if (type === "EXTRACT") {
+            return {
+              ok: true,
+              page: { title: "題", url: "https://example.com/page", text: "あ".repeat(150), truncated: false },
+            };
+          }
+          return { ok: true };
+        }),
+      },
+      scripting: {
+        executeScript: vi.fn(async () => []),
+      },
+    };
+    vi.stubGlobal("chrome", chromeMock);
+    return { localData, sessionData, sentMessages, chromeMock };
+  }
+
+  it("cancelJob の storage 削除完了前に再 startJob しても STALE_JOB_MS で空振りせず完了する", async () => {
+    let releaseRemove!: () => void;
+    const removeGate = new Promise<void>((r) => (releaseRemove = r));
+    let blockRemoveOnce = true;
+
+    const { sessionData } = setupChromeMock({
+      onSessionRemove: async () => {
+        if (blockRemoveOnce) {
+          blockRemoveOnce = false;
+          await removeGate;
+        }
+      },
+    });
+
+    let callCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Promise((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          });
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "<p>ok</p>" }] }, finishReason: "STOP" }] })),
+        );
+      }),
+    );
+
+    const job1 = startJob(10);
+    await vi.waitFor(() => expect((sessionData["job:10"] as { stage?: string } | undefined)?.stage).toBe("generate"));
+
+    // cancelJob を開始するが、storage.session.remove はまだ完了していない状態で即座に 2 回目を開始する
+    const cancelPromise = cancelJob(10);
+    const job2 = startJob(10);
+    releaseRemove();
+
+    expect(await cancelPromise).toEqual({ status: "idle" });
+    expect(await job1).toEqual({ status: "idle" });
+    expect(await job2).toEqual({ status: "done" });
+    expect(sessionData["job:10"]).toEqual({ status: "done" });
+  });
+
+  it("タブクローズ後に遅れてジョブが終了しても storage.session に孤立データを残さない", async () => {
+    const { sessionData } = setupChromeMock();
+    let finishFetch!: () => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            finishFetch = () =>
+              resolve(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "<p>ok</p>" }] }, finishReason: "STOP" }] })));
+          }),
+      ),
+    );
+
+    const job1 = startJob(20);
+    await vi.waitFor(() => expect(sessionData["job:20"]).toBeDefined());
+
+    await handleTabRemoved(20);
+    expect(sessionData["job:20"]).toBeUndefined();
+
+    finishFetch();
+    expect(await job1).toEqual({ status: "idle" });
+    expect(sessionData["job:20"]).toBeUndefined();
+  });
+
+  it("SPA 遷移（changeInfo.url 変化）ではリセット＆RESTORE し、同一ページ内ハッシュ遷移では維持する", async () => {
+    const { sessionData, sentMessages } = setupChromeMock();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "<p>ok</p>" }] }, finishReason: "STOP" }] })),
+      ),
+    );
+
+    expect(await startJob(30)).toEqual({ status: "done" });
+    expect(sessionData["job:30"]).toEqual({ status: "done" });
+
+    // 同一ページのハッシュ変化では状態を捨てない
+    await handleTabUpdated(30, { url: "https://example.com/page#section-2" });
+    expect(sessionData["job:30"]).toEqual({ status: "done" });
+
+    // 別パスへの SPA 遷移では RESTORE を送り、状態を idle に戻す
+    sentMessages.length = 0;
+    await handleTabUpdated(30, { url: "https://example.com/other-article" });
+    expect(sessionData["job:30"]).toBeUndefined();
+    expect(sentMessages.some((m) => (m.msg as { type?: string }).type === "RESTORE")).toBe(true);
+  });
+
+  it("古いオーバーレイの OVERLAY_CLOSED や restoreJob 中の再実行が、新しいジョブの状態を上書きしない", async () => {
+    let releaseRestore!: () => void;
+    const restoreGate = new Promise<void>((r) => (releaseRestore = r));
+    const { sessionData } = setupChromeMock({
+      onSendMessage: async (_tabId, msg) => {
+        const type = (msg as { type?: string }).type;
+        if (type === "RESTORE") {
+          await restoreGate;
+          return { ok: true };
+        }
+        if (type === "EXTRACT") {
+          return {
+            ok: true,
+            page: { title: "題", url: "https://example.com/page", text: "あ".repeat(150), truncated: false },
+          };
+        }
+        return { ok: true };
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+      ),
+    );
+
+    // restoreJob がタブ応答を待っている間に新しい startJob が始まる
+    const restoring = restoreJob(40);
+    const nextJob = startJob(40);
+    await vi.waitFor(() => expect((sessionData["job:40"] as { status?: string } | undefined)?.status).toBe("loading"));
+
+    // 古い streamId の OVERLAY_CLOSED が遅れて届いても、進行中の新ジョブは壊れない
+    await handleOverlayClosed(40, "old-stream-id");
+    expect((sessionData["job:40"] as { status?: string } | undefined)?.status).toBe("loading");
+
+    releaseRestore();
+    await restoring;
+    expect((sessionData["job:40"] as { status?: string } | undefined)?.status).toBe("loading");
+
+    await cancelJob(40);
+    await nextJob;
   });
 });

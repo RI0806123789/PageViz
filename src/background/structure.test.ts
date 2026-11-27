@@ -63,6 +63,26 @@ describe("analyzeStructure", () => {
     expect(s.listCount).toBe(0);
   });
 
+  it("単一行の ```inline``` やコードブロック内の ```python / 短い ``` でフェンス状態が反転しない", () => {
+    const text = [
+      "段落の途中の",
+      "```inline```",
+      "## 見出し 1",
+      "````markdown",
+      "```python",
+      "# コード内コメント（見出しではない）",
+      "```",
+      "````",
+      "## 見出し 2",
+      "| 列1 | 列2 |",
+    ].join("\n");
+
+    const s = analyzeStructure(text);
+
+    expect(s.headings.map((h) => h.text)).toEqual(["見出し 1", "見出し 2"]);
+    expect(s.tableCount).toBe(1);
+  });
+
   it("見出しがなければ、空になる", () => {
     const s = analyzeStructure("ただの段落です。\n\n別の段落です。");
 
