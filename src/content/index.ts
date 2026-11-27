@@ -10,8 +10,8 @@ declare global {
   }
 }
 
-function notifyOverlayClosed(): void {
-  const event: ContentEvent = { type: "OVERLAY_CLOSED" };
+function notifyOverlayClosed(streamId?: string): void {
+  const event: ContentEvent = streamId !== undefined ? { type: "OVERLAY_CLOSED", streamId } : { type: "OVERLAY_CLOSED" };
   chrome.runtime.sendMessage(event).catch(() => {
     // サービスワーカーが応答しなくても、表示の解除自体は完了している。
   });
@@ -22,7 +22,7 @@ async function handle(request: ContentRequest): Promise<ContentResponse> {
     case "EXTRACT":
       return { ok: true, page: extractPage(document) };
     case "RENDER":
-      await showOverlay(request.html, notifyOverlayClosed);
+      await showOverlay(request.html, notifyOverlayClosed, request.streamId);
       return { ok: true };
     case "RENDER_START":
       await startStreamOverlay(request.streamId, request.html, notifyOverlayClosed);
@@ -33,9 +33,9 @@ async function handle(request: ContentRequest): Promise<ContentResponse> {
     case "RENDER_END":
       return { ok: true, closed: !endStream(request.streamId, request.html, request.truncated) };
     case "RESTORE":
-      // ユーザー操作による解除なので、結果を下から上へ引き戻す演出をつける。
+      // ユーザー操作による解除は逆向きの演出をつけ、SPA 遷移などの即時解除（immediate）ではすぐ取り除く。
       // streamId つきは、その処理の表示のときだけ（古い処理が、新しい処理の表示を取り除かないように）。
-      if (isOverlayShown(request.streamId)) hideOverlay(true);
+      if (isOverlayShown(request.streamId)) hideOverlay(!request.immediate);
       return { ok: true };
   }
 }

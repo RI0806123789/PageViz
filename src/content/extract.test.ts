@@ -107,4 +107,77 @@ describe("extractPage", () => {
 
     expect(extractPage(doc).title).toBe("見出しタイトル");
   });
+
+  it("body がない文書（frameset 等）でも例外にならない", () => {
+    const doc = new DOMParser().parseFromString("<html><frameset></frameset></html>", "text/html");
+    expect(() => extractPage(doc)).not.toThrow();
+  });
+
+  it("ノイズしかない main に騙されず、また複数の article が並ぶページではすべて抽出する", () => {
+    const navNoise = "メニュー項目 ".repeat(50);
+    const doc1 = parse(`<body><main><nav>${navNoise}</nav></main><p>本物の本文です。</p></body>`);
+    expect(extractPage(doc1).text).toBe("本物の本文です。");
+
+    const part1 = "記事1の本文。".repeat(25);
+    const part2 = "記事2の本文。".repeat(25);
+    const doc2 = parse(`<body><article><h2>記事1</h2><p>${part1}</p></article><article><h2>記事2</h2><p>${part2}</p></article></body>`);
+    const extracted = extractPage(doc2).text;
+    expect(extracted).toContain("## 記事1");
+    expect(extracted).toContain("## 記事2");
+  });
+
+  it("display:none や visibility:hidden の非表示要素を除く", () => {
+    const doc = parse(`
+      <body>
+        <p style="display: none">隠しテキスト1</p>
+        <div style="color: red; visibility: hidden"><p>隠しテキスト2</p></div>
+        <p>表示されている本文</p>
+      </body>`);
+    expect(extractPage(doc).text).toBe("表示されている本文");
+  });
+
+  it("見出し・表セル・ネストされたインライン要素でも <br> と img[alt] を保持する", () => {
+    const doc = parse(`
+      <body>
+        <h1>前半<br><span>後半 <img alt="アイコン"></span></h1>
+        <p><span>図: <img alt="グラフ"></span></p>
+        <table>
+          <tr><td>A<br>B</td><td>C | D</td></tr>
+        </table>
+      </body>`);
+    const { text } = extractPage(doc);
+    expect(text).toContain("# 前半 後半 [画像: アイコン]");
+    expect(text).toContain("[画像: グラフ]");
+    expect(text).toContain("| A B | C \\| D |");
+  });
+
+  it("入れ子の表の行を二重抽出せず、<pre> のインデントと内部バッククォート、空の親 li の子リストを崩さない", () => {
+    const doc = parse(`
+      <body>
+        <table>
+          <tr><td>外1</td><td><table><tr><td>内1</td><td>内2</td></tr></table></td></tr>
+        </table>
+        <pre>
+  if (ok) {
+    console.log(\`\`\`);
+  }
+</pre>
+        <ul><li><ul><li>子項目</li></ul></li></ul>
+      </body>`);
+    const { text } = extractPage(doc);
+    expect(text.match(/^\| /gm)).toHaveLength(1);
+    expect(text).toContain("````\n  if (ok) {");
+    expect(text).not.toContain("-   - 子項目");
+    expect(text).toContain("  - 子項目");
+  });
+
+  it("切り詰めで maxChars <= 0 やサロゲートペアの途中切断を起こさない", () => {
+    const doc = parse("<body><p>あ😀い</p></body>");
+    expect(extractPage(doc, 0)).toMatchObject({ text: "", truncated: true });
+    expect(extractPage(doc, -5)).toMatchObject({ text: "", truncated: true });
+    // "あ" (1) + "😀" (2 コードユニット): 上限 2 なら上位サロゲート単体を残さず "あ" で切る
+    const cut = extractPage(doc, 2);
+    expect(cut.text).toBe("あ");
+    expect(cut.truncated).toBe(true);
+  });
 });

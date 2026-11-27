@@ -23,19 +23,30 @@ interface ErrorBody {
 export function parseApiError(status: number, body: unknown): ApiErrorInfo {
   const error = (body as ErrorBody | null | undefined)?.error;
   // 想定外の形（details が配列でない等）でも、解釈の部品が落ちないようにする。
+  // 空文字の reason は飛ばして、後続の有効な reason を優先する。
   const details: unknown[] = Array.isArray(error?.details) ? error.details : [];
-  const withReason = details.find(
-    (detail): detail is { reason: string } => typeof (detail as { reason?: unknown } | null)?.reason === "string",
-  );
+  const withReason = details.find((detail): detail is { reason: string } => {
+    const reason = (detail as { reason?: unknown } | null)?.reason;
+    return typeof reason === "string" && reason.trim() !== "";
+  });
+  const apiStatus = typeof error?.status === "string" && error.status.trim() !== "" ? error.status.trim() : undefined;
   return {
     status,
-    apiStatus: typeof error?.status === "string" ? error.status : undefined,
-    reason: withReason?.reason,
+    apiStatus,
+    reason: withReason?.reason.trim(),
     message: typeof error?.message === "string" ? error.message : undefined,
   };
 }
 
 const MAX_DETAIL_CHARS = 160;
+
+// UTF-16 のサロゲートペア（絵文字など）を途中で分断しない切り詰め。
+function truncateDetail(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const last = text.charCodeAt(maxChars - 1);
+  const end = last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars;
+  return `${text.slice(0, end)}…`;
+}
 
 // 詳細（HTTP ステータス・理由・Google のメッセージ）。API キーが紛れ込んでいたら伏せる。
 function detailOf(info: ApiErrorInfo, secrets: string[]): string {
@@ -47,7 +58,7 @@ function detailOf(info: ApiErrorInfo, secrets: string[]): string {
   for (const secret of secrets) {
     if (secret) message = message.split(secret).join("***");
   }
-  if (message.length > MAX_DETAIL_CHARS) message = `${message.slice(0, MAX_DETAIL_CHARS)}…`;
+  message = truncateDetail(message, MAX_DETAIL_CHARS);
 
   return `（${parts.join(" ")}${message ? `: ${message}` : ""}）`;
 }

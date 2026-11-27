@@ -71,6 +71,13 @@ describe("sortModels", () => {
   it("版の数字を数として比べる（3.10 は 3.9 より新しい）", () => {
     expect(ids(["gemini-3.9-flash", "gemini-3.10-flash"])).toEqual(["gemini-3.10-flash", "gemini-3.9-flash"]);
   });
+
+  it("単語の一部に exp を含む安定版モデル名（express 等）を実験版に誤降格しない", () => {
+    expect(ids(["gemini-2.0-flash-exp", "gemini-3.5-express"])).toEqual([
+      "gemini-3.5-express",
+      "gemini-2.0-flash-exp",
+    ]);
+  });
 });
 
 describe("pickDefaultModel", () => {
@@ -151,5 +158,33 @@ describe("listModels", () => {
     const error = (await listModels("secret-key-123").catch((e: unknown) => e)) as Error;
 
     expect(error.message).not.toContain("secret-key-123");
+  });
+
+  it("空白や全角文字を含む無効なキーは、ネットワーク失敗ではなくキー無効エラーにする（前後空白はトリムする）", async () => {
+    await expect(listModels("   ")).rejects.toThrow(/API キーが無効/);
+    await expect(listModels("AIza日本語キー")).rejects.toThrow(/API キーが無効/);
+
+    const fetchMock = vi.fn().mockResolvedValue(ok({ models: [raw("gemini-3.1-flash-lite")] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await listModels("  good-key  ");
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].headers).toEqual({ "x-goog-api-key": "good-key" });
+  });
+
+  it("HTTP 200 で非 JSON や不正な構造が返った場合はエラーにし、重複する nextPageToken で無限ループしない", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>not json</html>", { status: 200 })));
+    await expect(listModels("k")).rejects.toThrow(/不正な形式/);
+
+    const loopFetch = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ models: [raw("gemini-3.5-flash")], nextPageToken: "SAME" }))
+      .mockResolvedValueOnce(ok({ models: [raw("gemini-3.1-flash-lite")], nextPageToken: "SAME" }))
+      .mockResolvedValueOnce(ok({ models: [raw("gemini-2.5-flash")], nextPageToken: "SAME" }));
+    vi.stubGlobal("fetch", loopFetch);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const list = await listModels("k");
+    expect(loopFetch).toHaveBeenCalledTimes(2);
+    expect(list.map((m) => m.id)).toEqual(["gemini-3.5-flash", "gemini-3.1-flash-lite"]);
+    warnSpy.mockRestore();
   });
 });
