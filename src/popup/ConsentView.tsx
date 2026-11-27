@@ -1,12 +1,13 @@
 import { Header } from "../ui/Header";
 
 interface Props {
+  disabled?: boolean;
   onAccept: () => void;
   onCancel: () => void;
 }
 
 // 同意文面を変えたときは、constants.ts の CONSENT_VERSION も上げること。
-export function ConsentView({ onAccept, onCancel }: Props) {
+export function ConsentView({ disabled = false, onAccept, onCancel }: Props) {
   return (
     <div className="panel">
       <Header sub="実行の前に、ご確認ください" />
@@ -30,10 +31,10 @@ export function ConsentView({ onAccept, onCancel }: Props) {
         </p>
       </div>
       <div className="row">
-        <button type="button" onClick={onCancel}>
+        <button type="button" disabled={disabled} onClick={onCancel}>
           キャンセル
         </button>
-        <button type="button" className="primary" onClick={onAccept}>
+        <button type="button" className="primary" disabled={disabled} onClick={onAccept}>
           同意して実行
         </button>
       </div>

@@ -160,4 +160,14 @@ describe("prepareDocument（生成物の先頭に、リンクの開き方と部�
     expect(out.split(`id="${KIT_STYLE_ID}"`)).toHaveLength(2);
     expect(out).toContain("<p>$& $1 $$</p>");
   });
+
+  it("HTML コメント内の <head> や <html> に誤一致せず、<!doctype html> より後ろに入れて標準モードを保つ", () => {
+    const withComment = prepareDocument("<!doctype html><!-- <head> dummy --><html><head><title>t</title></head><body></body></html>");
+    expect(withComment.startsWith(`<!doctype html><!-- <head> dummy --><html><head>${injected}`)).toBe(true);
+    expect(withComment.indexOf(KIT_STYLE_ID)).toBeLessThan(withComment.indexOf("<title>t</title>"));
+
+    const noHeadWithComment = prepareDocument("<!doctype html><!-- <head> --><html><body><p>x</p></body></html>");
+    expect(noHeadWithComment.startsWith(`<!doctype html><!-- <head> --><html>${injected}`)).toBe(true);
+    expect(noHeadWithComment.indexOf(KIT_STYLE_ID)).toBeLessThan(noHeadWithComment.indexOf("<body>"));
+  });
 });

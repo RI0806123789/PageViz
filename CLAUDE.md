@@ -69,22 +69,22 @@ lint は未導入。
 
 処理は 3 つの実行コンテキストにまたがる。1 ファイルだけ読んでも流れが分からない。全体の流れ（分岐・エラーコード・メッセージ）は、リポジトリ直下の `PageViz-flow.drawio`（draw.io）に図示してある。分岐やエラーコードを変えたら、図も更新すること（draw.io で直接編集できる）。
 
-1. **ポップアップ**（`src/popup`）: `START` / `RESTORE` / `GET_STATE` をサービスワーカーへ送るだけ。同意・API キーの判定はせず、`START` の応答が `NO_CONSENT` なら同意画面、`NO_API_KEY` なら設定画面への誘導を出す。判定の一元化先はサービスワーカー。
+1. **ポップアップ**（`src/popup`）: `START` / `RESTORE` / `CANCEL` / `GET_STATE` をサービスワーカーへ送るだけ。同意・API キーの判定はせず、`START` の応答が `NO_CONSENT` なら同意画面、`NO_API_KEY` なら設定画面への誘導を出す。判定の一元化先はサービスワーカー。
 2. **サービスワーカー**（`src/background`）: `jobs.ts` の `startJob` が全体を制御する。同意・キー確認 → URL 検証 → `content.js` 注入 → `EXTRACT` → `gemini.ts` で生成（SSE。完結した `<section>` が届くたびに、`RENDER_START` / `RENDER_CHUNK` / `RENDER_END` で**逐次に**表示。切り出せなければ、`RENDER` で一括）。Gemini との通信はここだけ。
 3. **コンテンツスクリプト**（`src/content`）: `extract.ts`（本文抽出）と `overlay.ts`（表示・解除）。リスナーは `window.__pagevizLoaded` で重複登録を防ぐ。
 
 メッセージ型は `src/shared/messages.ts` が唯一の定義。設定画面（`src/options`）はサービスワーカーを介さず、`src/shared/storage.ts` で直接 `storage.local` を読み書きする。
 
-**処理状態**はタブごとに `chrome.storage.session`（キー `job:<tabId>`）に置く。ポップアップは `storage.onChanged` で購読するので、閉じて開き直しても追従する。サービスワーカーはタブのクローズ・ページ遷移（`status: "loading"`）で状態を捨てる。`NO_CONSENT` / `NO_API_KEY` は状態として残さず（前回のエラーも消して）、応答でだけ返す。
+**処理状態**はタブごとに `chrome.storage.session`（キー `job:<tabId>`）に置く。ポップアップは `storage.onChanged` で購読するので、閉じて開き直しても追従する。サービスワーカーはタブのクローズ・ページ遷移（`status: "loading"` および同一ページ内ハッシュを除く SPA の URL 変化）で状態を捨て、SPA 遷移時は残っているオーバーレイも取り除く。`NO_CONSENT` / `NO_API_KEY` は状態として残さず（前回のエラーも消して）、応答でだけ返す。
 
 **「中止」**（生成中の画面のボタン → `CANCEL` → `jobs.ts` の `cancelJob`）: Gemini への通信を**実際に打ち切り**（`AbortController`）、状態を「待機」に戻す。元のページには何もしない。エラーではなく正常な中断として扱う（`JobCancelledError`、`src/background/cancel.ts`）。守ること:
-- 実行中の処理は、タブごとにメモリ上の `runningJobs`（`cancelled` の旗と `AbortController`）で持つ。`startJob` は、非同期の処理に入る**前**に登録する（準備の途中で中止されても効くように）。サービスワーカーが再起動して失われても、そのとき処理自体も止まっているので問題ない。
-- 通信中でない段階（本文の抽出など）は打ち切れない。そのため、**各段階の境目で `ensureActive()`** を呼び、中止済みなら次の段階に進まない（`enter` の前後、抽出の後、表示の後、完了の書き込みの後）。
-- **「待機」を書くのは `cancelJob` だけ。** 止まった古い処理が書くと、中止の直後に始まった**新しい処理の状態を壊す**。古い処理は、状態を書かずに終わる。同様に、`finally` で `runningJobs` から消すのは、自分のときだけ（新しい処理の登録を消さない）。
-- 重ねた表示が出ている段階（`renderStarted`）まで進んでいた処理が中止されたときだけ、`RESTORE` で表示を取り除く（古い処理が、新しい処理の表示を取り除かないため）。
+- 実行中の処理は、タブごとにメモリ上の `runningJobs`（`cancelled` の旗・`AbortController`・世代番号・`streamId`）で持つ。`startJob` は、非同期の処理に入る**前**に登録する（準備の途中で中止されても効くように）。サービスワーカーが再起動して失われても、そのとき処理自体も止まっているので問題ない。
+- 通信中でない段階（本文の抽出など）は打ち切れない。そのため、**各段階の境目で `ensureActive()`** を呼び、中止済み・タブ閉鎖済み・後続処理への置換済みなら次の段階に進まない（前提確認の各待機後、`enter` の前後、抽出の後、表示の後、完了の書き込みの前後）。
+- **中止された古い処理自身は状態を書かずに終わる。** 「待機」を書くのは明示的な解除・リセット経路（`cancelJob`・`restoreJob`・`OVERLAY_CLOSED`・タブ遷移/クローズ、および未同意/キー未設定時の前回エラー消去）だけとし、タブごとの世代番号と直列キューによって、後から始まった**新しい処理の状態を上書きしない**。同様に、`finally` で `runningJobs` から消すのは、自分のときだけ（新しい処理の登録を消さない）。
+- 重ねた表示が出ている段階（`renderStarted`）まで進んでいた処理が中止されたときだけ、`streamId` を指定した `RESTORE` で自分の表示だけを取り除く（古い処理が、新しい処理の表示を取り除かないため）。
 - 生成中は「ページを図解する」ボタンを隠す（押せないボタンと「中止」を並べない）。中止後は「生成を中止しました。元のページは変更されていません。」を出す。
 - 「待機」に戻せない「処理中」のまま残った古い状態も、「中止」で消せる。
-- **タブが閉じられた・ページが移動した**（`tabs.onRemoved` / `onUpdated` の `loading`）ときも、`abortRunningJob` で実行中の処理を打ち切る（残すと、新しいページでの開始が「処理中」と判断されて詰まる）。状態は、リスナーが「待機」にする。`e2e/cancel.mjs` の F が確かめる。
+- **タブが閉じられた・ページが移動した**（`tabs.onRemoved` / `onUpdated` の `loading` および SPA の URL 変化）ときも、`abortRunningJob` で実行中の処理を打ち切る（残すと、新しいページでの開始が「処理中」と判断されて詰まったり、閉じたタブの孤立状態が `storage.session` に残ったりする）。状態は、リスナー側のハンドラが「待機」にする。`e2e/cancel.mjs` の F が確かめる。
 
 **生成中の円形プログレスバー**: `loading` 状態は `stage`（`prepare` → `extract` → `generate` → `render`）と、`startedAt`（全体の開始）・`stageStartedAt`（段階の開始）を持つ。`startJob` が段階に入るたびに `storage.session` を更新し、ポップアップ（`GenerationProgress.tsx`）が購読して表示する。進み具合の計算は `src/popup/progress.ts` の `estimateProgress`。Gemini の生成には進捗を返す仕組みがなく所要時間も分からないため、**段階は実際の状態に基づき、各段階の中は時間に応じた「目安」で動かす**。守ること:
 - 100% に到達させない（完了は `done` のときだけ）。指数関数は浮動小数点で 1 になるため、段階内の割合を `MAX_STAGE_FRACTION` で頭打ちにしている。

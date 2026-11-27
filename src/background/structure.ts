@@ -34,7 +34,7 @@ export function analyzeStructure(text: string): PageStructure {
   let tableCount = 0;
   let listCount = 0;
 
-  let inFence = false;
+  let fenceLen = 0;
   let inTable = false;
   let inList = false;
 
@@ -42,13 +42,23 @@ export function analyzeStructure(text: string): PageStructure {
     const line = raw.trim();
 
     // コードブロックの中は、見出しや表として数えない（コメントの「# …」など）。
-    if (line.startsWith("```")) {
-      inFence = !inFence;
-      inTable = false;
-      inList = false;
+    // 単一行の ```inline``` で誤って入らず、ブロック内の ```lang 行で誤って閉じないよう、
+    // CommonMark と同じく「情報文字列に ` を含まない開きフェンス」と「開き以上の長さの閉じフェンス」で判定する。
+    if (fenceLen === 0) {
+      const openFence = /^(`{3,})([^`]*)$/.exec(line);
+      if (openFence) {
+        fenceLen = openFence[1]!.length;
+        inTable = false;
+        inList = false;
+        continue;
+      }
+    } else {
+      const closeFence = /^(`{3,})\s*$/.exec(line);
+      if (closeFence && closeFence[1]!.length >= fenceLen) {
+        fenceLen = 0;
+      }
       continue;
     }
-    if (inFence) continue;
 
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     if (heading) {

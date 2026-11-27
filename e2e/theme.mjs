@@ -49,22 +49,20 @@ const server = http.createServer((_q, r) => {
 });
 await new Promise((resolve) => server.listen(5193, resolve));
 
-// 定数ファイルと、この検査の値がずれていないこと
-const constantsSource = fs.readFileSync(fileURLToPath(new URL("../src/shared/constants.ts", import.meta.url)), "utf8");
-for (const [mode, values] of Object.entries(PALETTE)) {
-  for (const [name, value] of Object.entries(values)) {
-    if (!constantsSource.includes(`"${value}"`)) {
-      console.log(`FAIL  ARTIFACT_PALETTE の ${mode}.${name}（${value}）が constants.ts に見つからない`);
-      process.exitCode = 1;
-    }
-  }
-}
-
 let failed = 0;
 const check = (name, ok, detail = "") => {
   if (!ok) failed += 1;
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
 };
+
+try {
+  // 定数ファイルと、この検査の値がずれていないこと
+  const constantsSource = fs.readFileSync(fileURLToPath(new URL("../src/shared/constants.ts", import.meta.url)), "utf8");
+  for (const [mode, values] of Object.entries(PALETTE)) {
+    for (const [name, value] of Object.entries(values)) {
+      check(`ARTIFACT_PALETTE の ${mode}.${name}（${value}）が constants.ts に一致する`, constantsSource.includes(`"${value}"`));
+    }
+  }
 
 for (const scheme of ["light", "dark"]) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), `pageviz-theme-${scheme}-`));
@@ -237,7 +235,8 @@ for (const scheme of ["light", "dark"]) {
     await context.close();
   }
 }
-
-server.close();
-console.log(failed ? `\n${failed} 件失敗（画像: ${OUT}）` : `\nすべて成功（画像: ${OUT}）`);
-process.exitCode = failed ? 1 : 0;
+} finally {
+  server.close();
+  console.log(failed ? `\n${failed} 件失敗（画像: ${OUT}）` : `\nすべて成功（画像: ${OUT}）`);
+  if (failed > 0) process.exitCode = 1;
+}

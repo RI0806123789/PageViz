@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { DEFAULT_MODEL } from "../shared/constants";
 import { type ModelInfo, ModelListError, listModels, pickDefaultModel } from "../shared/models";
 import {
@@ -17,6 +17,10 @@ interface Notice {
   text: string;
 }
 
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
 export function Options() {
   // 保存済みの API キー（画面の中でだけ持つ。表示はしない）
   const [apiKey, setApiKeyState] = useState<string | null>(null);
@@ -27,13 +31,46 @@ export function Options() {
   // 認証して取得した、使えるモデルの一覧。未認証・失敗なら null
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [consented, setConsented] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
 
+  const mountedRef = useRef(true);
+  // 通信・削除の世代番号（遅れて完了した listModels が削除や新しい認証を上書きしないため）
+  const requestIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  // 自分自身の書き込みによる storage.onChanged と外部変更を見分ける参照値
+  const knownApiKeyRef = useRef<string | null>(null);
+  const knownSavedModelRef = useRef<string | null>(null);
+
+  const cancelPendingRequest = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cancelPendingRequest();
+    };
+  }, [cancelPendingRequest]);
+
   // 一覧を画面に反映する。保存済みのモデルがこのキーで使えない場合は、勝手に差し替えず、警告する。
-  const applyModels = (list: ModelInfo[], saved: string | null, authenticated: boolean) => {
+  const applyModels = useCallback((list: ModelInfo[], saved: string | null, authenticated: boolean): string => {
     setModels(list);
-    setSelectedModel(saved ?? pickDefaultModel(list, DEFAULT_MODEL) ?? "");
+    if (list.length === 0) {
+      const nextSelected = saved ?? "";
+      setSelectedModel(nextSelected);
+      setNotice({
+        kind: "warn",
+        text: `${authenticated ? "認証しましたが、" : ""}この API キーで図解に使えるモデルが見つかりませんでした。API キーの権限やプランを確認してください。`,
+      });
+      return nextSelected;
+    }
+
+    const nextSelected = saved ?? pickDefaultModel(list, DEFAULT_MODEL) ?? "";
+    setSelectedModel(nextSelected);
     if (saved && !list.some((model) => model.id === saved)) {
       setNotice({
         kind: "warn",
@@ -45,33 +82,117 @@ export function Options() {
         text: `${authenticated ? "認証しました。" : ""}使えるモデルは ${list.length} 個です。`,
       });
     }
-  };
+    return nextSelected;
+  }, []);
 
-  const failWith = (error: unknown) => {
+  const failWith = useCallback((error: unknown) => {
     setModels(null);
     setNotice({ kind: "error", text: error instanceof ModelListError ? error.message : String(error) });
-  };
+  }, []);
+
+  const fetchModelsForKey = useCallback(
+    async (key: string, saved: string | null, authenticated: boolean, typedToPersist?: string): Promise<boolean> => {
+      cancelPendingRequest();
+      const reqId = ++requestIdRef.current;
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setLoading(true);
+      if (authenticated) setNotice(null);
+
+      try {
+        const list = await listModels(key, { signal: controller.signal });
+        if (!mountedRef.current || requestIdRef.current !== reqId) return false;
+
+        if (typedToPersist) {
+          knownApiKeyRef.current = typedToPersist;
+          await setApiKey(typedToPersist);
+          if (!mountedRef.current || requestIdRef.current !== reqId) return false;
+          setApiKeyState(typedToPersist);
+          setKeyInput("");
+        }
+        applyModels(list, saved, authenticated);
+        return true;
+      } catch (error) {
+        if (!mountedRef.current || requestIdRef.current !== reqId || isAbortError(error)) return false;
+        failWith(error);
+        return false;
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null;
+        if (mountedRef.current && requestIdRef.current === reqId) {
+          setLoading(false);
+        }
+      }
+    },
+    [applyModels, cancelPendingRequest, failWith],
+  );
 
   // 開いたとき: 保存済みの API キーがあれば、使えるモデルの一覧を取得する。
   useEffect(() => {
     void (async () => {
-      const [key, saved, consent] = await Promise.all([getApiKey(), getSavedModel(), hasConsent()]);
-      setApiKeyState(key);
-      setSavedModel(saved);
-      setSelectedModel(saved ?? DEFAULT_MODEL);
-      setConsented(consent);
-      if (!key) return;
-
-      setLoading(true);
       try {
-        applyModels(await listModels(key), saved, false);
+        const [key, saved, consent] = await Promise.all([getApiKey(), getSavedModel(), hasConsent()]);
+        if (!mountedRef.current) return;
+        knownApiKeyRef.current = key;
+        knownSavedModelRef.current = saved;
+        setApiKeyState(key);
+        setSavedModel(saved);
+        setSelectedModel(saved ?? DEFAULT_MODEL);
+        setConsented(consent);
+        if (!key) return;
+        await fetchModelsForKey(key, saved, false);
       } catch (error) {
-        failWith(error);
-      } finally {
-        setLoading(false);
+        if (mountedRef.current) {
+          setNotice({
+            kind: "error",
+            text: `設定の読み込みに失敗しました: ${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
       }
     })();
-  }, []);
+  }, [fetchModelsForKey]);
+
+  // 別の画面（ポップアップでの同意や別タブの設定画面）で行われた変更に追従する。
+  useEffect(() => {
+    const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+      if (area !== "local") return;
+      void (async () => {
+        try {
+          if ("consent" in changes) {
+            const consent = await hasConsent();
+            if (mountedRef.current) setConsented(consent);
+          }
+          if ("settings" in changes) {
+            const saved = await getSavedModel();
+            if (mountedRef.current && saved !== knownSavedModelRef.current) {
+              knownSavedModelRef.current = saved;
+              setSavedModel(saved);
+              if (saved) setSelectedModel(saved);
+            }
+          }
+          if ("apiKey" in changes) {
+            const nextKey = await getApiKey();
+            if (!mountedRef.current || nextKey === knownApiKeyRef.current) return;
+            knownApiKeyRef.current = nextKey;
+            setApiKeyState(nextKey);
+            if (!nextKey) {
+              ++requestIdRef.current;
+              cancelPendingRequest();
+              setLoading(false);
+              setModels(null);
+            } else {
+              const saved = await getSavedModel();
+              if (!mountedRef.current) return;
+              await fetchModelsForKey(nextKey, saved, false);
+            }
+          }
+        } catch {
+          // 外部変更の同期失敗は画面を壊さない
+        }
+      })();
+    };
+    chrome.storage.onChanged.addListener(listener);
+    return () => chrome.storage.onChanged.removeListener(listener);
+  }, [cancelPendingRequest, fetchModelsForKey]);
 
   /** 入力したキー（なければ保存済みのキー）で認証し、使えるモデルを取得する。成功したら true。 */
   const authenticate = async (): Promise<boolean> => {
@@ -81,55 +202,100 @@ export function Options() {
       setNotice({ kind: "warn", text: "API キーを入力してください。" });
       return false;
     }
-
-    setLoading(true);
-    setNotice(null);
-    try {
-      const list = await listModels(key);
-      // 認証できたキーだけを保存する（無効なキーを保存しない）。
-      if (typed) {
-        await setApiKey(typed);
-        setApiKeyState(typed);
-        setKeyInput("");
-      }
-      applyModels(list, savedModel, true);
-      return true;
-    } catch (error) {
-      failWith(error);
-      return false;
-    } finally {
-      setLoading(false);
-    }
+    return fetchModelsForKey(key, savedModel, true, typed || undefined);
   };
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
+    if (loading || saving) return;
+
     // 新しいキーが入力されていれば、まず認証する（失敗したら、何も保存しない）。
     if (keyInput.trim() && !(await authenticate())) return;
 
-    const model = selectedModel || DEFAULT_MODEL;
-    await saveSettings({ model });
-    setSavedModel(model);
-    setNotice({ kind: "ok", text: "保存しました。" });
+    if (models !== null && models.length === 0) {
+      setNotice({
+        kind: "warn",
+        text: "使えるモデルがないため保存できません。別の API キーで認証してください。",
+      });
+      return;
+    }
+
+    const model = selectedModel.trim() || (models === null ? DEFAULT_MODEL : pickDefaultModel(models, DEFAULT_MODEL) ?? "");
+    if (!model) {
+      setNotice({ kind: "warn", text: "保存するモデルを選択してください。" });
+      return;
+    }
+
+    setSaving(true);
+    try {
+      knownSavedModelRef.current = model;
+      await saveSettings({ model });
+      if (!mountedRef.current) return;
+      setSavedModel(model);
+      setSelectedModel(model);
+      setNotice({ kind: "ok", text: "保存しました。" });
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setNotice({
+        kind: "error",
+        text: `設定の保存に失敗しました: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
   };
 
   const removeKey = async () => {
-    await clearApiKey();
-    setApiKeyState(null);
-    setModels(null);
-    setNotice({ kind: "ok", text: "API キーを削除しました。" });
+    if (loading || saving) return;
+    ++requestIdRef.current;
+    cancelPendingRequest();
+    setLoading(false);
+    setSaving(true);
+    try {
+      knownApiKeyRef.current = null;
+      await clearApiKey();
+      if (!mountedRef.current) return;
+      setApiKeyState(null);
+      setModels(null);
+      setNotice({ kind: "ok", text: "API キーを削除しました。" });
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setNotice({
+        kind: "error",
+        text: `API キーの削除に失敗しました: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
   };
 
   const withdrawConsent = async () => {
-    await revokeConsent();
-    setConsented(false);
-    setNotice({ kind: "ok", text: "同意を取り消しました。次回の実行時に再度確認します。" });
+    if (loading || saving) return;
+    setSaving(true);
+    try {
+      await revokeConsent();
+      if (!mountedRef.current) return;
+      setConsented(false);
+      setNotice({ kind: "ok", text: "同意を取り消しました。次回の実行時に再度確認します。" });
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setNotice({
+        kind: "error",
+        text: `同意の取り消しに失敗しました: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
   };
 
   // プルダウンの選択肢。保存済みのモデルが一覧にないときは、その旨を添えて残す。
+  const hasUsableModels = models !== null && models.length > 0;
   const options: { id: string; label: string }[] = models ? [...models] : [];
-  if (models && selectedModel && !models.some((model) => model.id === selectedModel)) {
+  if (models && models.length > 0 && selectedModel && !models.some((model) => model.id === selectedModel)) {
     options.unshift({ id: selectedModel, label: `${selectedModel}（一覧にありません）` });
+  }
+  if (models && models.length === 0) {
+    options.push({ id: selectedModel, label: selectedModel ? `${selectedModel}（利用可能なモデルなし）` : "利用可能なモデルがありません" });
   }
   if (!models) {
     const current = selectedModel || savedModel || DEFAULT_MODEL;
@@ -147,6 +313,7 @@ export function Options() {
             <input
               type="password"
               autoComplete="off"
+              disabled={loading || saving}
               value={keyInput}
               placeholder={apiKey ? "設定済み（新しく入力すると上書きします）" : "AIza..."}
               onChange={(event) => setKeyInput(event.target.value)}
@@ -160,11 +327,11 @@ export function Options() {
             </span>
           </label>
           <div className="row">
-            <button type="button" disabled={loading} onClick={() => void authenticate()}>
+            <button type="button" disabled={loading || saving} onClick={() => void authenticate()}>
               {loading ? "確認中…" : "認証してモデルを取得"}
             </button>
             {apiKey && (
-              <button type="button" onClick={() => void removeKey()}>
+              <button type="button" disabled={loading || saving} onClick={() => void removeKey()}>
                 保存済みの API キーを削除
               </button>
             )}
@@ -176,7 +343,7 @@ export function Options() {
             モデル
             <select
               value={selectedModel}
-              disabled={!models || loading}
+              disabled={!hasUsableModels || loading || saving}
               onChange={(event) => setSelectedModel(event.target.value)}
             >
               {options.map((option) => (
@@ -186,9 +353,11 @@ export function Options() {
               ))}
             </select>
             <span className="hint">
-              {models
+              {hasUsableModels
                 ? "この API キーで使えるモデルです。応答の速さを重視するなら、flash や flash-lite がおすすめです。"
-                : "API キーを認証すると、使えるモデルが一覧に表示され、選べるようになります。"}
+                : models !== null
+                  ? "この API キーで利用できるモデルが見つかりませんでした。"
+                  : "API キーを認証すると、使えるモデルが一覧に表示され、選べるようになります。"}
             </span>
           </label>
         </section>
@@ -199,7 +368,11 @@ export function Options() {
           </p>
         )}
 
-        <button type="submit" className="primary" disabled={loading}>
+        <button
+          type="submit"
+          className="primary"
+          disabled={loading || saving || (models !== null && models.length === 0 && !keyInput.trim())}
+        >
           保存
         </button>
       </form>
@@ -208,7 +381,7 @@ export function Options() {
         <h2>データ送信への同意</h2>
         <p>{consented ? "同意済みです。" : "未同意です。次回の実行時に確認します。"}</p>
         {consented && (
-          <button type="button" onClick={() => void withdrawConsent()}>
+          <button type="button" disabled={loading || saving} onClick={() => void withdrawConsent()}>
             同意を取り消す
           </button>
         )}

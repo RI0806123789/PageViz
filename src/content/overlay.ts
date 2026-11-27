@@ -34,18 +34,23 @@ interface OverlayState {
   frame: HTMLIFrameElement;
   brush: HTMLElement;
   closeButton: HTMLButtonElement;
-  previousOverflow: string;
+  previousOverflowValue: string;
+  previousOverflowPriority: string;
   phase: Phase;
   animations: Animation[];
-  /** 逐次の表示のときの、処理ごとの識別子（一括の表示では、なし） */
+  abortViewer: AbortController;
+  concealTimer: number | null;
+  closedNotified: boolean;
+  /** 処理ごとの識別子（古い処理からの RESTORE や OVERLAY_CLOSED が新しい表示を壊さないように使う） */
   streamId?: string;
   /** 逐次の表示を、終わりまで受け取った */
   streamEnded: boolean;
 }
 
 let overlay: OverlayState | null = null;
+let cachedShadowSheet: CSSStyleSheet | null | undefined;
 
-/** 表示が出ているか。streamId を渡したときは、その処理の逐次の表示が出ているときだけ true。 */
+/** 表示が出ているか。streamId を渡したときは、その処理の表示が出ているときだけ true。 */
 export function isOverlayShown(streamId?: string): boolean {
   if (overlay === null) return false;
   return streamId === undefined || overlay.streamId === streamId;
@@ -56,12 +61,28 @@ function canAnimate(): boolean {
   return !reduceMotion && typeof HTMLElement.prototype.animate === "function";
 }
 
-// オーバーレイを即座に取り除き、ページのスクロール固定を元に戻す。何度呼んでも安全。
+function restoreDocumentOverflow(state: OverlayState): void {
+  const docStyle = document.documentElement.style;
+  if (state.previousOverflowValue) {
+    docStyle.setProperty("overflow", state.previousOverflowValue, state.previousOverflowPriority);
+  } else {
+    docStyle.removeProperty("overflow");
+  }
+}
+
+// オーバーレイを即座に取り除き、タイマー・リスナー・ページのスクロール固定を元に戻す。何度呼んでも安全。
 function removeOverlay(state: OverlayState): void {
+  state.abortViewer.abort();
+  if (state.concealTimer !== null) {
+    window.clearTimeout(state.concealTimer);
+    state.concealTimer = null;
+  }
+  state.animations.forEach((animation) => animation.cancel());
+  state.animations = [];
   state.host.remove();
   // 後から作られた別のオーバーレイの状態を壊さないよう、現在のものと一致するときだけ戻す。
   if (overlay === state) {
-    document.documentElement.style.overflow = state.previousOverflow;
+    restoreDocumentOverflow(state);
     overlay = null;
   }
 }
@@ -120,6 +141,8 @@ const SHADOW_STYLE = `
     cursor: pointer;
     transition: background-color 0.16s cubic-bezier(0.45, 0, 0.2, 1);
   }
+  .close[data-loading="true"] { opacity: 0; pointer-events: none; }
+  .close[hidden] { display: none !important; }
   .close:hover { background: rgba(0, 0, 0, 0.94); }
   .close:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.7); outline-offset: 2px; }
   /* ダークモードでは、暗い地に溶けないよう、明るいボタンに反転する。 */
@@ -165,6 +188,7 @@ function settle(state: OverlayState): void {
 function playReveal(state: OverlayState, animate: boolean): void {
   state.phase = "revealing";
   if (!animate) {
+    delete state.closeButton.dataset.loading;
     settle(state);
     return;
   }
@@ -173,6 +197,12 @@ function playReveal(state: OverlayState, animate: boolean): void {
   const wipe = state.frame.animate(wipeFrames(false), timing);
   const brush = state.brush.animate(brushFrames(false), timing);
   state.animations = [wipe, brush];
+  // アニメーションの開始通知を妨げないよう、animate() 登録の後に閉じるボタンを見える状態にする。
+  window.requestAnimationFrame(() => {
+    if (state.phase === "revealing" || state.phase === "shown") {
+      delete state.closeButton.dataset.loading;
+    }
+  });
 
   // 途中で解除（逆再生）された場合は、phase が変わっているので何もしない（描画の合図も送らない）。
   const finish = (): void => {
@@ -190,6 +220,7 @@ function playConceal(state: OverlayState): void {
     state.phase === "revealing" && wipe?.playState === "running" && brush?.playState === "running";
 
   state.phase = "closing";
+  state.closeButton.hidden = true;
   state.closeButton.style.display = "none";
 
   let lead: Animation;
@@ -199,6 +230,7 @@ function playConceal(state: OverlayState): void {
     brush.reverse();
     lead = wipe;
   } else {
+    state.animations.forEach((animation) => animation.cancel());
     const timing: KeyframeAnimationOptions = { duration: CONCEAL_MS, easing: EASING, fill: "both" };
     lead = state.frame.animate(wipeFrames(true), timing);
     state.animations = [lead, state.brush.animate(brushFrames(true), timing)];
@@ -207,39 +239,84 @@ function playConceal(state: OverlayState): void {
   const finish = (): void => removeOverlay(state);
   lead.finished.then(finish, finish);
   // 保険: タブが裏にあるなどでアニメーションが進まなくても、いずれ取り除く。
-  window.setTimeout(finish, REVEAL_MS + 500);
+  if (state.concealTimer !== null) window.clearTimeout(state.concealTimer);
+  state.concealTimer = window.setTimeout(finish, (stillRevealing ? REVEAL_MS : CONCEAL_MS) + 500);
 }
 
-function waitForViewer(frame: HTMLIFrameElement): Promise<void> {
+function getShadowStyleSheet(): CSSStyleSheet | null {
+  if (cachedShadowSheet !== undefined) return cachedShadowSheet;
+  try {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(SHADOW_STYLE);
+    cachedShadowSheet = sheet;
+  } catch {
+    cachedShadowSheet = null;
+  }
+  return cachedShadowSheet;
+}
+
+function applyShadowStyle(shadow: ShadowRoot): void {
+  const sheet = getShadowStyleSheet();
+  if (sheet && "adoptedStyleSheets" in shadow) {
+    try {
+      shadow.adoptedStyleSheets = [sheet];
+      return;
+    } catch {
+      // フォールバックへ進む
+    }
+  }
+  const style = document.createElement("style");
+  style.textContent = SHADOW_STYLE;
+  shadow.append(style);
+}
+
+function waitForViewer(frame: HTMLIFrameElement, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(new Error("表示用ページの読み込みが中断されました。"));
+  }
   return new Promise((resolve, reject) => {
-    const timer = window.setTimeout(() => {
+    const cleanup = (): void => {
+      window.clearTimeout(timer);
       window.removeEventListener("message", onMessage);
+      signal.removeEventListener("abort", onAbort);
+    };
+
+    const timer = window.setTimeout(() => {
+      cleanup();
       reject(new Error("表示用ページの読み込みがタイムアウトしました。"));
     }, VIEWER_READY_TIMEOUT_MS);
+
+    function onAbort(): void {
+      cleanup();
+      reject(new Error("表示用ページの読み込みが中断されました。"));
+    }
 
     function onMessage(event: MessageEvent): void {
       if (event.source !== frame.contentWindow) return;
       if ((event.data as { type?: string } | null)?.type !== VIEWER_READY) return;
-      window.clearTimeout(timer);
-      window.removeEventListener("message", onMessage);
+      cleanup();
       resolve();
     }
+
+    signal.addEventListener("abort", onAbort, { once: true });
     window.addEventListener("message", onMessage);
   });
 }
 
 // オーバーレイを作って重ね、表示用ページ（viewer）の準備ができるまで待つ。
-// この時点では、結果の iframe は完全に隠れていて、元のページが見える。
-async function mountOverlay(onClosedByUser: () => void, streamId?: string): Promise<OverlayState> {
+// この時点では、結果の iframe も閉じるボタンも隠れていて、元のページが見える。
+async function mountOverlay(
+  onClosedByUser: (streamId?: string) => void,
+  streamId?: string,
+): Promise<OverlayState> {
   hideOverlay(); // 前のオーバーレイがあれば、演出なしで即座に取り除く
 
   const host = document.createElement("div");
   host.id = HOST_ID;
-  host.style.cssText = "all: initial; position: fixed; inset: 0; z-index: 2147483647;";
+  host.style.cssText =
+    "all: initial !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; display: block !important; visibility: visible !important; opacity: 1 !important; pointer-events: auto !important;";
   const shadow = host.attachShadow({ mode: "closed" });
-
-  const style = document.createElement("style");
-  style.textContent = SHADOW_STYLE;
+  applyShadowStyle(shadow);
 
   const frame = document.createElement("iframe");
   frame.className = "frame";
@@ -251,42 +328,64 @@ async function mountOverlay(onClosedByUser: () => void, streamId?: string): Prom
   const closeButton = document.createElement("button");
   closeButton.className = "close";
   closeButton.type = "button";
+  closeButton.dataset.loading = "true";
   closeButton.textContent = "元の表示に戻す";
-  closeButton.addEventListener("click", () => {
-    hideOverlay(true);
-    onClosedByUser();
-  });
 
-  shadow.append(style, frame, brush, closeButton);
-
-  const previousOverflow = document.documentElement.style.overflow;
+  const docStyle = document.documentElement.style;
+  const previousOverflowValue = docStyle.getPropertyValue("overflow");
+  const previousOverflowPriority = docStyle.getPropertyPriority("overflow");
   document.documentElement.append(host);
-  document.documentElement.style.overflow = "hidden";
+  docStyle.setProperty("overflow", "hidden", "important");
+
   const state: OverlayState = {
     host,
     frame,
     brush,
     closeButton,
-    previousOverflow,
+    previousOverflowValue,
+    previousOverflowPriority,
     phase: "loading",
     animations: [],
+    abortViewer: new AbortController(),
+    concealTimer: null,
+    closedNotified: false,
     streamId,
     streamEnded: false,
   };
+
+  closeButton.addEventListener("click", () => {
+    if (overlay !== state) return;
+    if (state.phase !== "revealing" && state.phase !== "shown") return;
+    if (state.closedNotified) return;
+    state.closedNotified = true;
+    hideOverlay(true);
+    onClosedByUser(state.streamId);
+  });
+
+  shadow.append(frame, brush, closeButton);
   overlay = state;
 
   try {
-    await waitForViewer(frame);
+    await waitForViewer(frame, state.abortViewer.signal);
   } catch (error) {
-    // ページの CSP が拡張機能のフレームを禁じている場合など。元の表示に戻す。
-    hideOverlay();
+    // ページの CSP が拡張機能のフレームを禁じている場合や、待機中に置き換えられた場合。
+    // 後から作られた別のオーバーレイを消さないよう、自分自身の state だけを取り除く。
+    removeOverlay(state);
     throw error;
+  }
+  if (overlay !== state) {
+    removeOverlay(state);
+    throw new Error("表示が別の処理に置き換えられました。");
   }
   return state;
 }
 
-export async function showOverlay(html: string, onClosedByUser: () => void): Promise<void> {
-  const state = await mountOverlay(onClosedByUser);
+export async function showOverlay(
+  html: string,
+  onClosedByUser: (streamId?: string) => void,
+  streamId?: string,
+): Promise<void> {
+  const state = await mountOverlay(onClosedByUser, streamId);
   // サンドボックスページの origin は不透明なため、targetOrigin は "*" になる。
   // animate: 描画アニメーションを使うか（「視覚効果を減らす」設定では、完成形をすぐ表示する）。
   const animate = canAnimate();
@@ -300,7 +399,11 @@ export async function showOverlay(html: string, onClosedByUser: () => void): Pro
 // 全面が白いキャンバスのままになるため）。
 
 /** 逐次の表示を始める。html は、先頭から最初の単位の終わりまで。 */
-export async function startStreamOverlay(streamId: string, html: string, onClosedByUser: () => void): Promise<void> {
+export async function startStreamOverlay(
+  streamId: string,
+  html: string,
+  onClosedByUser: (streamId?: string) => void,
+): Promise<void> {
   const state = await mountOverlay(onClosedByUser, streamId);
   const animate = canAnimate();
   state.frame.contentWindow?.postMessage({ type: VIEWER_STREAM_START, html, animate }, "*");
