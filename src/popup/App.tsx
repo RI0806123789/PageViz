@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ACTION_LABEL } from "../shared/constants";
 import { type BackgroundRequest, type JobState, jobStorageKey, loadingState } from "../shared/messages";
 import { giveConsent } from "../shared/storage";
@@ -14,24 +14,53 @@ function send(request: BackgroundRequest): Promise<JobState> {
 
 export function App() {
   const [tabId, setTabId] = useState<number | null>(null);
+  const [ready, setReady] = useState(false);
   const [job, setJob] = useState<JobState>(IDLE);
   const [showConsent, setShowConsent] = useState(false);
   const [needsApiKey, setNeedsApiKey] = useState(false);
   const [cancelled, setCancelled] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [accepting, setAccepting] = useState(false);
+
+  const mountedRef = useRef(true);
+  // ユーザー操作の世代番号（遅れて返った START / CANCEL / RESTORE 応答が新しい状態を上書きしないため）
+  const opSeqRef = useRef(0);
+  // 初期 GET_STATE 待機中に storage.onChanged や操作が起きたかを記録する旗
+  const hasLiveUpdateRef = useRef(false);
+  // START / RESTORE の多重送信を防ぐ同期ロック（CANCEL はロックに妨げられない）
+  const busyRef = useRef(false);
+  const acceptingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // 操作対象のタブと、その現在の処理状態を取得する。
   useEffect(() => {
     void (async () => {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (tab?.id === undefined) return;
-      setTabId(tab.id);
-      setJob(await send({ type: "GET_STATE", tabId: tab.id }));
+      try {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!mountedRef.current || tab?.id === undefined) return;
+        setTabId(tab.id);
+        const initial = await send({ type: "GET_STATE", tabId: tab.id });
+        if (!mountedRef.current || hasLiveUpdateRef.current) return;
+        setJob(initial);
+      } catch {
+        // サービスワーカー未応答時は IDLE のまま操作可能にする
+      } finally {
+        if (mountedRef.current) setReady(true);
+      }
     })();
   }, []);
 
-  // 生成が始まったら、前回の「API キー未設定」の案内は不要になる（別のポップアップから始めた場合など）。
+  // 生成が始まったら前回の「API キー未設定」を消し、非 idle（loading / done / error）に遷移したら
+  // 古い「生成を中止しました」が後の解除時に再出現しないようリセットする。
   useEffect(() => {
     if (job.status === "loading") setNeedsApiKey(false);
+    if (job.status !== "idle") setCancelled(false);
   }, [job.status]);
 
   // サービスワーカーが更新する処理状態を購読する（ポップアップを開き直しても追従できる）。
@@ -40,51 +69,127 @@ export function App() {
     const key = jobStorageKey(tabId);
     const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area !== "session" || !(key in changes)) return;
-      setJob((changes[key]?.newValue as JobState | undefined) ?? IDLE);
+      hasLiveUpdateRef.current = true;
+      const next = (changes[key]?.newValue as JobState | undefined) ?? IDLE;
+      if (next.status !== "idle") setCancelled(false);
+      setJob(next);
     };
     chrome.storage.onChanged.addListener(listener);
     return () => chrome.storage.onChanged.removeListener(listener);
   }, [tabId]);
 
   const start = useCallback(async () => {
-    if (tabId === null) return;
+    if (tabId === null || busyRef.current) return;
+    busyRef.current = true;
+    hasLiveUpdateRef.current = true;
+    const seq = ++opSeqRef.current;
+
     setNeedsApiKey(false);
     setCancelled(false);
     setJob(loadingState("prepare"));
 
-    const result = await send({ type: "START", tabId });
-    if (result.status === "error" && result.code === "NO_CONSENT") {
-      setJob(IDLE);
-      setShowConsent(true);
-    } else if (result.status === "error" && result.code === "NO_API_KEY") {
-      setJob(IDLE);
-      setNeedsApiKey(true);
-    } else {
-      setJob(result);
+    try {
+      const result = await send({ type: "START", tabId });
+      if (!mountedRef.current || opSeqRef.current !== seq) return;
+      if (result.status === "error" && result.code === "NO_CONSENT") {
+        setJob(IDLE);
+        setShowConsent(true);
+      } else if (result.status === "error" && result.code === "NO_API_KEY") {
+        setJob(IDLE);
+        setNeedsApiKey(true);
+      } else {
+        setJob(result);
+      }
+    } catch {
+      if (!mountedRef.current || opSeqRef.current !== seq) return;
+      setJob({
+        status: "error",
+        code: "UNKNOWN",
+        message: "拡張機能のバックグラウンド処理と通信できませんでした。もう一度お試しください。",
+      });
+    } finally {
+      if (opSeqRef.current === seq) busyRef.current = false;
     }
   }, [tabId]);
 
   const restore = useCallback(async () => {
-    if (tabId === null) return;
-    setJob(await send({ type: "RESTORE", tabId }));
+    if (tabId === null || busyRef.current) return;
+    busyRef.current = true;
+    setSubmitting(true);
+    hasLiveUpdateRef.current = true;
+    const seq = ++opSeqRef.current;
+    setCancelled(false);
+
+    try {
+      const result = await send({ type: "RESTORE", tabId });
+      if (!mountedRef.current || opSeqRef.current !== seq) return;
+      setJob(result);
+    } catch {
+      if (!mountedRef.current || opSeqRef.current !== seq) return;
+      setJob({
+        status: "error",
+        code: "UNKNOWN",
+        message: "元の表示に戻せませんでした。ページを再読み込みしてください。",
+      });
+    } finally {
+      if (opSeqRef.current === seq) busyRef.current = false;
+      if (mountedRef.current) setSubmitting(false);
+    }
   }, [tabId]);
 
   // 「中止」: Gemini への通信を打ち切り、待機に戻す。元のページには何もしない。
   const cancel = useCallback(async () => {
     if (tabId === null) return;
+    busyRef.current = false; // 直後の再実行（START）を妨げない
+    hasLiveUpdateRef.current = true;
+    const seq = ++opSeqRef.current;
     setCancelled(true);
     setJob(IDLE); // すぐに画面を戻す（サービスワーカーの応答を待たない）
-    setJob(await send({ type: "CANCEL", tabId }));
+    try {
+      const result = await send({ type: "CANCEL", tabId });
+      if (!mountedRef.current || opSeqRef.current !== seq) return;
+      setJob(result);
+    } catch {
+      // 画面はすでに IDLE に戻している
+    }
   }, [tabId]);
 
   const accept = useCallback(async () => {
-    await giveConsent();
+    if (acceptingRef.current || busyRef.current) return;
+    acceptingRef.current = true;
+    setAccepting(true);
+    try {
+      await giveConsent();
+    } catch {
+      if (mountedRef.current) {
+        setShowConsent(false);
+        setJob({
+          status: "error",
+          code: "UNKNOWN",
+          message: "同意状態の保存に失敗しました。もう一度お試しください。",
+        });
+      }
+      acceptingRef.current = false;
+      if (mountedRef.current) setAccepting(false);
+      return;
+    }
+    acceptingRef.current = false;
+    if (!mountedRef.current) return;
+    setAccepting(false);
     setShowConsent(false);
     await start();
   }, [start]);
 
   if (showConsent) {
-    return <ConsentView onAccept={() => void accept()} onCancel={() => setShowConsent(false)} />;
+    return (
+      <ConsentView
+        disabled={accepting}
+        onAccept={() => void accept()}
+        onCancel={() => {
+          if (!acceptingRef.current) setShowConsent(false);
+        }}
+      />
+    );
   }
 
   const loading = job.status === "loading";
@@ -104,7 +209,7 @@ export function App() {
       {job.status === "done" && (
         <>
           <p className="notice ok">図解を表示しています。</p>
-          <button type="button" className="primary" onClick={() => void restore()}>
+          <button type="button" className="primary" disabled={submitting} onClick={() => void restore()}>
             元の表示に戻す
           </button>
         </>
@@ -125,7 +230,7 @@ export function App() {
         <button
           type="button"
           className="primary"
-          disabled={loading || tabId === null}
+          disabled={!ready || loading || submitting || tabId === null}
           onClick={() => void start()}
         >
           {ACTION_LABEL}

@@ -23,6 +23,40 @@ const FILES = Object.keys(SOURCES);
 
 type Rgb = [number, number, number];
 
+// CSS Color Module Level 4 の名前付きカラーのうち、有彩色のもの（R=G=B でない全キーワード）および有彩システムカラー。
+// 無彩色の名前付きカラー（black, silver, gray/grey, white, dimgray/dimgrey, darkgray/darkgrey,
+// lightgray/lightgrey, gainsboro, whitesmoke）は除外してある（slategray 系は青みがあるため有彩色に含める）。
+const CHROMATIC_NAMED_COLORS = new Set([
+  "aliceblue", "antiquewhite", "aqua", "aquamarine", "azure", "beige", "bisque", "blanchedalmond",
+  "blue", "blueviolet", "brown", "burlywood", "cadetblue", "chartreuse", "chocolate", "coral",
+  "cornflowerblue", "cornsilk", "crimson", "cyan", "darkblue", "darkcyan", "darkgoldenrod", "darkgreen",
+  "darkkhaki", "darkmagenta", "darkolivegreen", "darkorange", "darkorchid", "darkred", "darksalmon",
+  "darkseagreen", "darkslateblue", "darkslategray", "darkslategrey", "darkturquoise", "darkviolet",
+  "deeppink", "deepskyblue", "dodgerblue", "firebrick", "floralwhite", "forestgreen", "fuchsia",
+  "ghostwhite", "gold", "goldenrod", "green", "greenyellow", "honeydew", "hotpink", "indianred",
+  "indigo", "ivory", "khaki", "lavender", "lavenderblush", "lawngreen", "lemonchiffon", "lightblue",
+  "lightcoral", "lightcyan", "lightgoldenrodyellow", "lightgreen", "lightpink", "lightsalmon",
+  "lightseagreen", "lightskyblue", "lightslategray", "lightslategrey", "lightsteelblue", "lightyellow",
+  "lime", "limegreen", "linen", "magenta", "maroon", "mediumaquamarine", "mediumblue", "mediumorchid",
+  "mediumpurple", "mediumseagreen", "mediumslateblue", "mediumspringgreen", "mediumturquoise",
+  "mediumvioletred", "midnightblue", "mintcream", "mistyrose", "moccasin", "navajowhite", "navy",
+  "oldlace", "olive", "olivedrab", "orange", "orangered", "orchid", "palegoldenrod", "palegreen",
+  "paleturquoise", "palevioletred", "papayawhip", "peachpuff", "peru", "pink", "plum", "powderblue",
+  "purple", "rebeccapurple", "red", "rosybrown", "royalblue", "saddlebrown", "salmon", "sandybrown",
+  "seagreen", "seashell", "sienna", "skyblue", "slateblue", "slategray", "slategrey", "snow",
+  "springgreen", "steelblue", "tan", "teal", "thistle", "tomato", "turquoise", "violet", "wheat",
+  "yellow", "yellowgreen",
+  // 有彩色になりうる CSS システムカラー
+  "accentcolor", "accentcolortext", "activetext", "linktext", "visitedtext", "highlight", "highlighttext", "mark", "marktext",
+]);
+
+function stripComments(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/(^|[\s;{}()])\/\/[^\r\n]*/gm, "$1 ");
+}
+
 function parseHex(hex: string): Rgb | null {
   const h = hex.slice(1);
   if (![3, 4, 6, 8].includes(h.length)) return null;
@@ -30,23 +64,99 @@ function parseHex(hex: string): Rgb | null {
   return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)) as Rgb;
 }
 
+// rgb() / rgba() の括弧内が無彩色（R = G = B）かどうか判定する。相対色（from）や none / var() は不許可。
+function isAchromaticRgbArgs(rawArgs: string): boolean {
+  const args = rawArgs.trim();
+  if (!args || /\b(?:from|none|var|calc|env)\b/i.test(args)) return false;
+  // スラッシュ以降の alpha を除き、カンマまたは空白でトークンに分割する
+  const withoutSlashAlpha = args.split("/")[0]!.trim();
+  const parts = withoutSlashAlpha.includes(",")
+    ? withoutSlashAlpha.split(",").map((s) => s.trim()).slice(0, 3)
+    : withoutSlashAlpha.split(/\s+/).slice(0, 3);
+  if (parts.length !== 3) return false;
+
+  const parsed = parts.map((token) => {
+    const m = /^([+-]?(?:\d+\.?\d*|\.\d+))(%?)$/.exec(token);
+    if (!m) return null;
+    return { value: Number(m[1]), percent: m[2] === "%" };
+  });
+  type ParsedChannel = { value: number; percent: boolean };
+  if (parsed.some((p) => p === null || !Number.isFinite(p.value))) return false;
+  const [r, g, b] = parsed as [ParsedChannel, ParsedChannel, ParsedChannel];
+  // 0 は単位によらず 0 だが、それ以外は単位（% の有無）と数値がすべて一致するときだけ無彩色とする
+  if (r.value === 0 && g.value === 0 && b.value === 0) return true;
+  return r.percent === g.percent && g.percent === b.percent && r.value === g.value && g.value === b.value;
+}
+
+// hsl() / hsla() の括弧内が無彩色（彩度 = 0%）かどうか判定する。deg / rad / grad / turn / 負角すべて対応。
+function isAchromaticHslArgs(rawArgs: string): boolean {
+  const args = rawArgs.trim();
+  if (!args || /\b(?:from|none|var|calc|env)\b/i.test(args)) return false;
+  const withoutSlashAlpha = args.split("/")[0]!.trim();
+  const parts = withoutSlashAlpha.includes(",")
+    ? withoutSlashAlpha.split(",").map((s) => s.trim())
+    : withoutSlashAlpha.split(/\s+/);
+  if (parts.length < 3) return false;
+
+  const hueOk = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:deg|rad|grad|turn)?$/i.test(parts[0]!);
+  const satMatch = /^([+-]?(?:\d+\.?\d*|\.\d+))%$/.exec(parts[1]!);
+  const lightOk = /^[+-]?(?:\d+\.?\d*|\.\d+)%$/.test(parts[2]!);
+  if (!hueOk || !satMatch || !lightOk) return false;
+  return Number(satMatch[1]) === 0;
+}
+
+// CSS プロパティ値、SVG の色属性、React の style オブジェクトから、色キーワードが置かれうる値断片を集める。
+function collectColorValueContexts(cleanSource: string): string[] {
+  const contexts: string[] = [];
+
+  // 1. CSS の宣言値（property: value）— フォント名などの引用符つき文字列と url(...) は除く
+  const cssPropPattern =
+    /(?:^|[{;(,\s])(?:color|background(?:-color|-image)?|border(?:-(?:top|right|bottom|left))?(?:-color)?|outline(?:-color)?|box-shadow|text-shadow|text-decoration(?:-color)?|fill|stroke|stop-color|flood-color|lighting-color|caret-color|accent-color|column-rule(?:-color)?|--[\w-]+)\s*:\s*([^;{}]+)/gi;
+  for (const m of cleanSource.matchAll(cssPropPattern)) {
+    contexts.push(m[1]!.replace(/url\([^)]*\)/gi, " ").replace(/"[^"]*"|'[^']*'/g, " "));
+  }
+
+  // 2. SVG / HTML の色属性（fill="...", stroke='...', fill={"..."}）
+  const attrPattern =
+    /\b(?:fill|stroke|stop-color|flood-color|lighting-color|color|bgcolor)\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*(?:"([^"]*)"|'([^']*)')\s*\})/gi;
+  for (const m of cleanSource.matchAll(attrPattern)) {
+    contexts.push(m[1] ?? m[2] ?? m[3] ?? m[4] ?? "");
+  }
+
+  // 3. JSX のインライン style オブジェクト内の色プロパティ（style={{ color: "red" }} 等）
+  const jsxStylePattern =
+    /\b(?:color|background|backgroundColor|backgroundImage|border|borderColor|borderTopColor|borderRightColor|borderBottomColor|borderLeftColor|outline|outlineColor|boxShadow|textShadow|textDecorationColor|fill|stroke|caretColor|accentColor)\s*:\s*(?:"([^"]*)"|'([^']*)')/g;
+  for (const m of cleanSource.matchAll(jsxStylePattern)) {
+    contexts.push(m[1] ?? m[2] ?? "");
+  }
+
+  return contexts;
+}
+
 /** ファイル中の色リテラルのうち、無彩色でないものを返す。 */
 export function findChromaticColors(source: string): string[] {
+  const clean = stripComments(source);
   const found: string[] = [];
 
-  for (const match of source.matchAll(/#[0-9a-fA-F]{3,8}\b/g)) {
+  for (const match of clean.matchAll(/#[0-9a-fA-F]{3,8}\b/g)) {
     const rgb = parseHex(match[0]);
-    if (rgb && !(rgb[0] === rgb[1] && rgb[1] === rgb[2])) found.push(match[0]);
+    if (!rgb || !(rgb[0] === rgb[1] && rgb[1] === rgb[2])) found.push(match[0]);
   }
-  for (const match of source.matchAll(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/g)) {
-    const [r, g, b] = [match[1], match[2], match[3]];
-    if (!(r === g && g === b)) found.push(match[0]);
+  for (const match of clean.matchAll(/\brgba?\s*\(([^)]*)\)/gi)) {
+    if (!isAchromaticRgbArgs(match[1]!)) found.push(match[0]);
   }
-  for (const match of source.matchAll(/hsla?\(\s*[\d.]+(?:deg)?[\s,]+([\d.]+)%/g)) {
-    if (Number(match[1]) !== 0) found.push(match[0]);
+  for (const match of clean.matchAll(/\bhsla?\s*\(([^)]*)\)/gi)) {
+    if (!isAchromaticHslArgs(match[1]!)) found.push(match[0]);
   }
-  for (const match of source.matchAll(/\b(?:oklch|oklab|lch|lab|hwb|color-mix|color)\(/g)) {
+  for (const match of clean.matchAll(/(?<![\w-])(?:oklch|oklab|lch|lab|hwb|color-mix|color|device-cmyk|light-dark)\s*\(/gi)) {
     found.push(match[0]);
+  }
+  for (const snippet of collectColorValueContexts(clean)) {
+    for (const word of snippet.matchAll(/(?<![\w-])([a-zA-Z]+)(?![\w-(])/g)) {
+      if (CHROMATIC_NAMED_COLORS.has(word[1]!.toLowerCase())) {
+        found.push(word[1]!);
+      }
+    }
   }
   return found;
 }
@@ -71,6 +181,21 @@ describe("グレースケールの配色", () => {
     expect(findChromaticColors("color: hsl(0, 0%, 50%)")).toEqual([]);
     // 新しい色指定は、無彩色かどうかを機械的に判定できないため、使うこと自体を禁じる。
     expect(findChromaticColors("color: oklch(0.6 0.2 250)")).toHaveLength(1);
-    expect(findChromaticColors("color: color-mix(in srgb, red, blue)")).toHaveLength(1);
+    expect(findChromaticColors("color: OKLCH(0.6 0 0)")).toHaveLength(1);
+    expect(findChromaticColors("color: color-mix(in srgb, gray, white)")).toHaveLength(1);
+    expect(findChromaticColors("color: light-dark(#000, #fff)")).toHaveLength(1);
+    // % 指定・大文字関数・turn / rad / 負角・相対色構文・名前付きカラーも検出する
+    expect(findChromaticColors("color: RGB(255, 0, 0)")).toHaveLength(1);
+    expect(findChromaticColors("color: rgb(100% 0% 0%)")).toHaveLength(1);
+    expect(findChromaticColors("color: rgb(50% 50% 50% / 0.5)")).toEqual([]);
+    expect(findChromaticColors("color: rgb(from #888 r g b)")).toHaveLength(1);
+    expect(findChromaticColors("color: hsl(0.5turn, 100%, 50%)")).toHaveLength(1);
+    expect(findChromaticColors("color: hsl(-120deg 80% 50%)")).toHaveLength(1);
+    expect(findChromaticColors("color: HSL(1.5rad 0% 50%)")).toEqual([]);
+    expect(findChromaticColors("color: red; border: 1px solid RebeccaPurple;")).toEqual(["red", "RebeccaPurple"]);
+    expect(findChromaticColors('<svg><rect fill="tomato" stroke="white" /></svg>')).toEqual(["tomato"]);
+    expect(findChromaticColors("color: white; background: black; border-color: gray;")).toEqual([]);
+    // TypeScript の識別子やコメント内の単語は誤検知しない
+    expect(findChromaticColors("// red blue\nconst red = '説明文の blue';")).toEqual([]);
   });
 });
