@@ -14,11 +14,29 @@ describe("takeSseEvents", () => {
     expect(takeSseEvents("data: 1\r\n\r\ndata: 2\r\rdata: 3\n\n").events).toEqual(["1", "2", "3"]);
   });
 
-  it("CRLF の途中（CR で終わる）で切れても、次に続きが来れば、1 つの区切りとして読める", () => {
-    const first = takeSseEvents("data: 1\r\n\r");
+  it("1 行目の CRLF の途中（単独 CR で終わる）で切れても、次に続きが来れば 1 行の改行として読める", () => {
+    const first = takeSseEvents("data: 1\r");
     expect(first.events).toEqual([]);
-    const second = takeSseEvents(first.rest + "\ndata: 2\n\n");
-    expect(second.events).toEqual(["1", "2"]);
+    const second = takeSseEvents(first.rest + "\ndata: 2\r\n\r\n");
+    expect(second.events).toEqual(["1\n2"]);
+  });
+
+  it("チャンク末尾が改行＋CR（\\r\\n\\r・\\r\\r・\\n\\r）なら区切り確定として即座に放出し、次チャンク先頭の \\n は読み飛ばす", () => {
+    for (const tail of ["\r\n\r", "\r\r", "\n\r"]) {
+      const first = takeSseEvents(`data: 1${tail}`);
+      expect(first.events, JSON.stringify(tail)).toEqual(["1"]);
+      const second = takeSseEvents(first.rest + "\ndata: 2\n\n");
+      expect(second.events, JSON.stringify(tail)).toEqual(["2"]);
+    }
+  });
+
+  it("ストリーム終端（flush: true）では、末尾が単独 CR で終わっていても最終イベントを取りこぼさない", () => {
+    const raw = 'data: {"finishReason":"STOP"}\r';
+    expect(takeSseEvents(`${raw}\n\n`, { flush: true }).events).toEqual(['{"finishReason":"STOP"}']);
+  });
+
+  it("先頭に UTF-8 BOM（\\uFEFF）が付いていても、1 行目の data: を正しく認識する", () => {
+    expect(takeSseEvents('\uFEFFdata: {"a":1}\n\n')).toEqual({ events: ['{"a":1}'], rest: "" });
   });
 
   it("複数行の data は、改行でつなぐ", () => {
