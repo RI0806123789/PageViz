@@ -130,7 +130,8 @@ function findTagEndOutsideComments(html: string, tagPattern: string): number | n
 export function prepareDocument(html: string): string {
   // <base target="_blank"> は、入れない（以前は、リンクを新しいタブで開くために入れていた）。ポップアップは、sandbox で許さず、
   // リンクは、利用者本人のクリックだけを、親が仲介して開く（viewer/index.ts）。base-uri 'none' で、生成物の <base> も無効。
-  const inject = `<style id="${KIT_STYLE_ID}">${KIT_CSS}</style>`;
+  // x-dns-prefetch-control: ページ内のリンクなどの、ホスト名の先読み（DNS の問い合わせ）を止める（viewer/hints.ts）。
+  const inject = `<meta http-equiv="x-dns-prefetch-control" content="off"><style id="${KIT_STYLE_ID}">${KIT_CSS}</style>`;
   const attr = `(?:\\s(?:[^>"']|"[^"]*"|'[^']*')*)?`;
   for (const pattern of [`<head${attr}>`, `<html${attr}>`, `<!doctype[^>]*>`]) {
     const offset = findTagEndOutsideComments(html, pattern);

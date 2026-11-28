@@ -35,6 +35,7 @@ import {
 } from "../shared/messages";
 import { type Drawing, startDrawing } from "./draw";
 import { clickedLinkUrl } from "./guard";
+import { disableWebRtc, filterWrite, guardLinkSinks, resetWrites } from "./hints";
 import { prepareDocument } from "./kit";
 import { addListener, baseUriOf, docClose, docOpen, docWrite } from "./natives";
 
@@ -69,12 +70,13 @@ function onLinkClick(event: MouseEvent): void {
 // document.open() は、文書のイベントリスナーを消す。書き込む前に、リンクのリスナーを付け直す
 // （生成物のスクリプトより、先に登録されるので、生成物は、これを外せない）。
 function openDocument(html: string): void {
+  resetWrites(); // <link> の取り除き（書き込みをまたぐ分）を、最初から（hints.ts）
   docOpen(document);
   addListener(document, "click", onLinkClick as EventListener, true);
   addListener(document, "auxclick", (event) => {
     if (clickedLinkUrl(event.target, baseUriOf(document)) !== null) event.preventDefault();
   }, true);
-  docWrite(document, prepareDocument(html));
+  docWrite(document, prepareDocument(filterWrite(html)));
 }
 
 function onPortMessage(event: MessageEvent): void {
@@ -89,13 +91,13 @@ function onPortMessage(event: MessageEvent): void {
     // 追記は、書きかけの文書があるときだけ。
     case VIEWER_STREAM_CHUNK:
       if (!streaming) return;
-      docWrite(document, message.html);
+      docWrite(document, filterWrite(message.html));
       drawing?.extend();
       return;
     case VIEWER_STREAM_END:
       if (!streaming) return;
       streaming = false;
-      docWrite(document, message.html);
+      docWrite(document, filterWrite(message.html));
       docClose(document);
       drawing?.extend();
       drawing?.finish();
@@ -138,5 +140,9 @@ function onInit(event: MessageEvent): void {
   }
   port.postMessage({ type: VIEWER_READY } satisfies ViewerReadyMessage);
 }
+
+// 生成物が書き込まれる前に、リソースヒント・WebRTC による、外への通信の備えを入れる（hints.ts）。
+guardLinkSinks(window);
+disableWebRtc(window);
 
 window.addEventListener("message", onInit);

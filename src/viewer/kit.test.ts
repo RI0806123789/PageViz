@@ -138,7 +138,14 @@ describe("アイコン", () => {
 });
 
 describe("prepareDocument（生成物の先頭に、部品集を入れる）", () => {
-  const injected = `<style id="${KIT_STYLE_ID}">`;
+  // 注入する先頭: DNS の先読みを止める meta（viewer/hints.ts）→ 部品集の <style>
+  const injected = `<meta http-equiv="x-dns-prefetch-control" content="off"><style id="${KIT_STYLE_ID}">`;
+
+  it("ページ内の DNS の先読みを止める meta を、部品集とともに入れる（効果は、実 Chromium では未検証）", () => {
+    const out = prepareDocument("<html><head></head></html>");
+    expect(out).toContain('<meta http-equiv="x-dns-prefetch-control" content="off">');
+    expect(out.indexOf("x-dns-prefetch-control")).toBeLessThan(out.indexOf(KIT_STYLE_ID));
+  });
 
   it("<base> は入れない（リンクは、利用者本人のクリックだけを、親が仲介して開く。生成物の <base> も、CSP の base-uri 'none' で無効）", () => {
     expect(prepareDocument("<html><head></head></html>")).not.toMatch(/<base\b/i);

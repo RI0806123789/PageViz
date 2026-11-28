@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { formatSeconds, parseSummary, renderTable } from "./helpers/report.mjs";
 
 // 実行の順。単体の確認が軽いものから、重いものへ。
-const SUITES = ["extension", "ui", "animation", "draw", "stream", "cancel", "security", "theme"];
+const SUITES = ["extension", "ui", "animation", "draw", "stream", "cancel", "security", "hints", "theme"];
 
 const args = process.argv.slice(2);
 const flag = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split("=")[1];
