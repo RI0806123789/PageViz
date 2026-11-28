@@ -22,6 +22,7 @@ import {
   loadingState,
 } from "../shared/messages";
 import { redactSecrets } from "../shared/geminiError";
+import { sanitizePage } from "../shared/pageMeta";
 import { getApiKey, getJobState, getSettings, hasConsent, setJobState } from "../shared/storage";
 import { JobCancelledError } from "./cancel";
 import { GeminiError, generateArtifact } from "./gemini";
@@ -82,10 +83,16 @@ async function extractFromTab(tabId: number): Promise<ExtractedPage> {
   if (!isExtractResponse(response)) {
     throw new JobError("EXTRACT_FAILED", "ページの本文を取得できませんでした。");
   }
-  if (response.page.text.length < MIN_PAGE_CHARS) {
+  // コンテンツスクリプトの応答も、信用しきらない。送る前に、タイトル・URL・本文の大きさを整えて、URL が対象のページかを確かめる
+  // （認証情報・フラグメントの除去、長さの上限、http・https 以外や、Chrome ウェブストアの URL の拒否）。
+  const page = sanitizePage(response.page);
+  if (!isSupportedUrl(page.url)) {
+    throw new JobError("UNSUPPORTED_PAGE", "このページでは PageViz を実行できません。");
+  }
+  if (page.text.length < MIN_PAGE_CHARS) {
     throw new JobError("EMPTY_PAGE", "図解できるだけの本文が見つかりませんでした。");
   }
-  return response.page;
+  return page;
 }
 
 // 表示の依頼を送る。送れない・表示に失敗した場合は RENDER_FAILED。
