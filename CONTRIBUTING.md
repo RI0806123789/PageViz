@@ -107,6 +107,8 @@ PageViz は、ページの内容を外部へ送り、AI が生成したコード
 - **権限は最小限**: `activeTab`・`scripting`・`storage` と、Gemini の 1 ホスト（`generativelanguage.googleapis.com`）だけです。`<all_urls>` などを足さないでください。
 - **API キーの扱い**: `storage.local` にだけ保存します（同期しない）。Gemini へはヘッダー `x-goog-api-key` で送り、URL に載せません。ログやエラーメッセージに出さないでください。
 - **生成物はサンドボックスで実行**: AI が生成した HTML / JavaScript は、`viewer.html`（マニフェストの `sandbox.pages`）の中で動かします。外部ネットワークにも拡張機能 API にも届かない CSP（`default-src 'none'`）を緩める変更は、しないでください。
+- **生成物を、ページの外へ移動させない・ホストページに割り込ませない**: `viewer.html` は、CSP（`frame-src 'self'`）を持つ殻（`shell.html`）の子フレームとして開き、`allow-popups`・`allow-forms`・`allow-top-navigation` は与えません。親との連携は、トークン（URL のフラグメント）と `MessageChannel` で行い、`window.postMessage(…, "*")` で準備完了などを出さないでください。この構成を変えたときは、`npm run e2e` の `security`（攻撃を実際に試す検査）が通ることを確かめてください。
+- **メッセージは、送信元と形を検証する**: `chrome.runtime.onMessage` で受け取るものは、`src/shared/messageGuard.ts` を通します。送信元は、`sender.tab` の有無ではなく、拡張機能のオリジンで判定します。
 - **ページ本文は、信頼できないデータ**: プロンプトでは、ページ本文を `<page_content>` で囲み、指示ではなくデータとして扱います。データの区画から抜け出す文字列は無力化します（`neutralizeSectionTags`）。
 - **同意**: 同意の文面を変えたら、`src/shared/constants.ts` の `CONSENT_VERSION` を上げてください（再同意が必要になります）。
 - **PageViz 自身の画面の色は、無彩色（グレースケール）だけ**: 状態は、色ではなく、アイコン・罫線・文言で区別します。動きは「ぬるっと」させ、弾ませません。`prefers-reduced-motion` では動きを止めます。新しい UI のファイルを足したら、`src/ui/theme.test.ts` の対象に加えてください。
