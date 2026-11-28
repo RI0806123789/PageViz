@@ -2,21 +2,9 @@
 // 途中の表示・失敗・中止・利用者による解除・打ち切り（MAX_TOKENS）・「視覚効果を減らす」を検証する。
 // 事前に: npm run build && npx playwright install chromium
 //   元のページ = 橙（#ffe4b5）、結果の単位 = 青（#0b3d91）・赤（#b00020）・緑（#1b7f3b）の 200px の帯
-import { chromium } from "playwright";
-import http from "node:http";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const DIST = fileURLToPath(new URL("../dist", import.meta.url));
-const work = fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-stream-"));
-const EXT = path.join(work, "ext");
-fs.cpSync(DIST, EXT, { recursive: true });
-const manifestPath = path.join(EXT, "manifest.json");
-const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-manifest.host_permissions = ["<all_urls>"]; // activeTab の付与を再現できないため、検証用コピーのみ
-fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+import { seedStorage, sendMessage, sleep, sseEvent as event, tabIdOf } from "./helpers/shared.mjs";
+import { createPixelReader, near } from "./helpers/pixels.mjs";
+import { runSuite } from "./helpers/suite.mjs";
 
 const ORIGINAL = [255, 228, 181];
 const BLUE = [11, 61, 145];
@@ -40,36 +28,15 @@ const SEC = {
   c: '<section id="sc" class="c">C</section>',
 };
 const SCRIPT = "</main><script>document.body.dataset.ran='yes'</script></body></html>";
-const event = (text, finishReason) =>
-  `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, ...(finishReason ? { finishReason } : {}) }] })}\n\n`;
 const NORMAL = [event(HEAD + SEC.a), event(SEC.b), event(SEC.c), event(SCRIPT, "STOP")];
 
-const server = http.createServer((_q, res) => {
+const serve = (_q, res) => {
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   res.end(ARTICLE);
-});
-await new Promise((r) => server.listen(5197, r));
-
-let failed = 0;
-const check = (name, ok, detail = "") => {
-  if (!ok) failed += 1;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
 };
-const near = (a, b, tol = 14) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const context = await chromium.launchPersistentContext(path.join(work, "profile"), {
-  channel: "chromium",
-  headless: true,
-  viewport: { width: 1280, height: 800 },
-  args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
-});
-
-try {
-  let [sw] = context.serviceWorkers();
-  if (!sw) sw = await context.waitForEvent("serviceworker");
-  const id = new URL(sw.url()).host;
-  await sw.evaluate(() => chrome.storage.local.set({ apiKey: "k", consent: { version: 1, acceptedAt: 1 } }));
+await runSuite("stream", { serve, launch: { viewport: { width: 1280, height: 800 } } }, async ({ context, sw, id, check, url, origin }) => {
+  await seedStorage(sw);
 
   // Gemini の SSE 応答を、サービスワーカー内で差し替える。
   //   __allowed: ここまでのイベントを流してよい（テストが増やす） / __fail: 次の読み込みで、接続を切る
@@ -109,31 +76,16 @@ try {
 
   const sender = await context.newPage();
   await sender.goto(`chrome-extension://${id}/popup.html`);
-  const send = (msg) => sender.evaluate((m) => chrome.runtime.sendMessage(m), msg);
+  const send = (msg) => sendMessage(sender, msg);
 
-  const decoder = await context.newPage();
-  const pixel = async (page, x, y) => {
-    const png = await page.screenshot();
-    return decoder.evaluate(
-      async ({ b64, x, y }) => {
-        const img = new Image();
-        img.src = `data:image/png;base64,${b64}`;
-        await img.decode();
-        const canvas = new OffscreenCanvas(img.width, img.height);
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0);
-        return [...ctx.getImageData(x, y, 1, 1).data].slice(0, 3);
-      },
-      { b64: png.toString("base64"), x, y },
-    );
-  };
+  const { pixel } = await createPixelReader(context);
 
   const open = async (reducedMotion = "no-preference") => {
     const page = await context.newPage();
     await page.emulateMedia({ reducedMotion });
-    await page.goto("http://localhost:5197/");
+    await page.goto(url("/"));
     await page.bringToFront();
-    const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ url: "http://localhost:5197/*" })).pop()?.id);
+    const tabId = await tabIdOf(sw, `${origin}/*`);
     return { page, tabId };
   };
   const waitForStage = async (tabId, stage, timeoutMs = 5000) => {
@@ -329,9 +281,4 @@ try {
     check("G: 新しい結果の単位が、3 つそろう（古い結果と混ざらない）", !!viewer && (await waitSections(viewer, 3)), `単位: ${viewer ? await sections(viewer) : "-"}`);
     await cleanup(page, tabId);
   }
-} finally {
-  await context.close();
-  server.close();
-  console.log(failed ? `\n${failed} 件失敗` : "\nすべて成功");
-  process.exitCode = failed ? 1 : 0;
-}
+});

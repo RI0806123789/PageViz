@@ -3,39 +3,25 @@
 // 設定画面、拡張機能のアイコンの画素を調べる。色リテラルのテスト（src/ui/theme.test.ts）が
 // 「書いてある色」を、こちらが「実際に描画された色」を保証する。
 // 事前に: npm run build && npx playwright install chromium
-import { chromium } from "playwright";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { ARTIFACT_PALETTE, consentValue, mockGemini, sendMessage, tabIdOf } from "./helpers/shared.mjs";
+import { createPixelReader, hexToRgb } from "./helpers/pixels.mjs";
+import { DIST, runSuite } from "./helpers/suite.mjs";
 
-const DIST = fileURLToPath(new URL("../dist", import.meta.url));
+// スクリーンショットの出力先（デバッグ用に残す。一時の作業用ディレクトリとは別）
 const OUT = path.join(os.tmpdir(), "pageviz-theme");
 fs.mkdirSync(OUT, { recursive: true });
-
-// 検証用のコピー。activeTab の「ユーザー操作による付与」を再現できないため、全ホスト権限を足す
-// （タブを URL で探し、START を送るために必要）。アイコンなど、見た目の検査には影響しない。
-const EXT = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-theme-ext-")), "ext");
-fs.cpSync(DIST, EXT, { recursive: true });
-const manifestPath = path.join(EXT, "manifest.json");
-const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-manifest.host_permissions = ["<all_urls>"];
-fs.writeFileSync(manifestPath, JSON.stringify(manifest));
 
 // 画素の最大の「色み」（R, G, B の最大値 − 最小値）の許容値。
 // 文字のアンチエイリアスの端で生じる、わずかな誤差だけを許す。
 const MAX_CHROMA = 6;
 
-// ---- AI が生成する図解の配色（src/shared/constants.ts の ARTIFACT_PALETTE と同じ値）----
+// ---- AI が生成する図解の配色（src/shared/constants.ts の ARTIFACT_PALETTE。本物を読み込む）----
 // 限定パレット: primary（青）・accent（赤）・caution（琥珀）・positive（青緑）。
-const PALETTE = {
-  light: { bg: "#ffffff", surface: "#f5f5f5", accent: "#d42020", primary: "#1d4ed8", caution: "#b45309", positive: "#0f766e" },
-  dark: { bg: "#0a0a0a", surface: "#171717", accent: "#f87171", primary: "#7aa7ff", caution: "#fbbf24", positive: "#2dd4bf" },
-};
 // 検証用の図解の帯（上から 80px ずつ）。残りは背景（bg）。
 const BANDS = ["accent", "surface", "primary", "caution", "positive"];
-const hexToRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 // 検証用の図解: プロンプトで指示するのと同じ作り。色の変数は宣言しない（viewer の部品集 src/viewer/kit.ts が、
 // モードごとに宣言する。#16 段階 2）。ここで描かれる色が、部品集の宣言を確かめる。
 const MOCK_ARTIFACT = `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>
@@ -43,62 +29,25 @@ html,body{margin:0;min-height:100%;background:var(--bg)}
 ${BANDS.map((name) => `.${name}{height:80px;background:var(--${name})}`).join("")}
 </style></head><body>${BANDS.map((name) => `<div class="${name}"></div>`).join("")}</body></html>`;
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title><style>html,body{margin:0;background:#fff}</style></head><body><main><h1>見出し</h1><p>${"検証用の本文です。".repeat(30)}</p></main></body></html>`;
-const server = http.createServer((_q, r) => {
+const serve = (_q, r) => {
   r.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   r.end(ARTICLE);
-});
-await new Promise((resolve) => server.listen(5193, resolve));
-
-let failed = 0;
-const check = (name, ok, detail = "") => {
-  if (!ok) failed += 1;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
 };
 
-try {
-  // 定数ファイルと、この検査の値がずれていないこと
-  const constantsSource = fs.readFileSync(fileURLToPath(new URL("../src/shared/constants.ts", import.meta.url)), "utf8");
-  for (const [mode, values] of Object.entries(PALETTE)) {
-    for (const [name, value] of Object.entries(values)) {
-      check(`ARTIFACT_PALETTE の ${mode}.${name}（${value}）が constants.ts に一致する`, constantsSource.includes(`"${value}"`));
-    }
-  }
-
+// ライト・ダークのそれぞれで、別の Chromium を起動する（colorScheme は、起動の設定）。
+await runSuite("theme", { serve, launch: false }, async ({ launch, check, url, origin }) => {
 for (const scheme of ["light", "dark"]) {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), `pageviz-theme-${scheme}-`));
-  const context = await chromium.launchPersistentContext(path.join(work, "profile"), {
-    channel: "chromium",
-    headless: true,
+  const { context, sw, id } = await launch({
     colorScheme: scheme,
     viewport: { width: 340, height: 600 },
     // --disable-lcd-text: 文字の描画を、灰色の階調だけにする。Windows のサブピクセル描画（ClearType）は、
     // 文字の縁に赤・青の色のにじみを出すが、それは OS の文字描画であり、デザインの配色ではないため。
-    args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, "--disable-lcd-text"],
+    args: ["--disable-lcd-text"],
   });
 
   try {
-    let [sw] = context.serviceWorkers();
-    if (!sw) sw = await context.waitForEvent("serviceworker");
-    const id = new URL(sw.url()).host;
-
     // 画像の最大の色みを求める（別ページの canvas で読む）
-    const decoder = await context.newPage();
-    const maxChroma = (buf) =>
-      decoder.evaluate(async (b64) => {
-        const img = new Image();
-        img.src = `data:image/png;base64,${b64}`;
-        await img.decode();
-        const canvas = new OffscreenCanvas(img.width, img.height);
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0);
-        const d = ctx.getImageData(0, 0, img.width, img.height).data;
-        let max = 0;
-        for (let i = 0; i < d.length; i += 4) {
-          if (d[i + 3] === 0) continue; // 透明は対象外
-          max = Math.max(max, Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]));
-        }
-        return max;
-      }, buf.toString("base64"));
+    const { maxChroma, pixelAt } = await createPixelReader(context);
 
     const verify = async (page, name) => {
       const file = path.join(OUT, `${scheme}-${name}.png`);
@@ -175,20 +124,17 @@ for (const scheme of ["light", "dark"]) {
     await verify(options, "設定画面");
 
     // ---- AI が生成する図解が、ブラウザのライト/ダークに追従するか（サンドボックスの iframe の中）----
-    await sw.evaluate(() => chrome.storage.local.set({ consent: { version: 1, acceptedAt: 1 } }));
-    await sw.evaluate((html) => {
-      self.fetch = async () =>
-        new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: html }] }, finishReason: "STOP" }] }));
-    }, MOCK_ARTIFACT);
+    await sw.evaluate((value) => chrome.storage.local.set({ consent: value }), consentValue());
+    await mockGemini(sw, MOCK_ARTIFACT);
     const article = await context.newPage();
     await article.setViewportSize({ width: 1280, height: 800 });
-    await article.goto("http://localhost:5193/");
+    await article.goto(url("/"));
     await article.bringToFront();
-    const articleTab = await sw.evaluate(async () => (await chrome.tabs.query({ url: "http://localhost:5193/*" })).pop()?.id);
+    const articleTab = await tabIdOf(sw, `${origin}/*`);
     // 送信専用の拡張機能ページから START を送る（画面の検査に使ったページとは分ける）
     const sender = await context.newPage();
     await sender.goto(`chrome-extension://${id}/options.html`);
-    const started = await sender.evaluate((t) => chrome.runtime.sendMessage({ type: "START", tabId: t }), articleTab);
+    const started = await sendMessage(sender, { type: "START", tabId: articleTab });
     check(`[${scheme}] 図解: START が done を返す`, started.status === "done", JSON.stringify(started));
     // 塗り替え（1.4 秒）と、その後の図表の描画の完了を待つ。描画中は、図表が描画前の状態（隠れた状態）に
     // なるため、描画の完了（viewer の pv-armed クラスが外れる）まで待ってから、描画された色を測る。
@@ -201,21 +147,8 @@ for (const scheme of ["light", "dark"]) {
       && (await viewerFrame.evaluate(() => !document.documentElement.classList.contains("pv-armed"))));
 
     const shotBuf = await article.screenshot({ path: path.join(OUT, `${scheme}-図解（ページ上）.png`) });
-    const pixelAt = (buf, x, y) =>
-      decoder.evaluate(
-        async ([b64, px, py]) => {
-          const img = new Image();
-          img.src = `data:image/png;base64,${b64}`;
-          await img.decode();
-          const canvas = new OffscreenCanvas(img.width, img.height);
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(img, 0, 0);
-          return [...ctx.getImageData(px, py, 1, 1).data].slice(0, 3);
-        },
-        [buf.toString("base64"), x, y],
-      );
     const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
-    const expected = PALETTE[scheme];
+    const expected = ARTIFACT_PALETTE[scheme];
     const LABELS = { accent: "強調色（赤）", surface: "地（surface）", primary: "主役の色（青）", caution: "注意の色（琥珀）", positive: "肯定の色（青緑）" };
     for (const [i, name] of BANDS.entries()) {
       const px = await pixelAt(shotBuf, 640, 40 + i * 80);
@@ -235,8 +168,5 @@ for (const scheme of ["light", "dark"]) {
     await context.close();
   }
 }
-} finally {
-  server.close();
-  console.log(failed ? `\n${failed} 件失敗（画像: ${OUT}）` : `\nすべて成功（画像: ${OUT}）`);
-  if (failed > 0) process.exitCode = 1;
-}
+console.log(`画像: ${OUT}`);
+});

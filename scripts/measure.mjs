@@ -16,16 +16,15 @@
 //     Gemini を呼ばず、そのファイルを SSE で少しずつ返す（このスクリプト自体と、見本の描画の確認用。キーは不要）。
 //     URL を省くと、検証用の記事のページを使う。
 // 段階の前後を比べるには、比べたい版（main など）とこのブランチで、それぞれ npm run build してから実行する。
-import { chromium } from "playwright";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseEnv } from "node:util";
+import { DIST, createWorkspace, launchExtension, prepareExtension, startServer } from "../e2e/helpers/suite.mjs";
+import { envFileArgOf, readGeminiKey, resolveEnvPath } from "./env.mjs";
+import { loadTsModule } from "./loadTs.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const DIST = path.join(root, "dist");
 
 // ---- 引数 ----
 const options = {};
@@ -44,12 +43,11 @@ if (!fs.existsSync(path.join(DIST, "manifest.json"))) {
   process.exit(1);
 }
 
-// ---- API キー（実際の Gemini を呼ぶときだけ。値は表示しない）----
+// ---- API キー（実際の Gemini を呼ぶときだけ。値は表示しない。読み込みは scripts/env.mjs）----
 let apiKey = "k";
 if (!mockFile) {
-  const envPath = options["env-file"] ? path.resolve(options["env-file"]) : path.join(root, ".env");
-  const fileEnv = fs.existsSync(envPath) ? parseEnv(fs.readFileSync(envPath, "utf8")) : {};
-  apiKey = (fileEnv.GEMINI_API_KEY ?? "").trim();
+  const envPath = resolveEnvPath(root, options["env-file"]);
+  apiKey = readGeminiKey(envPath);
   if (!apiKey) {
     console.error(`API キーがありません（${path.basename(envPath)} の GEMINI_API_KEY）。--mock=<HTML> なら、キーなしで動作を確かめられます。`);
     process.exit(1);
@@ -61,50 +59,46 @@ if (!mockFile) {
 }
 const mockText = mockFile ? fs.readFileSync(mockFile, "utf8") : null;
 
-// ---- パレット（src/shared/constants.ts の ARTIFACT_PALETTE と、同意の版）----
-const constantsSource = fs.readFileSync(path.join(root, "src/shared/constants.ts"), "utf8");
-const consentVersion = Number(constantsSource.match(/CONSENT_VERSION = (\d+)/)?.[1] ?? 1);
-const paletteValues = new Set([...constantsSource.matchAll(/"(#[0-9a-f]{6})"/gi)].map((m) => m[1].toLowerCase()));
-const ROLES = ["primary", "accent", "caution", "positive"];
+// ---- src/ の実装（定数・SSE の解釈）。本物のモジュールを読み込む（正規表現での読み取りや、書き写しをしない）----
+const {
+  ARTIFACT_COLOR_ROLES: ROLES,
+  ARTIFACT_PALETTE,
+  CONSENT_VERSION: consentVersion,
+} = await loadTsModule("src/shared/constants.ts");
+const { takeSseEvents } = await loadTsModule("src/background/sse.ts");
+// 限定パレットの色の値（両モード）。生成物の中の、これ以外の色の値を「パレットにない色」として数える。
+const paletteValues = new Set(
+  Object.values(ARTIFACT_PALETTE).flatMap((mode) => Object.values(mode)).map((value) => value.toLowerCase()),
+);
 
 // ---- 検証用の記事（--mock で URL を省いたとき）----
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>優先度スケジューリング</title></head><body><main>
 <h1>優先度スケジューリング</h1><p>${"優先度の高いプロセスから CPU を割り当てる方式の説明です。".repeat(20)}</p></main></body></html>`;
 let server = null;
 if (urls.length === 0) {
-  server = http.createServer((_q, r) => {
+  server = await startServer((_q, r) => {
     r.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     r.end(ARTICLE);
   });
-  await new Promise((resolve) => server.listen(5198, resolve));
-  urls.push("http://localhost:5198/");
+  urls.push(server.url("/"));
 }
 
-// ---- 拡張機能の検証用コピー（activeTab の付与を再現できないため、全ホスト権限を足す）----
-const work = fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-measure-ext-"));
-const EXT = path.join(work, "ext");
-fs.cpSync(DIST, EXT, { recursive: true });
-const manifestPath = path.join(EXT, "manifest.json");
-const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-manifest.host_permissions = ["<all_urls>"];
-fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+// ---- 拡張機能の検証用コピー（activeTab の付与を再現できないため、全ホスト権限を足す。e2e/helpers/suite.mjs と共通）----
+const workspace = createWorkspace("measure");
+const EXT = prepareExtension(workspace.dir);
 
 const OUT = path.join(os.tmpdir(), "pageviz-measure", new Date().toISOString().replace(/[:.]/g, "-"));
 fs.mkdirSync(OUT, { recursive: true });
 
 // SSE の本文から、テキスト・finishReason・形の検査結果を取り出す。
+// イベントの切り出しは、拡張機能本体（src/background/sse.ts）と同じ実装を使う。
+// 末尾に区切りがなくても、最後のイベントは完結したものとして扱う（本体の gemini.ts と同じ）。
 function parseSse(raw) {
   let text = "";
   let finishReason = null;
   let events = 0;
   let unexpected = 0;
-  for (const block of raw.split(/\r?\n\r?\n/)) {
-    const data = block
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice(5).trimStart())
-      .join("\n");
-    if (!data) continue;
+  for (const data of takeSseEvents(`${raw}\n\n`).events) {
     events += 1;
     try {
       const json = JSON.parse(data);
@@ -144,19 +138,15 @@ const median = (values) => {
 };
 const round = (v, d = 1) => (v == null ? null : Math.round(v * 10 ** d) / 10 ** d);
 
-const context = await chromium.launchPersistentContext(path.join(work, "profile"), {
-  channel: "chromium",
-  headless: true,
+const { context, sw, id } = await launchExtension({
+  extPath: EXT,
+  profileDir: path.join(workspace.dir, "profile"),
   colorScheme: scheme,
   viewport: { width: 1280, height: 800 },
-  args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
 });
 
 const results = [];
 try {
-  let [sw] = context.serviceWorkers();
-  if (!sw) sw = await context.waitForEvent("serviceworker");
-  const id = new URL(sw.url()).host;
   const settings = options.model ? { settings: { model: options.model } } : {};
   await sw.evaluate(
     (values) => chrome.storage.local.set(values),
@@ -353,8 +343,9 @@ try {
     }
   }
 } finally {
-  await context.close();
-  server?.close();
+  await context.close().catch(() => {});
+  await server?.close();
+  workspace.cleanup(); // 作業用のコピーとプロファイルを消す（計測の結果（OUT）は、消さない）
 }
 
 fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 2));

@@ -71,6 +71,11 @@ export const FIGURE_WIDTH = 720;
 // - 図解の本文（main）の最大幅。
 export const ARTIFACT_MAX_WIDTH = 960;
 
+// 結果を上から下へ塗り替える時間と、解除（下から上へ引き戻す）の時間（ミリ秒）。
+// ページ上のオーバーレイ（src/content/overlay.ts）が使い、E2E（e2e/animation.mjs ほか）も同じ値を読む。
+export const REVEAL_MS = 1400;
+export const CONCEAL_MS = 1000;
+
 // 切り替え・描画アニメーションの緩急（「ぬるっと始まり、ぬるっと止まる」形。弾ませない）。
 // ページ上のオーバーレイ（src/content/overlay.ts）と、viewer の描画（src/viewer/draw.ts）で同じ値を使う。
 // UI の CSS（src/ui/ui.css の --ease）は、TypeScript の定数を読めないので、同じ値を直書きしている

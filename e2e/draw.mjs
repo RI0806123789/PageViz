@@ -3,27 +3,17 @@
 // 実時間に頼らず、ページ側は CDP の Animation ドメイン、viewer 側（別プロセスの iframe）は
 // Web Animations API（document.getAnimations()）で時刻を固定し、画面の画素の色を調べる。
 //   元のページ = 橙（#ffe4b5）、AI の結果の地 = 白、図表 = 濃い青（#0b3d91）
-import { chromium } from "playwright";
-import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-
-const DIST = fileURLToPath(new URL("../dist", import.meta.url));
-const work = fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-draw-"));
-const EXT = path.join(work, "ext");
-fs.cpSync(DIST, EXT, { recursive: true });
-const manifestPath = path.join(EXT, "manifest.json");
-const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-manifest.host_permissions = ["<all_urls>"]; // activeTab の付与を再現できないため、検証用コピーのみ
-fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+import { REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, seedStorage, sendMessage, tabIdOf } from "./helpers/shared.mjs";
+import { createPixelReader, near } from "./helpers/pixels.mjs";
+import { runSuite } from "./helpers/suite.mjs";
 
 const ORIGINAL = [255, 228, 181];
 const WHITE = [255, 255, 255];
 const BLUE = [11, 61, 145];
-const REVEAL_MS = 1400;
-const PLAY_WAIT_MS = 4000; // src/shared/constants.ts の VIEWER_PLAY_WAIT_MS
 
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title>
 <style>html,body{margin:0;background:#ffe4b5;height:3000px}</style></head><body>
@@ -54,31 +44,13 @@ const LONG = figurePage(
   </svg>`,
 );
 
-const server = http.createServer((_req, res) => {
+const serve = (_req, res) => {
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   res.end(ARTICLE);
-});
-await new Promise((r) => server.listen(5196, r));
-
-let failed = 0;
-const check = (name, ok, detail = "") => {
-  if (!ok) failed += 1;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
 };
-const near = (a, b, tol = 14) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
 
-const context = await chromium.launchPersistentContext(path.join(work, "profile"), {
-  channel: "chromium",
-  headless: true,
-  viewport: { width: 1280, height: 800 },
-  args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
-});
-
-try {
-  let [sw] = context.serviceWorkers();
-  if (!sw) sw = await context.waitForEvent("serviceworker");
-  const id = new URL(sw.url()).host;
-  await sw.evaluate(() => chrome.storage.local.set({ apiKey: "k", consent: { version: 1, acceptedAt: 1 } }));
+await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 } } }, async ({ context, sw, id, check, url, origin }) => {
+  await seedStorage(sw);
   const setResult = (html) =>
     sw.evaluate((h) => {
       self.fetch = async () =>
@@ -87,32 +59,17 @@ try {
 
   const sender = await context.newPage();
   await sender.goto(`chrome-extension://${id}/popup.html`);
-  const send = (msg) => sender.evaluate((m) => chrome.runtime.sendMessage(m), msg);
+  const send = (msg) => sendMessage(sender, msg);
 
-  const decoder = await context.newPage();
-  const pixel = async (page, x, y) => {
-    const png = await page.screenshot();
-    return decoder.evaluate(
-      async ({ b64, x, y }) => {
-        const img = new Image();
-        img.src = `data:image/png;base64,${b64}`;
-        await img.decode();
-        const canvas = new OffscreenCanvas(img.width, img.height);
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0);
-        return [...ctx.getImageData(x, y, 1, 1).data].slice(0, 3);
-      },
-      { b64: png.toString("base64"), x, y },
-    );
-  };
+  const { pixel } = await createPixelReader(context);
 
   const openArticle = async (reducedMotion) => {
     const page = await context.newPage();
     await page.emulateMedia({ reducedMotion });
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
-    await page.goto("http://localhost:5196/");
-    const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ url: "http://localhost:5196/*" })).pop()?.id);
+    await page.goto(url("/"));
+    const tabId = await tabIdOf(sw, `${origin}/*`);
     await page.bringToFront();
     return { page, tabId, errors };
   };
@@ -384,9 +341,4 @@ try {
     await send({ type: "RESTORE", tabId });
     await page.close();
   }
-} finally {
-  await context.close();
-  server.close();
-  console.log(failed ? `\n${failed} 件失敗` : "\nすべて成功");
-  process.exitCode = failed ? 1 : 0;
-}
+});
