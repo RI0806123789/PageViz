@@ -161,6 +161,26 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
     check(`${url} は UNSUPPORTED_PAGE`, unsupported.status === "error" && unsupported.code === "UNSUPPORTED_PAGE", JSON.stringify(unsupported));
   }
 
+  // ---------- I. 不正なメッセージの拒否（送信元・形の検証）----------
+  // 形の不正な依頼（tabId が整数でない・負・欠落、知らない type）は、応答せず、状態も作らない（job:undefined などの汚染がない）。
+  const keysBefore = await sw.evaluate(async () => Object.keys(await chrome.storage.session.get(null)).sort());
+  const rejected = [];
+  for (const bad of [
+    { type: "START", tabId: "1" },
+    { type: "START", tabId: -1 },
+    { type: "START", tabId: 1.5 },
+    { type: "CANCEL" },
+    { type: "GET_STATE", tabId: null },
+    { type: "NO_SUCH_TYPE", tabId: tabId },
+    null,
+  ]) {
+    rejected.push(await send(bad));
+  }
+  check("形の不正な依頼には、応答しない", rejected.every((r) => r === undefined), JSON.stringify(rejected));
+  const keysAfter = await sw.evaluate(async () => Object.keys(await chrome.storage.session.get(null)).sort());
+  check("形の不正な依頼で、処理状態（job:…）が作られない・汚されない", JSON.stringify(keysAfter) === JSON.stringify(keysBefore), `${keysBefore} → ${keysAfter}`);
+  check("正しい依頼は、これまでどおり受け付ける（GET_STATE）", (await jobState(tabId)).status === "idle");
+
   // ---------- G. フレームを禁じる CSP のページ ----------
   const cspPage = await context.newPage();
   await cspPage.goto(url("/csp"));

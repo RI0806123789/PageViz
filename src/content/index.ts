@@ -1,6 +1,7 @@
 // コンテンツスクリプト。サービスワーカーが chrome.scripting.executeScript で注入する。
 // 何度注入されても、リスナーは一度しか登録しない。
 import type { ContentEvent, ContentRequest, ContentResponse } from "../shared/messages";
+import { isTrustedBackgroundSender, parseContentRequest } from "../shared/messageGuard";
 import { extractPage } from "./extract";
 import { endStream, hideOverlay, isOverlayShown, pushStreamChunk, showOverlay, startStreamOverlay } from "./overlay";
 
@@ -43,8 +44,16 @@ async function handle(request: ContentRequest): Promise<ContentResponse> {
 if (!window.__pagevizLoaded) {
   window.__pagevizLoaded = true;
 
-  chrome.runtime.onMessage.addListener((message: ContentRequest, _sender, sendResponse) => {
-    handle(message)
+  // 受け取る依頼は、同じ拡張機能のサービスワーカーから、正しい形のものだけ（src/shared/messageGuard.ts）。
+  // それ以外は、無視する（ページを操作せず、応答もしない）。
+  chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
+    if (!isTrustedBackgroundSender(sender, chrome.runtime.id)) return false;
+    const request = parseContentRequest(message);
+    if (!request) {
+      sendResponse({ ok: false, message: "不正な依頼を受け取りました。" } satisfies ContentResponse);
+      return false;
+    }
+    handle(request)
       .then(sendResponse)
       .catch((error: unknown) => {
         const text = error instanceof Error ? error.message : String(error);

@@ -1,5 +1,11 @@
 // サービスワーカー。全体の処理を制御し、Gemini API との通信を担当する。
 import type { BackgroundRequest, ContentEvent, JobState } from "../shared/messages";
+import {
+  isExtensionPageSender,
+  isTopFrameContentSender,
+  parseBackgroundRequest,
+  parseContentEvent,
+} from "../shared/messageGuard";
 import { getJobState } from "../shared/storage";
 import { seedDevApiKey } from "./dev-key";
 import {
@@ -24,30 +30,40 @@ function respond(promise: Promise<JobState>, sendResponse: (state: JobState) => 
   return true;
 }
 
-chrome.runtime.onMessage.addListener(
-  (message: BackgroundRequest | ContentEvent, sender, sendResponse) => {
-    switch (message.type) {
-      case "START":
-        return respond(startJob(message.tabId), sendResponse);
-      case "RESTORE":
-        return respond(restoreJob(message.tabId), sendResponse);
-      case "CANCEL":
-        return respond(cancelJob(message.tabId), sendResponse);
-      case "GET_STATE":
-        return respond(getJobState(message.tabId), sendResponse);
-      case "OVERLAY_CLOSED": {
-        // ユーザーがページ上の「元の表示に戻す」ボタンで閉じた場合。
-        // 生成の途中から表示（逐次）していたときは、続きを送らず、通信も打ち切る。
-        // すでに新しい処理が始まっている場合は、その状態を壊さない。
-        const tabId = sender.tab?.id;
-        if (tabId !== undefined) {
-          void handleOverlayClosed(tabId, message.streamId).catch(() => undefined);
-        }
-        return false;
+// 受け取るメッセージは、送信元と形を確かめてから使う（src/shared/messageGuard.ts）。確かめられないものは、無視する。
+//  - START / RESTORE / CANCEL / GET_STATE: 同じ拡張機能のページ（ポップアップ・設定画面）から。tabId は 0 以上の整数
+//  - OVERLAY_CLOSED: 同じ拡張機能のコンテンツスクリプトが、タブの最上位のフレームから
+// （任意の tabId で、API キーを使った処理を始められたり、不正な値で状態を汚されたりしないように）
+chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
+  const extensionOrigin = chrome.runtime.getURL("");
+
+  if (isExtensionPageSender(sender, chrome.runtime.id, extensionOrigin)) {
+    const request: BackgroundRequest | null = parseBackgroundRequest(message);
+    if (request) {
+      switch (request.type) {
+        case "START":
+          return respond(startJob(request.tabId), sendResponse);
+        case "RESTORE":
+          return respond(restoreJob(request.tabId), sendResponse);
+        case "CANCEL":
+          return respond(cancelJob(request.tabId), sendResponse);
+        case "GET_STATE":
+          return respond(getJobState(request.tabId), sendResponse);
       }
     }
-  },
-);
+  }
+
+  if (isTopFrameContentSender(sender, chrome.runtime.id, extensionOrigin)) {
+    // ユーザーがページ上の「元の表示に戻す」ボタンで閉じた場合。
+    // 生成の途中から表示（逐次）していたときは、続きを送らず、通信も打ち切る。
+    // すでに新しい処理が始まっている場合は、その状態を壊さない。
+    const event: ContentEvent | null = parseContentEvent(message);
+    if (event) {
+      void handleOverlayClosed(sender.tab.id, event.streamId).catch(() => undefined);
+    }
+  }
+  return false; // 受け付けないメッセージには、応答しない
+});
 
 // タブが閉じられた、またはページが移動した（SPA の URL 変化を含む）ら、そのタブの処理状態を捨てる。
 // 実行中の処理も打ち切る（残すと、新しいページでの開始が妨げられ、閉じたタブの孤立状態が残る）。
