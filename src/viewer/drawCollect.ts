@@ -9,6 +9,7 @@
 //  - 文章のブロック: 子に別の単位になるもの（ブロック・図・表・画像）を持たない要素。背景・罫線のある入れ物は、先に現れる
 import { type BarDirection, type Box, type StepKind, findBars } from "./drawPlan";
 import {
+  attributeOf,
   childrenOf,
   hasInlineStyle,
   localNameOf,
@@ -44,7 +45,9 @@ const SKIP_TAGS = new Set(["script", "style", "template", "noscript", "br", "hea
 const MEDIA_TAGS = new Set(["img", "canvas", "video", "picture", "iframe"]);
 // SVG の中で、描画されない（定義だけの）コンテナ
 const SVG_NON_RENDER = new Set(["defs", "marker", "clippath", "mask", "pattern", "symbol", "lineargradient", "radialgradient", "filter"]);
-const SVG_SHAPES = "path,line,polyline,polygon,circle,ellipse,rect,text,image";
+const SVG_SHAPES = "path,line,polyline,polygon,circle,ellipse,rect,text,image,use,foreignObject";
+// <li> の中にこれらがあるときだけ中身を個別にたどり、それ以外（.viz-steps > li 等のブロック見出しつき項目）は <li> 単位にまとめる
+const LIST_NESTED_SELECTOR = "ul,ol,svg,table,img,canvas,video,picture,iframe";
 
 const ZERO_BOX: Box = { x: 0, y: 0, width: 0, height: 0 };
 
@@ -85,10 +88,21 @@ function svgSteps(svg: Element, ctx: CollectContext): Step[] {
       const direction = bars.get(el);
       return { el, kind: direction === "up" ? "grow-y" : direction === "right" ? "grow-x" : "pop" };
     }
-    if (tag === "text" || tag === "image") return { el, kind: "pop" };
+    if (tag === "text" || tag === "image" || tag === "use" || tag === "foreignobject") return { el, kind: "pop" };
+    // pathLength 属性を持つ図形は、getTotalLength() と長さの単位系が異なる（ドーナツグラフ等）ため、現れるだけにする。
+    if (attributeOf(el, "pathLength") !== null) return { el, kind: "pop" };
 
     // 線だけで描かれた図形（塗りなし）は、線が引かれるように見せる。塗りのあるものは、現れる。
     const style = ctx.computed(el);
+    // ドーナツグラフなどの部分円弧（circle / ellipse に stroke-dasharray や stroke-dashoffset があるもの）は、
+    // 全周長で上書きすると一旦 100% の円まで伸びて縮んでしまうため、現れるだけにする。
+    if (tag === "circle" || tag === "ellipse") {
+      const dash = style.strokeDasharray;
+      const hasDash = (dash !== "" && dash !== "none") || attributeOf(el, "stroke-dasharray") !== null;
+      const hasOffset =
+        (parseFloat(style.strokeDashoffset) || 0) !== 0 || attributeOf(el, "stroke-dashoffset") !== null;
+      if (hasDash || hasOffset) return { el, kind: "pop" };
+    }
     const stroked = style.stroke !== "none" && parseFloat(style.strokeWidth) > 0;
     if (stroked && style.fill === "none" && isGeometry(el) && hasInlineStyle(el)) {
       try {
@@ -147,9 +161,16 @@ export function collect(el: Element, ctx: CollectContext): void {
   }
   if (tag === "table") {
     if (already) return;
+    const tableStyle = ctx.computed(el);
+    if (tableStyle.display === "none") return;
     const table = el as HTMLTableElement;
     const rows: Element[] = [...(table.caption ? [table.caption] : []), ...Array.from(table.rows)];
-    ctx.addUnit(el, rows.map((row): Step => ({ el: row, kind: "pop" })));
+    // 背景・枠線のある表（部品集の table { background: var(--surface) } を含む）は、未開始時に面が露出しないよう表自身も先頭に入れる。
+    const steps: Step[] = [
+      ...(hasBox(tableStyle) ? [{ el, kind: "pop" as const }] : []),
+      ...rows.map((row): Step => ({ el: row, kind: "pop" })),
+    ];
+    ctx.addUnit(el, steps);
     return;
   }
   if (MEDIA_TAGS.has(tag)) {
@@ -159,6 +180,18 @@ export function collect(el: Element, ctx: CollectContext): void {
 
   const style = ctx.computed(el);
   if (style.display === "none") return;
+
+  if (tag === "li") {
+    const hasMeaningfulContent = textOf(el).trim() !== "" || hasBox(style);
+    if (queryAllOf(el, LIST_NESTED_SELECTOR).length === 0) {
+      // .viz-steps > li（<b> が display:block）や .viz-checklist > li は、番号丸・縦線・本文が先に露出しないよう <li> 単位で出す。
+      if (!already && hasMeaningfulContent) ctx.addUnit(el, [{ el, kind: "pop" }]);
+      return;
+    }
+    if (!already && hasMeaningfulContent) ctx.addUnit(el, [{ el, kind: "pop" }]);
+    collectChildren(el, ctx);
+    return;
+  }
 
   if (!hasBlockChild(el, ctx)) {
     // 文章のブロック（または、中身のない箱）。文字か、背景・罫線があるものだけを対象にする。

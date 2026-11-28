@@ -9,6 +9,12 @@ const OUT = os.tmpdir(); // スクリーンショットの出力先（デバッ�
 // このスイートは、設定画面・ポップアップだけを調べ、タブを URL で探して START を送ることがない。
 // そのため、マニフェストを書き換えず、本番どおりの権限（dist/ のまま）で読み込む。
 await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, height: 520 } } }, async ({ context, sw, id, check: ok }) => {
+  // 開発用ビルド（build:dev）の dist/ でも「未同意・キー未設定」から検証できるよう、onInstalled の初期化後にストレージを空にする。
+  await sw.evaluate(async () => {
+    await new Promise((r) => setTimeout(r, 50));
+    await chrome.storage.local.clear();
+    await chrome.storage.session.clear();
+  });
 
   // ---- ポップアップ（未同意・キー未設定の初期状態）----
   const popup = await context.newPage();

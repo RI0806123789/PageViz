@@ -30,17 +30,17 @@ describe("部品集の CSS: 色", () => {
     }
   });
 
-  it.each(ARTIFACT_COLOR_ROLES)("tone のクラス viz-%s が、その役割の色になる", (role) => {
+  it.each(ARTIFACT_COLOR_ROLES)("tone のクラス viz-%s が、その役割の色になる（SVG の text と tspan の両方）", (role) => {
     expect(KIT_CSS).toContain(`.viz-${role}{color:var(--${role})}`);
     expect(KIT_CSS).toContain(`.viz-node.viz-${role}{stroke:var(--${role})`);
     expect(KIT_CSS).toContain(`.viz-bar.viz-${role}{fill:var(--${role})}`);
-    expect(KIT_CSS).toContain(`text.viz-${role}{fill:var(--${role})}`);
+    expect(KIT_CSS).toContain(`:is(text,tspan).viz-${role}{fill:var(--${role})}`);
   });
 
-  it("色の上に置く文字（手順の番号・チェック・viz-on-color）は var(--bg)（パレットの色と bg のコントラスト比は 4.5 以上）", () => {
+  it("色の上に置く文字（手順の番号・チェック・viz-on-color）は var(--bg)（text と tspan の両方に効く）", () => {
     expect(KIT_CSS).toMatch(/\.viz-steps>li::before\{[^}]*background:var\(--primary\);color:var\(--bg\)/);
     expect(KIT_CSS).toMatch(/\.viz-checklist>li::before\{[^}]*background:var\(--positive\);color:var\(--bg\)/);
-    expect(KIT_CSS).toContain("text.viz-on-color{fill:var(--bg)}");
+    expect(KIT_CSS).toContain(":is(text,tspan).viz-on-color{fill:var(--bg)}");
   });
 
   it("長所と短所は、色だけでなく ✓・✕ の記号でも区別する", () => {

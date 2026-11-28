@@ -8,19 +8,57 @@
 //
 // 単位を 1 つも切り出せなかった（<section> がない・閉じない）ときは、呼び出し側が一括の表示に戻す。
 //
-// モデルが、全体をコードフェンスで囲んで返す場合の先頭・末尾の取り除きは、codeFence.ts の定義を使う。
+// 字句の扱い（正規表現だけでは、コメントや文字列の中の "<section>"・属性値の中の ">" で深さを誤る）:
+// 1 文字ずつ進む状態機械で、HTML コメント（<!-- ... -->）・rawtext 要素（<style> / <script> 等）・
+// タグ内の引用符文字列（"..." / '...'）・自己終了（<section ... />）を見分ける。各文字を 1 回だけ読む線形時間。
 import { CLOSING_FENCE, OPENING_FENCE } from "./codeFence";
 
-// <section ...> と </section>。<sectionX> などに誤一致しないよう、名前の直後は空白か > か / に限る。
-const SECTION_TAG = /<(\/?)section(?=[\s>/])[^>]*>/gi;
+// 中身の文字列を HTML タグとして解釈しない要素（対応する終了タグが現れるまで飛ばす）
+const RAWTEXT_TAGS = new Set(["style", "script", "textarea", "title", "xmp"]);
+
+type LexerState =
+  | "data"
+  | "tag-open"
+  | "end-tag-open"
+  | "tag-name"
+  | "before-attr"
+  | "attr-double"
+  | "attr-single"
+  | "self-closing"
+  | "markup-dec"
+  | "bogus-comment"
+  | "comment-start-dash"
+  | "comment-start"
+  | "comment-start-end"
+  | "comment"
+  | "comment-end-dash"
+  | "comment-end"
+  | "comment-end-bang"
+  | "rawtext"
+  | "rawtext-lt"
+  | "rawtext-end-open"
+  | "rawtext-end-rest";
+
+function isAsciiAlpha(code: number): boolean {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+}
+
+function isTagSpace(ch: string): boolean {
+  return ch === " " || ch === "\n" || ch === "\r" || ch === "\t" || ch === "\f";
+}
 
 export class SectionSplitter {
   private buffer = "";
-  /** buffer の中で、タグの走査が終わった位置（途中で切れたタグを、次の追加で、改めて読む） */
+  /** buffer の中で、字句の走査が終わった位置（各文字を 1 回だけ読む） */
   private scanned = 0;
   /** 今、いくつの <section> の中にいるか */
   private depth = 0;
   private fenceChecked = false;
+  private state: LexerState = "data";
+  private isClosingTag = false;
+  private tagName = "";
+  private rawEndTag = "";
+  private rawCandidate = "";
   /** これまでに切り出した単位の数 */
   emitted = 0;
 
@@ -31,21 +69,230 @@ export class SectionSplitter {
 
     const units: string[] = [];
     let cut = 0; // buffer の先頭から、すでに切り出した位置
-    SECTION_TAG.lastIndex = this.scanned;
-    for (let match = SECTION_TAG.exec(this.buffer); match; match = SECTION_TAG.exec(this.buffer)) {
-      this.scanned = SECTION_TAG.lastIndex;
-      if (match[1] === "") {
-        this.depth += 1;
-      } else if (this.depth > 0) {
-        this.depth -= 1; // 対応する開きのない </section> は、数えない
-        if (this.depth === 0) {
-          units.push(this.buffer.slice(cut, this.scanned));
-          cut = this.scanned;
+    const buf = this.buffer;
+    const len = buf.length;
+
+    const completeTag = (endIndex: number, selfClosing: boolean): void => {
+      const name = this.tagName;
+      if (this.isClosingTag) {
+        this.state = "data";
+        if (name === "section" && this.depth > 0) {
+          this.depth -= 1; // 対応する開きのない </section> は、数えない
+          if (this.depth === 0) {
+            units.push(buf.slice(cut, endIndex));
+            cut = endIndex;
+          }
         }
+        return;
+      }
+      // 自己終了（<section/> 等）は閉じタグが来ないため、深さを増やさない。
+      if (name === "section" && !selfClosing) {
+        this.depth += 1;
+      }
+      if (!selfClosing && RAWTEXT_TAGS.has(name)) {
+        this.rawEndTag = name;
+        this.state = "rawtext";
+      } else {
+        this.state = "data";
+      }
+    };
+
+    for (let i = this.scanned; i < len; i += 1) {
+      const ch = buf[i]!;
+      switch (this.state) {
+        case "data":
+          if (ch === "<") this.state = "tag-open";
+          break;
+
+        case "tag-open":
+          if (ch === "!") {
+            this.state = "markup-dec";
+          } else if (ch === "?") {
+            this.state = "bogus-comment";
+          } else if (ch === "/") {
+            this.state = "end-tag-open";
+          } else if (isAsciiAlpha(ch.charCodeAt(0))) {
+            this.isClosingTag = false;
+            this.tagName = ch.toLowerCase();
+            this.state = "tag-name";
+          } else if (ch !== "<") {
+            this.state = "data";
+          }
+          break;
+
+        case "end-tag-open":
+          if (isAsciiAlpha(ch.charCodeAt(0))) {
+            this.isClosingTag = true;
+            this.tagName = ch.toLowerCase();
+            this.state = "tag-name";
+          } else if (ch === ">") {
+            this.state = "data";
+          } else if (ch === "<") {
+            this.state = "tag-open";
+          } else {
+            this.state = "bogus-comment";
+          }
+          break;
+
+        case "tag-name":
+          if (isTagSpace(ch)) {
+            this.state = "before-attr";
+          } else if (ch === "/") {
+            this.state = "self-closing";
+          } else if (ch === ">") {
+            completeTag(i + 1, false);
+          } else if (this.tagName.length < 16) {
+            this.tagName += ch.toLowerCase();
+          }
+          break;
+
+        case "before-attr":
+          if (ch === '"') {
+            this.state = "attr-double";
+          } else if (ch === "'") {
+            this.state = "attr-single";
+          } else if (ch === "/") {
+            this.state = "self-closing";
+          } else if (ch === ">") {
+            completeTag(i + 1, false);
+          }
+          break;
+
+        case "attr-double":
+          if (ch === '"') this.state = "before-attr";
+          break;
+
+        case "attr-single":
+          if (ch === "'") this.state = "before-attr";
+          break;
+
+        case "self-closing":
+          if (ch === ">") {
+            completeTag(i + 1, true);
+          } else if (ch === '"') {
+            this.state = "attr-double";
+          } else if (ch === "'") {
+            this.state = "attr-single";
+          } else if (ch !== "/") {
+            this.state = "before-attr";
+          }
+          break;
+
+        case "markup-dec":
+          if (ch === "-") {
+            this.state = "comment-start-dash";
+          } else if (ch === ">") {
+            this.state = "data";
+          } else {
+            this.state = "bogus-comment";
+          }
+          break;
+
+        case "bogus-comment":
+          if (ch === ">") this.state = "data";
+          break;
+
+        case "comment-start-dash":
+          if (ch === "-") {
+            this.state = "comment-start";
+          } else if (ch === ">") {
+            this.state = "data";
+          } else {
+            this.state = "bogus-comment";
+          }
+          break;
+
+        case "comment-start":
+          if (ch === "-") {
+            this.state = "comment-start-end";
+          } else if (ch === ">") {
+            this.state = "data";
+          } else {
+            this.state = "comment";
+          }
+          break;
+
+        case "comment-start-end":
+          if (ch === "-") {
+            this.state = "comment-end";
+          } else if (ch === ">") {
+            this.state = "data";
+          } else {
+            this.state = "comment";
+          }
+          break;
+
+        case "comment":
+          if (ch === "-") this.state = "comment-end-dash";
+          break;
+
+        case "comment-end-dash":
+          if (ch === "-") this.state = "comment-end";
+          else this.state = "comment";
+          break;
+
+        case "comment-end":
+          if (ch === ">") {
+            this.state = "data";
+          } else if (ch === "!") {
+            this.state = "comment-end-bang";
+          } else if (ch !== "-") {
+            this.state = "comment";
+          }
+          break;
+
+        case "comment-end-bang":
+          if (ch === "-") {
+            this.state = "comment-end-dash";
+          } else if (ch === ">") {
+            this.state = "data";
+          } else {
+            this.state = "comment";
+          }
+          break;
+
+        case "rawtext":
+          if (ch === "<") this.state = "rawtext-lt";
+          break;
+
+        case "rawtext-lt":
+          if (ch === "/") {
+            this.rawCandidate = "";
+            this.state = "rawtext-end-open";
+          } else if (ch !== "<") {
+            this.state = "rawtext";
+          }
+          break;
+
+        case "rawtext-end-open":
+          if (isAsciiAlpha(ch.charCodeAt(0))) {
+            this.rawCandidate += ch.toLowerCase();
+            if (!this.rawEndTag.startsWith(this.rawCandidate)) {
+              this.state = "rawtext";
+            }
+          } else if (this.rawCandidate === this.rawEndTag && ch === ">") {
+            this.state = "data";
+          } else if (this.rawCandidate === this.rawEndTag && (isTagSpace(ch) || ch === "/")) {
+            this.state = "rawtext-end-rest";
+          } else if (ch === "<") {
+            this.state = "rawtext-lt";
+          } else {
+            this.state = "rawtext";
+          }
+          break;
+
+        case "rawtext-end-rest":
+          if (ch === ">") {
+            this.state = "data";
+          } else if (ch === "<") {
+            this.state = "rawtext-lt";
+          }
+          break;
       }
     }
-    this.buffer = this.buffer.slice(cut);
-    this.scanned -= cut;
+
+    this.scanned = len - cut;
+    if (cut > 0) this.buffer = buf.slice(cut);
     this.emitted += units.length;
     return units;
   }
@@ -65,7 +312,7 @@ export class SectionSplitter {
     const text = this.buffer.trimStart();
     if (!final) {
       if (text.length < 3) return false;
-      if (text.startsWith("```") && !/\r?\n/.test(text)) return false; // フェンスの行が、まだ終わっていない
+      if (/^`{3,}/.test(text) && !/\r?\n/.test(text)) return false; // フェンスの行が、まだ終わっていない
     }
     this.buffer = text.replace(OPENING_FENCE, "");
     this.scanned = 0;

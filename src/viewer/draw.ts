@@ -82,6 +82,7 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
   let settled = false;
   let ended = !streaming; // これ以上、追記されない（一括の表示では、最初から true）
   let playStart = 0;
+  let endOrigin = 0; // 追記が終わった時点の playStart からの経過時間（endTimer と期限判定をそろえる）
   let cursor = 0;
   let observer: IntersectionObserver | null = null;
   let waitTimer: number | undefined;
@@ -156,6 +157,15 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
 
   function onAnimationEnd(event: Event): void {
     guarded(() => {
+      // 擬似要素のアニメーションや、生成物独自の CSS アニメーション（pv-* 以外）で早期解除しない。
+      if ("pseudoElement" in event && (event as AnimationEvent).pseudoElement !== "") return;
+      if (
+        "animationName" in event &&
+        typeof (event as AnimationEvent).animationName === "string" &&
+        !(event as AnimationEvent).animationName.startsWith("pv-")
+      ) {
+        return;
+      }
       const target = event.target;
       if (target instanceof Element && hasClass(target, "pv-on")) release(target);
     });
@@ -165,14 +175,19 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
 
   function startUnit(unit: Unit): void {
     const now = view.performance.now() - playStart;
-    const schedule = scheduleUnit(unit.steps.length, now, cursor, streaming ? "stream" : "page");
+    // 逐次の表示でも、追記が終わった（ended）後は endTimer が動き始めるため、
+    // 完了時点（endOrigin）からの経過時間で DRAW_TOTAL_MAX_MS を判定して endTimer による途中切断を防ぐ。
+    const schedule = ended
+      ? scheduleUnit(unit.steps.length, now - endOrigin, cursor - endOrigin, "page")
+      : scheduleUnit(unit.steps.length, now, cursor, "stream");
     if (schedule.start === null) {
       // 期限を過ぎた分は、アニメーションせず、すぐ完成形にする。
       unit.steps.forEach((step) => release(step.el));
       return;
     }
-    cursor = schedule.next;
-    const wait = Math.max(0, schedule.start - now);
+    const start = ended ? schedule.start + endOrigin : schedule.start;
+    cursor = ended ? schedule.next + endOrigin : schedule.next;
+    const wait = Math.max(0, start - now);
     unit.steps.forEach((step, i) => startStep(step.el, Math.round(wait + i * schedule.gap)));
   }
 
@@ -213,7 +228,10 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
       played = true;
       view.clearTimeout(waitTimer);
       playStart = view.performance.now();
-      if (ended) armEndTimer();
+      if (ended) {
+        endOrigin = 0;
+        armEndTimer();
+      }
       observePending();
     });
   }
@@ -230,7 +248,10 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
     guarded(() => {
       if (settled || ended) return;
       ended = true;
-      if (played) armEndTimer();
+      if (played) {
+        endOrigin = view.performance.now() - playStart;
+        armEndTimer();
+      }
       if (live.size === 0) settle();
     });
   }

@@ -431,10 +431,11 @@ function connectViewer(frame: HTMLIFrameElement, token: string, signal: AbortSig
   frame.addEventListener(
     "load",
     () => {
+      if (signal.aborted) return;
       const init: ViewerInitMessage = { type: VIEWER_INIT, token };
       frame.contentWindow?.postMessage(init, "*", [channel.port2]);
     },
-    { once: true },
+    { once: true, signal },
   );
 
   return { port, ready };

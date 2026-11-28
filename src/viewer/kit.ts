@@ -107,8 +107,8 @@ svg.viz-fig{display:block;width:100%;max-width:${FIGURE_WIDTH}px;height:auto;mar
 ${eachTone((t) => `.viz-node.viz-${t}{stroke:var(--${t});stroke-width:2.5}`)}
 ${eachTone((t) => `.viz-bar.viz-${t}{fill:var(--${t})}`)}
 ${eachTone((t) => `.viz-line.viz-${t}{stroke:var(--${t})}`)}
-${eachTone((t) => `text.viz-${t}{fill:var(--${t})}`)}
-text.viz-on-color{fill:var(--bg)}
+${eachTone((t) => `:is(text,tspan).viz-${t}{fill:var(--${t})}`)}
+:is(text,tspan).viz-on-color{fill:var(--bg)}
 `;
 
 export const KIT_CSS = `${UNLAYERED}@layer viz-kit{${BASE}${COMPONENTS}${ICON_RULES}${FIGURE}}`;

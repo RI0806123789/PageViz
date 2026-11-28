@@ -32,9 +32,10 @@ describe("逐次の表示で使う、先頭・末尾の定義", () => {
     expect("<p>```html\n".replace(OPENING_FENCE, "")).toBe("<p>```html\n");
   });
 
-  it("末尾は、直前の改行と、後ろの空白までに一致する", () => {
+  it("末尾は、直前の改行と、閉じフェンス後の補足文までに一致する（生 HTML 内の <pre>```...```</pre> は壊さない）", () => {
     expect("</html>\n```\n".replace(CLOSING_FENCE, "")).toBe("</html>");
     expect("</html>```".replace(CLOSING_FENCE, "")).toBe("</html>");
+    expect("</html>\n```\n以上が図解です。\n補足メモ".replace(CLOSING_FENCE, "")).toBe("</html>");
     expect("<pre>```js\nx\n```</pre>".replace(CLOSING_FENCE, "")).toBe("<pre>```js\nx\n```</pre>");
   });
 });

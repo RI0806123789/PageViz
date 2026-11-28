@@ -49,7 +49,7 @@ describe("文章・入れ物・表・メディア", () => {
     expect(units.map((u) => u.root.localName)).toEqual(["section", "h2", "p"]);
   });
 
-  it("表は、行（と caption）を順に出す単位になる", () => {
+  it("表は、行（と caption）を順に出す単位になる。背景や枠線がある表は、未開始時の露出を防ぐため表自身も先頭に含める", () => {
     document.body.innerHTML = "<table><caption>題</caption><tr><td>a</td></tr><tr><td>b</td></tr></table>";
     const { context, units } = createContext();
 
@@ -58,6 +58,23 @@ describe("文章・入れ物・表・メディア", () => {
     expect(units).toHaveLength(1);
     expect(units[0]!.steps.map((s) => s.el.localName)).toEqual(["caption", "tr", "tr"]);
     expect(kinds(units[0])).toEqual(["pop", "pop", "pop"]);
+
+    document.body.innerHTML =
+      '<table style="background-color: rgb(245, 245, 245)"><tr><td>a</td></tr><tr><td>b</td></tr></table>';
+    const boxed = createContext();
+    collectChildren(document.body, boxed.context);
+    expect(boxed.units[0]!.steps.map((s) => s.el.localName)).toEqual(["table", "tr", "tr"]);
+  });
+
+  it(".viz-steps > li のように中に display:block の <b> があっても、分割せず <li> 単位で出す（番号丸や本文が先に露出しない）", () => {
+    document.body.innerHTML =
+      '<ol class="viz-steps"><li><b style="display:block">手順1</b>説明文1</li><li><b style="display:block">手順2</b>説明文2</li></ol>';
+    const { context, units } = createContext();
+
+    collectChildren(document.body, context);
+
+    expect(units.map((u) => u.root.localName)).toEqual(["li", "li"]);
+    expect(units.every((u) => u.steps.length === 1 && u.steps[0]!.el === u.root)).toBe(true);
   });
 
   it("画像などのメディアは、それ自身が 1 つの単位になる", () => {
@@ -147,6 +164,31 @@ describe("SVG の図", () => {
     collectChildren(document.body, context);
 
     expect(units[0]!.steps.map((s) => s.el.localName)).toEqual(["circle"]);
+  });
+
+  it("ドーナツグラフの部分円弧（circle/ellipse + stroke-dasharray または pathLength）は draw にせず pop にし、use・foreignObject も収集する", () => {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    const donutArc = document.createElementNS(SVG_NS, "circle");
+    donutArc.setAttribute("stroke-dasharray", "226 377");
+    Object.defineProperty(donutArc, "getTotalLength", { value: () => 377 });
+    const pathLenArc = document.createElementNS(SVG_NS, "path");
+    pathLenArc.setAttribute("pathLength", "100");
+    Object.defineProperty(pathLenArc, "getTotalLength", { value: () => 300 });
+    const dashedArrow = document.createElementNS(SVG_NS, "path");
+    Object.defineProperty(dashedArrow, "getTotalLength", { value: () => 80 });
+    const useEl = document.createElementNS(SVG_NS, "use");
+    const foEl = document.createElementNS(SVG_NS, "foreignObject");
+    svg.append(donutArc, pathLenArc, dashedArrow, useEl, foEl);
+    document.body.append(svg);
+
+    const { context, units } = createContext((el) =>
+      el === donutArc || el === dashedArrow || el === pathLenArc
+        ? style({ stroke: "rgb(0, 0, 0)", strokeWidth: "12px", fill: "none", strokeDasharray: "6 4", strokeDashoffset: "0px" })
+        : style({ stroke: "none", strokeWidth: "0px", fill: "none" }),
+    );
+    collectChildren(document.body, context);
+
+    expect(kinds(units[0])).toEqual(["pop", "pop", "draw", "pop", "pop"]);
   });
 });
 
