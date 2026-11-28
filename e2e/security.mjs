@@ -176,4 +176,82 @@ setTimeout(() => document.getElementById("ok").click(), 500);
     await restore(page, tabId);
     await page.close();
   }
+
+  // ---------- D. DOM Clobbering（名前つきの要素による、組み込みのプロパティの覆い隠し） ----------
+  // 生成物が、<img name="write"> や <form><input name="closest"> で、document・フォームの組み込みのプロパティを覆い隠しても、
+  // 逐次の表示が止まらず、描画の隠しが残らず、リンクの移動の阻止が効くこと（src/viewer/natives.ts）。
+  {
+    linked.length = 0;
+    const target = `${origin}/linked/clobber`;
+    const hidden = (names) => names.map((n) => `<input type="hidden" name="${n}">`).join("");
+    // 先頭の <section> に、覆い隠す要素を置く。後ろの <section>・残りは、その後に document.write で追記される。
+    await mockGemini(sw, `<!doctype html><html><head><title>t</title></head><body><main>
+<section id="s1"><h1 id="real1">一つ目</h1>
+${["write", "close", "open", "body", "head", "documentElement", "baseURI", "addEventListener", "removeEventListener", "createElement", "defaultView"].map((n) => `<img name="${n}" alt="">`).join("")}
+<form id="f1">フォームの中の文章${hidden(["style", "classList", "children", "closest", "getAttribute", "localName", "textContent", "nextElementSibling", "querySelectorAll"])}</form>
+<a id="a1" href="${target}"><form id="f2">フォームのリンク${hidden(["closest", "getAttribute"])}</form></a>
+</section>
+<section id="s2"><p id="real2">二つ目</p><svg viewBox="0 0 100 40" width="200"><rect x="5" y="5" width="30" height="30"/><text x="50" y="25">図</text></svg></section>
+<section id="s3"><table><tr><td id="real3">三つ目</td></tr></table></section>
+</main><script>document.title = "script-ran";</script></body></html>`);
+    const { page, tabId } = await open();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const started = await send({ type: "START", tabId });
+    check("D: START は done になる", started.status === "done", JSON.stringify(started));
+    const viewer = await viewerOf(page);
+    check("D: viewer フレームが存在する", !!viewer);
+    if (viewer) {
+      // 検査する側も、覆い隠されない取り出し方を使う（document.documentElement は、<img name="documentElement"> に覆い隠される）。
+      // 描画が終わる（html.pv-armed が外れる）まで待つ。外れなければ、隠れたまま残っている。
+      // 先に、最後の <section> まで届く（その後に、描画が始まる）のを待ってから、外れるのを待つ。
+      await viewer.waitForFunction(() => !!document.getElementById("real3") && document.title === "script-ran", null, { timeout: 15000 }).catch(() => {});
+      const settled = await viewer
+        .waitForFunction(() => !Object.getOwnPropertyDescriptor(Element.prototype, "classList").get.call(Object.getOwnPropertyDescriptor(Document.prototype, "documentElement").get.call(document)).contains("pv-armed"), null, { timeout: 25000 })
+        .then(() => true, () => false);
+      check("D: 覆い隠されても、描画の隠し（html.pv-armed）が外れる", settled);
+      const state = await viewer.evaluate(() => {
+        // 組み込みを使わず、覆い隠されていない関数で調べる
+        const root = Object.getOwnPropertyDescriptor(Document.prototype, "documentElement").get.call(document);
+        const all = Element.prototype.querySelectorAll.call(root, "*");
+        const visible = (id) => {
+          const el = document.getElementById(id);
+          const style = el && getComputedStyle(el);
+          return { exists: !!el, display: style?.display, opacity: style?.opacity, cls: el && Element.prototype.getAttribute.call(el, "class") };
+        };
+        return {
+          sections: ["real1", "real2", "real3"].map(visible),
+          scriptRan: document.title === "script-ran",
+          leftovers: Array.from(all).filter((el) => /\bpv-/.test(Element.prototype.getAttribute.call(el, "class") ?? "")).length,
+          inlineVars: Array.from(all).filter((el) => /--pv-/.test(Element.prototype.getAttribute.call(el, "style") ?? "")).length,
+        };
+      });
+      check("D: 3 つの <section> がすべて追記され、見える（document.write・close・body が覆い隠されていても止まらない）", state.sections.every((s) => s.exists && s.display !== "none" && Number(s.opacity) === 1), JSON.stringify(state.sections));
+      check("D: 最後の <script> も、実行される（追記の終わりまで届いた）", state.scriptRan, JSON.stringify(state));
+      check("D: 描画の後、印のクラス（pv-*）も、インラインの変数（--pv-*）も、残っていない（フォームの style・classList が覆い隠されていても）", state.leftovers === 0 && state.inlineVars === 0, JSON.stringify(state));
+
+      // フォームを押す。フォームは <a> の中にあり、closest・getAttribute が覆い隠されている。
+      // 押す。Playwright の要素の操作（matches など）も、覆い隠されて失敗するので、座標で押す（viewer は、全画面）。
+      const rect = await viewer.evaluate(() => {
+        const r = Element.prototype.getBoundingClientRect.call(document.getElementById("f2"));
+        return { x: r.x + r.width / 2, y: r.y + Math.min(r.height / 2, 10) };
+      });
+      const popup = context.waitForEvent("page", { timeout: 4000 }).then((p) => p, () => null);
+      await page.mouse.click(rect.x, rect.y);
+      const opened = await popup;
+      check("D: <a> の中のフォーム（closest・getAttribute が覆い隠されている）を押しても、リンクの扱いが働き、新しいタブで開く", !!opened, `押した位置: ${JSON.stringify(rect)}`);
+      if (opened) {
+        await opened.waitForLoadState("domcontentloaded").catch(() => {});
+        check("D: 開いたタブの URL は、リンク先", opened.url().startsWith(target), opened.url());
+        await opened.close();
+      }
+      await sleep(400);
+      const alive = await viewer.evaluate(() => !!document.getElementById("real1")).catch(() => false);
+      check("D: viewer は、リンクを押しても、移動せず、残っている（移動の阻止が効いた）", alive && !!findViewerFrame(page));
+    }
+    const typeErrors = errors.filter((message) => /TypeError|not a function|Cannot read|is not iterable/.test(message));
+    check("D: viewer のスクリプトが、覆い隠しによる例外（TypeError）を出さない", typeErrors.length === 0, JSON.stringify(typeErrors));
+    await restore(page, tabId);
+    await page.close();
+  }
 });
