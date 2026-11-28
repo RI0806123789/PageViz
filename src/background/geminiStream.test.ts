@@ -1,7 +1,13 @@
 // generateArtifact の逐次（onUnit）の動作。応答を SSE として少しずつ流し、単位の切り出し・失敗・中止を確かめる。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { JobCancelledError } from "./cancel";
-import { generateArtifact } from "./gemini";
+import { type ArtifactResult, generateArtifact } from "./gemini";
+
+// 逐次の結果（streamed: true）として取り出す。そうでなければ、テストを失敗させる。
+function streamedOf(result: ArtifactResult): Extract<ArtifactResult, { streamed: true }> {
+  if (!result.streamed) throw new Error("逐次の結果のはずが、一括の結果だった");
+  return result;
+}
 
 const options = { apiKey: "test-key", model: "m", page: { title: "題", url: "https://example.com/", text: "本文", truncated: false } };
 
@@ -61,7 +67,7 @@ describe("generateArtifact（逐次）", () => {
     const result = await generateArtifact({ ...options, onUnit });
 
     expect(units).toEqual([FIRST, SECOND]);
-    expect(result).toEqual({ streamed: true, tail: TAIL, truncated: false, html: "" });
+    expect(result).toEqual({ streamed: true, tail: TAIL, truncated: false });
   });
 
   it("単位は、その単位が完結した時点で渡す（応答が終わるのを待たない）", async () => {
@@ -85,7 +91,7 @@ describe("generateArtifact（逐次）", () => {
     const result = await pending;
 
     expect(units).toEqual([FIRST, SECOND]);
-    expect(result.tail).toBe(TAIL);
+    expect(streamedOf(result).tail).toBe(TAIL);
   });
 
   it("通信の区切りが、イベントや日本語の文字の途中に来ても、正しく読む（CRLF でも）", async () => {
@@ -97,7 +103,7 @@ describe("generateArtifact（逐次）", () => {
       const result = await generateArtifact({ ...options, onUnit });
 
       expect(units, `区切り ${size} バイト`).toEqual([FIRST, SECOND]);
-      expect(result.tail, `区切り ${size} バイト`).toBe(TAIL);
+      expect(streamedOf(result).tail, `区切り ${size} バイト`).toBe(TAIL);
     }
   });
 
@@ -109,7 +115,7 @@ describe("generateArtifact（逐次）", () => {
     const result = await generateArtifact({ ...options, onUnit });
 
     expect(units).toEqual([FIRST, SECOND]);
-    expect(result.tail).toBe(TAIL);
+    expect(streamedOf(result).tail).toBe(TAIL);
   });
 
   it("onUnit を渡さなければ、逐次にせず、完成した HTML を返す", async () => {
@@ -118,7 +124,7 @@ describe("generateArtifact（逐次）", () => {
 
     const result = await generateArtifact(options);
 
-    expect(result).toEqual({ streamed: false, tail: "", truncated: false, html: DOC });
+    expect(result).toEqual({ streamed: false, html: DOC });
   });
 
   it("<section> がなければ、onUnit を呼ばず、一括の表示のために全体を返す", async () => {
@@ -138,7 +144,7 @@ describe("generateArtifact（逐次）", () => {
     const result = await generateArtifact({ ...options, onUnit });
 
     expect(units).toEqual([FIRST, SECOND]);
-    expect(result.tail).toBe(TAIL);
+    expect(streamedOf(result).tail).toBe(TAIL);
   });
 
   it("MAX_TOKENS で打ち切られても、届いた単位までは活かし、書きかけの残りは捨てる", async () => {
@@ -149,7 +155,7 @@ describe("generateArtifact（逐次）", () => {
     const result = await generateArtifact({ ...options, onUnit });
 
     expect(units).toEqual([FIRST]);
-    expect(result).toEqual({ streamed: true, tail: "", truncated: true, html: "" });
+    expect(result).toEqual({ streamed: true, tail: "", truncated: true });
   });
 
   it("単位が 1 つもないまま MAX_TOKENS なら、従来どおりエラー", async () => {
@@ -303,7 +309,7 @@ describe("generateArtifact（逐次）の待ち時間", () => {
     const result = generateArtifact({ ...options, onUnit, timeouts: limits });
     await vi.advanceTimersByTimeAsync(4_000);
 
-    expect(await result).toEqual({ streamed: true, tail: TAIL, truncated: false, html: "" });
+    expect(await result).toEqual({ streamed: true, tail: TAIL, truncated: false });
     expect(units).toEqual([FIRST, SECOND]);
   });
 
@@ -330,7 +336,7 @@ describe("generateArtifact（逐次）の待ち時間", () => {
     const result = generateArtifact({ ...options, onUnit, timeouts: limits });
     await vi.advanceTimersByTimeAsync(10_500);
 
-    expect(await result).toEqual({ streamed: true, tail: "", truncated: true, html: "" });
+    expect(await result).toEqual({ streamed: true, tail: "", truncated: true });
     expect(units).toEqual([FIRST]);
   });
 

@@ -3,13 +3,15 @@
 // 解除はオーバーレイを取り除くだけなので、元の表示は必ず復元できる。
 // AI が生成した HTML/JS は、拡張機能のサンドボックスページ（viewer.html）の中で
 // 実行する。viewer はページとも拡張機能 API とも切り離され、ネットワークも使えない。
+import { ARTIFACT_PALETTE, CONCEAL_MS, EASE_CURVE, REVEAL_MS } from "../shared/constants";
 import {
   VIEWER_PLAY,
-  VIEWER_READY,
   VIEWER_RENDER,
   VIEWER_STREAM_CHUNK,
   VIEWER_STREAM_END,
   VIEWER_STREAM_START,
+  type ViewerMessage,
+  isViewerReady,
 } from "../shared/messages";
 
 const HOST_ID = "pageviz-root";
@@ -20,9 +22,6 @@ const VIEWER_READY_TIMEOUT_MS = 5_000;
 //       見せ（クリップ）、その縁に光る「筆」を走らせる。
 // 解除: その逆。結果を下から上へ引き戻し、元のページが下から現れる。
 // 緩急は「ぬるっと始まり、ぬるっと止まる」形にする（弾ませない）。
-const REVEAL_MS = 1400;
-const CONCEAL_MS = 1000;
-const EASING = "cubic-bezier(0.45, 0, 0.2, 1)";
 const BRUSH_HEIGHT_PX = 96;
 
 // loading: 結果の到着待ち（隠れている） / revealing: 表示アニメーション中
@@ -112,11 +111,11 @@ const SHADOW_STYLE = `
   :host { all: initial; }
   /* 結果が届くまでは完全に隠し、元のページをそのまま見せる（白い画面を一瞬かぶせない）。 */
   .frame {
-    position: fixed; inset: 0; width: 100vw; height: 100vh; border: 0; background: #fff;
+    position: fixed; inset: 0; width: 100vw; height: 100vh; border: 0; background: ${ARTIFACT_PALETTE.light.bg};
     clip-path: inset(0 0 100% 0);
   }
   /* 図解が背景を指定しない場合の地も、ダークモードでは暗くする（明るい地が透けない）。 */
-  @media (prefers-color-scheme: dark) { .frame { background: #0a0a0a; } }
+  @media (prefers-color-scheme: dark) { .frame { background: ${ARTIFACT_PALETTE.dark.bg}; } }
   .brush {
     position: fixed; top: 0; left: 0; right: 0; height: ${BRUSH_HEIGHT_PX}px;
     pointer-events: none; opacity: 0; z-index: 1;
@@ -139,7 +138,7 @@ const SHADOW_STYLE = `
     letter-spacing: 0.01em;
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18), 0 8px 24px rgba(0, 0, 0, 0.18);
     cursor: pointer;
-    transition: background-color 0.16s cubic-bezier(0.45, 0, 0.2, 1);
+    transition: background-color 0.16s ${EASE_CURVE};
   }
   .close[data-loading="true"] { opacity: 0; pointer-events: none; }
   .close[hidden] { display: none !important; }
@@ -193,7 +192,7 @@ function playReveal(state: OverlayState, animate: boolean): void {
     return;
   }
 
-  const timing: KeyframeAnimationOptions = { duration: REVEAL_MS, easing: EASING, fill: "both" };
+  const timing: KeyframeAnimationOptions = { duration: REVEAL_MS, easing: EASE_CURVE, fill: "both" };
   const wipe = state.frame.animate(wipeFrames(false), timing);
   const brush = state.brush.animate(brushFrames(false), timing);
   state.animations = [wipe, brush];
@@ -208,7 +207,7 @@ function playReveal(state: OverlayState, animate: boolean): void {
   const finish = (): void => {
     if (state.phase !== "revealing") return;
     settle(state);
-    state.frame.contentWindow?.postMessage({ type: VIEWER_PLAY }, "*");
+    postToViewer(state, { type: VIEWER_PLAY });
   };
   wipe.finished.then(finish, finish);
 }
@@ -231,7 +230,7 @@ function playConceal(state: OverlayState): void {
     lead = wipe;
   } else {
     state.animations.forEach((animation) => animation.cancel());
-    const timing: KeyframeAnimationOptions = { duration: CONCEAL_MS, easing: EASING, fill: "both" };
+    const timing: KeyframeAnimationOptions = { duration: CONCEAL_MS, easing: EASE_CURVE, fill: "both" };
     lead = state.frame.animate(wipeFrames(true), timing);
     state.animations = [lead, state.brush.animate(brushFrames(true), timing)];
   }
@@ -293,7 +292,7 @@ function waitForViewer(frame: HTMLIFrameElement, signal: AbortSignal): Promise<v
 
     function onMessage(event: MessageEvent): void {
       if (event.source !== frame.contentWindow) return;
-      if ((event.data as { type?: string } | null)?.type !== VIEWER_READY) return;
+      if (!isViewerReady(event.data)) return;
       cleanup();
       resolve();
     }
@@ -380,17 +379,31 @@ async function mountOverlay(
   return state;
 }
 
-export async function showOverlay(
+// viewer へメッセージを送る。サンドボックスページの origin は不透明なため、targetOrigin は "*" になる。
+function postToViewer(state: OverlayState, message: ViewerMessage): void {
+  state.frame.contentWindow?.postMessage(message, "*");
+}
+
+// オーバーレイを重ね、viewer に最初のメッセージを送って、塗り替えを始める（一括・逐次で共通）。
+// animate: 描画アニメーションを使うか（「視覚効果を減らす」設定では、完成形をすぐ表示する）。
+async function openOverlay(
+  onClosedByUser: (streamId?: string) => void,
+  streamId: string | undefined,
+  firstMessage: (animate: boolean) => ViewerMessage,
+): Promise<void> {
+  const state = await mountOverlay(onClosedByUser, streamId);
+  const animate = canAnimate();
+  postToViewer(state, firstMessage(animate));
+  playReveal(state, animate);
+}
+
+/** 完成した HTML を、1 回で表示する（一括）。 */
+export function showOverlay(
   html: string,
   onClosedByUser: (streamId?: string) => void,
   streamId?: string,
 ): Promise<void> {
-  const state = await mountOverlay(onClosedByUser, streamId);
-  // サンドボックスページの origin は不透明なため、targetOrigin は "*" になる。
-  // animate: 描画アニメーションを使うか（「視覚効果を減らす」設定では、完成形をすぐ表示する）。
-  const animate = canAnimate();
-  state.frame.contentWindow?.postMessage({ type: VIEWER_RENDER, html, animate }, "*");
-  playReveal(state, animate);
+  return openOverlay(onClosedByUser, streamId, (animate) => ({ type: VIEWER_RENDER, html, animate }));
 }
 
 // ---------- 逐次の表示 ----------
@@ -399,15 +412,12 @@ export async function showOverlay(
 // 全面が白いキャンバスのままになるため）。
 
 /** 逐次の表示を始める。html は、先頭から最初の単位の終わりまで。 */
-export async function startStreamOverlay(
+export function startStreamOverlay(
   streamId: string,
   html: string,
   onClosedByUser: (streamId?: string) => void,
 ): Promise<void> {
-  const state = await mountOverlay(onClosedByUser, streamId);
-  const animate = canAnimate();
-  state.frame.contentWindow?.postMessage({ type: VIEWER_STREAM_START, html, animate }, "*");
-  playReveal(state, animate);
+  return openOverlay(onClosedByUser, streamId, (animate) => ({ type: VIEWER_STREAM_START, html, animate }));
 }
 
 // 追記・終了を送れる表示か（同じ処理の、閉じ始めていない表示のとき）。違えば、続きは捨てる。
@@ -421,7 +431,7 @@ function activeStream(streamId: string): OverlayState | null {
 export function pushStreamChunk(streamId: string, html: string): boolean {
   const state = activeStream(streamId);
   if (!state) return false;
-  state.frame.contentWindow?.postMessage({ type: VIEWER_STREAM_CHUNK, html }, "*");
+  postToViewer(state, { type: VIEWER_STREAM_CHUNK, html });
   return true;
 }
 
@@ -430,6 +440,6 @@ export function endStream(streamId: string, html: string, truncated: boolean): b
   const state = activeStream(streamId);
   if (!state) return false;
   state.streamEnded = true;
-  state.frame.contentWindow?.postMessage({ type: VIEWER_STREAM_END, html, truncated }, "*");
+  postToViewer(state, { type: VIEWER_STREAM_END, html, truncated });
   return true;
 }

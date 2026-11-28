@@ -5,24 +5,21 @@
 //
 // 開発ビルド（--dev / --watch）のときだけ、.env の GEMINI_API_KEY を background に埋め込む。
 // 配布用ビルドでは埋め込まず、成果物にキーが混入していたら失敗させる。
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseEnv } from "node:util";
 import { build } from "vite";
 import react from "@vitejs/plugin-react";
+import { envFileArgOf, readGeminiKey, resolveEnvPath } from "./env.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const watch = process.argv.includes("--watch");
 const dev = watch || process.argv.includes("--dev");
 const watchOption = watch ? {} : null;
 
-// .env のファイルだけを読む。OS の環境変数にある同名のキー（他の用途で設定されたもの）は、
-// 意図せず拡張機能に埋め込まないよう、使わない。--env-file=<パス> で読み込み先を変えられる。
-const envFileArg = process.argv.find((arg) => arg.startsWith("--env-file="));
-const envPath = envFileArg ? resolve(envFileArg.slice("--env-file=".length)) : join(root, ".env");
-const fileEnv = existsSync(envPath) ? parseEnv(readFileSync(envPath, "utf8")) : {};
-const devApiKey = (fileEnv.GEMINI_API_KEY ?? "").trim();
+// .env のファイルだけを読む（OS の環境変数の同名のキーは、意図せず拡張機能に埋め込まないよう、使わない）。
+// --env-file=<パス> で読み込み先を変えられる。読み込みは scripts/env.mjs（measure.mjs と共通）。
+const devApiKey = readGeminiKey(resolveEnvPath(root, envFileArgOf(process.argv)));
 // 配布用ビルドの混入検査では、OS 環境変数のキーも対象に含める。
 const keysToKeepOut = [devApiKey, (process.env.GEMINI_API_KEY ?? "").trim()].filter(Boolean);
 

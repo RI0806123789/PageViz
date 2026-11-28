@@ -1,51 +1,20 @@
 // E2E: 生成中の「中止」。Gemini への通信の打ち切り、元のページが無変更であること、
 // そして、中止の後に止まっていた処理が、状態や表示を壊さない（競合しない）ことを検証する。
 // 事前に: npm run build && npx playwright install chromium
-import { chromium } from "playwright";
-import http from "node:http";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const DIST = fileURLToPath(new URL("../dist", import.meta.url));
-const work = fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-cancel-"));
-const EXT = path.join(work, "ext");
-fs.cpSync(DIST, EXT, { recursive: true });
-const manifestPath = path.join(EXT, "manifest.json");
-const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-manifest.host_permissions = ["<all_urls>"]; // activeTab の付与を再現できないため、検証用コピーのみ
-fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+import { seedStorage, sleep, tabIdOf } from "./helpers/shared.mjs";
+import { runSuite } from "./helpers/suite.mjs";
 
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title><style>html,body{margin:0;background:#ffe4b5}</style></head><body>
 <main><h1 id="h">見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
 const MOCK_HTML = `<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#0b3d91}</style></head><body><h1>結果</h1></body></html>`;
 
-const server = http.createServer((_q, res) => {
+const serve = (_q, res) => {
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   res.end(ARTICLE);
-});
-await new Promise((r) => server.listen(5195, r));
-
-let failed = 0;
-const check = (name, ok, detail = "") => {
-  if (!ok) failed += 1;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const context = await chromium.launchPersistentContext(path.join(work, "profile"), {
-  channel: "chromium",
-  headless: true,
-  viewport: { width: 1280, height: 800 },
-  args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
-});
-
-try {
-  let [sw] = context.serviceWorkers();
-  if (!sw) sw = await context.waitForEvent("serviceworker");
-  const id = new URL(sw.url()).host;
-  await sw.evaluate(() => chrome.storage.local.set({ apiKey: "k", consent: { version: 1, acceptedAt: 1 } }));
+await runSuite("cancel", { serve, launch: { viewport: { width: 1280, height: 800 } } }, async ({ context, sw, id, check, url, origin }) => {
+  await seedStorage(sw);
 
   // Gemini API の呼び出しを、サービスワーカー内で差し替える。
   //   hang         : 通信を続け、abort されたら AbortError で拒否する（実際の fetch と同じ）
@@ -79,9 +48,9 @@ try {
 
   const open = async () => {
     const page = await context.newPage();
-    await page.goto("http://localhost:5195/");
+    await page.goto(url("/"));
     await page.bringToFront();
-    const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ url: "http://localhost:5195/*" })).pop()?.id);
+    const tabId = await tabIdOf(sw, `${origin}/*`);
     return { page, tabId };
   };
   const waitForStage = async (tabId, stage, timeoutMs = 5000) => {
@@ -195,7 +164,7 @@ try {
     const started = send({ type: "START", tabId });
     check("[遷移] 生成の段階まで進む", await waitForStage(tabId, "generate"));
 
-    await page.goto("http://localhost:5195/next"); // 通信中にページが移動する
+    await page.goto(url("/next")); // 通信中にページが移動する
     const finished = await Promise.race([started, sleep(3000).then(() => "timeout")]);
     check("[遷移] 実行中だった START は idle で終わる（詰まらない）", finished?.status === "idle", JSON.stringify(finished));
     const c = await counters();
@@ -242,9 +211,4 @@ try {
     check("[SPA 遷移] 別パスへの pushState で状態が idle に戻る", (await send({ type: "GET_STATE", tabId })).status === "idle");
     await page.close();
   }
-} finally {
-  await context.close();
-  server.close();
-  console.log(failed ? `\n${failed} 件失敗` : "\nすべて成功");
-  process.exitCode = failed ? 1 : 0;
-}
+});

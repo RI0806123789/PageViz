@@ -18,15 +18,14 @@ import {
   VIEWER_STREAM_CHUNK,
   VIEWER_STREAM_END,
   VIEWER_STREAM_START,
+  type ViewerReadyMessage,
+  parseViewerMessage,
 } from "../shared/messages";
 import { type Drawing, startDrawing } from "./draw";
-import { prepareDocument } from "./kit";
+import { TRUNCATED_NOTICE, prepareDocument } from "./kit";
 
 let drawing: Drawing | null = null;
 let streaming = false; // 文書を開いたまま、追記を受けている
-
-// 応答が長すぎて、途中で打ち切られたときに、画面の最後に示す。生成物が定義する変数があれば使い、なければ既定の色にする。
-const TRUNCATED_NOTICE = `<p class="pv-notice" role="status" style="max-width:960px;margin:32px auto;padding:12px 16px;border:1px solid var(--border,#9a9a9a);border-radius:8px;background:var(--surface,transparent);color:var(--muted,#666);font:14px/1.6 system-ui,sans-serif;text-align:center">ここで打ち切られました（応答が長すぎるか、生成に時間がかかりすぎたため、続きは表示できません）。</p>`;
 
 // 前の表示の描画が残っていれば、片付ける（タイマーなどを持ち越さない）。
 function discardDrawing(): void {
@@ -43,55 +42,49 @@ function openDocument(html: string): void {
   window.addEventListener("message", onMessage);
 }
 
-interface ViewerMessage {
-  type?: string;
-  html?: unknown;
-  animate?: unknown;
-  truncated?: unknown;
-}
-
 function onMessage(event: MessageEvent): void {
   // 親（コンテンツスクリプトのいるページ）からのメッセージのみ受け付ける。
   if (event.source !== window.parent) return;
-  const data = event.data as ViewerMessage | null;
+  const message = parseViewerMessage(event.data);
+  if (!message) return;
 
-  if (data?.type === VIEWER_PLAY) {
-    drawing?.play();
-    return;
-  }
+  switch (message.type) {
+    case VIEWER_PLAY:
+      drawing?.play();
+      return;
 
-  // 追記は、書きかけの文書があるときだけ。
-  if (data?.type === VIEWER_STREAM_CHUNK && typeof data.html === "string") {
-    if (!streaming) return;
-    document.write(data.html);
-    drawing?.extend();
-    return;
-  }
-  if (data?.type === VIEWER_STREAM_END && typeof data.html === "string") {
-    if (!streaming) return;
-    streaming = false;
-    document.write(data.truncated === true ? `${data.html}${TRUNCATED_NOTICE}` : data.html);
-    document.close();
-    drawing?.extend();
-    drawing?.finish();
-    return;
-  }
+    // 追記は、書きかけの文書があるときだけ。
+    case VIEWER_STREAM_CHUNK:
+      if (!streaming) return;
+      document.write(message.html);
+      drawing?.extend();
+      return;
+    case VIEWER_STREAM_END:
+      if (!streaming) return;
+      streaming = false;
+      document.write(message.truncated ? `${message.html}${TRUNCATED_NOTICE}` : message.html);
+      document.close();
+      drawing?.extend();
+      drawing?.finish();
+      return;
 
-  const isStart = data?.type === VIEWER_STREAM_START;
-  if ((!isStart && data?.type !== VIEWER_RENDER) || typeof data?.html !== "string") return;
-
-  discardDrawing();
-  openDocument(data.html);
-  if (isStart) {
-    // 描画前の状態を作れなかった（失敗・対象なし）ときは、そのまま完成形が見える。
-    streaming = true;
-    if (data.animate === true) drawing = startDrawing(document, { streaming: true });
-  } else {
-    streaming = false;
-    document.close();
-    if (data.animate === true) drawing = startDrawing(document);
+    case VIEWER_STREAM_START:
+    case VIEWER_RENDER: {
+      const isStart = message.type === VIEWER_STREAM_START;
+      discardDrawing();
+      openDocument(message.html);
+      if (isStart) {
+        // 描画前の状態を作れなかった（失敗・対象なし）ときは、そのまま完成形が見える。
+        streaming = true;
+        if (message.animate) drawing = startDrawing(document, { streaming: true });
+      } else {
+        streaming = false;
+        document.close();
+        if (message.animate) drawing = startDrawing(document);
+      }
+    }
   }
 }
 
 window.addEventListener("message", onMessage);
-window.parent.postMessage({ type: VIEWER_READY }, "*");
+window.parent.postMessage({ type: VIEWER_READY } satisfies ViewerReadyMessage, "*");

@@ -64,6 +64,24 @@ export const ARTIFACT_PALETTE = {
 // 限定パレットの色（グレースケール以外）の名前。順は、プロンプトでの説明の順。
 export const ARTIFACT_COLOR_ROLES = ["primary", "accent", "caution", "positive"] as const;
 
+// 図解の寸法。プロンプト（src/background/prompt.ts）・部品集（src/viewer/kit.ts）で同じ値を使うため、ここに置く。
+// - 図（SVG）の viewBox の幅。部品集の svg.viz-fig の最大幅も同じにして、大きな画面で 1:1 に表示する
+//   （図の中の文字が、本文の 16px とそろう）。
+export const FIGURE_WIDTH = 720;
+// - 図解の本文（main）の最大幅。
+export const ARTIFACT_MAX_WIDTH = 960;
+
+// 結果を上から下へ塗り替える時間と、解除（下から上へ引き戻す）の時間（ミリ秒）。
+// ページ上のオーバーレイ（src/content/overlay.ts）が使い、E2E（e2e/animation.mjs ほか）も同じ値を読む。
+export const REVEAL_MS = 1400;
+export const CONCEAL_MS = 1000;
+
+// 切り替え・描画アニメーションの緩急（「ぬるっと始まり、ぬるっと止まる」形。弾ませない）。
+// ページ上のオーバーレイ（src/content/overlay.ts）と、viewer の描画（src/viewer/draw.ts）で同じ値を使う。
+// UI の CSS（src/ui/ui.css の --ease）は、TypeScript の定数を読めないので、同じ値を直書きしている
+// （src/ui/theme.test.ts が、一致していることを確かめる）。
+export const EASE_CURVE = "cubic-bezier(0.45, 0, 0.2, 1)";
+
 // 描画アニメーションの時間（src/viewer/drawPlan.ts と、viewer の保険のタイマーが使う）。
 // 結果は、白いキャンバスを上から下へ塗り替えた後、その中で図・表が順に描かれる。
 // 描画の合図（VIEWER_PLAY）が、この時間までに届かなければ、viewer は自分で完成形を表示する

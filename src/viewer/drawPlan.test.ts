@@ -1,6 +1,37 @@
 import { describe, expect, it } from "vitest";
-import { DRAW_TOTAL_MAX_MS, DRAW_UNIT_MAX_MS } from "../shared/constants";
-import { BLOCK_GAP_MS, STEP_DURATION_MS, STEP_GAP_MS, findBars, scheduleUnit, stepGap } from "./drawPlan";
+import { DRAW_TOTAL_MAX_MS, DRAW_UNIT_MAX_MS, EASE_CURVE } from "../shared/constants";
+import {
+  BLOCK_GAP_MS,
+  SETTLE_MARGIN_MS,
+  STEP_DURATIONS_MS,
+  STEP_DURATION_MS,
+  STEP_GAP_MS,
+  findBars,
+  scheduleUnit,
+  settleDeadlineMs,
+  stepGap,
+} from "./drawPlan";
+import { STYLE } from "./drawStyle";
+
+describe("時間定数の一元化", () => {
+  it("計画上の 1 要素の時間（STEP_DURATION_MS）は、実際の CSS アニメーションの最短と最長の間に収まる", () => {
+    const durations = Object.values(STEP_DURATIONS_MS);
+    expect(STEP_DURATION_MS).toBeGreaterThanOrEqual(Math.min(...durations));
+    expect(STEP_DURATION_MS).toBeLessThanOrEqual(Math.max(...durations));
+  });
+
+  it("実際の CSS（drawStyle.ts の STYLE）は、出方ごとの時間と共有の緩急を、この定義から作っている", () => {
+    for (const [kind, ms] of Object.entries(STEP_DURATIONS_MS)) {
+      expect(STYLE).toContain(`.pv-on.pv-${kind} {`);
+      expect(STYLE).toMatch(new RegExp(`\\.pv-on\\.pv-${kind} \\{[^}]*animation: pv-${kind} ${ms}ms var\\(--pv-ease\\)`));
+    }
+    expect(STYLE).toContain(`--pv-ease: ${EASE_CURVE};`);
+  });
+
+  it("残りを片付ける期限は、描き始めの期限と、1 つの図の長さと、余裕の合計", () => {
+    expect(settleDeadlineMs()).toBe(DRAW_TOTAL_MAX_MS + DRAW_UNIT_MAX_MS + SETTLE_MARGIN_MS);
+  });
+});
 
 describe("stepGap", () => {
   it("要素が 1 つ以下なら間隔は 0", () => {

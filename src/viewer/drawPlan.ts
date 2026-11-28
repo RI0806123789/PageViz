@@ -2,8 +2,33 @@
 // 実際のクラス付与・観測は draw.ts が行う。
 import { DRAW_TOTAL_MAX_MS, DRAW_UNIT_MAX_MS } from "../shared/constants";
 
-// 1 つの要素が出る（線が引かれる・箱が現れる・棒が伸びる）のにかかる時間の目安。
+/** 1 つの要素の出方。pop = 現れる / draw = 線が引かれる / grow-y = 下から伸びる棒 / grow-x = 左から伸びる棒。 */
+export type StepKind = "pop" | "draw" | "grow-y" | "grow-x";
+
+/**
+ * 出方ごとの、実際の CSS アニメーションの時間（ミリ秒）。drawStyle.ts が CSS を作るときに使う（ここが唯一の定義）。
+ * 実際に見て決めた値（弾ませず、線は少しゆっくり）。
+ */
+export const STEP_DURATIONS_MS: Record<StepKind, number> = {
+  pop: 420,
+  draw: 700,
+  "grow-y": 650,
+  "grow-x": 650,
+};
+
+// 1 つの要素が出る（線が引かれる・箱が現れる・棒が伸びる）のにかかる時間の、計画上の目安。
+// 出方ごとの実際の時間（STEP_DURATIONS_MS）の最短と最長の間に収める（drawPlan.test.ts が確かめる）。
 export const STEP_DURATION_MS = 600;
+/**
+ * 期限を過ぎて始めた最後の単位も終わるまでの余裕。残りを片付ける保険のタイマー（settleDeadlineMs）で、
+ * 最後の単位の要素が出終わるのを待つ分。
+ */
+export const SETTLE_MARGIN_MS = 600;
+
+/** 描画の合図（または、逐次の表示の終わり）から、残りを片付けるまでの時間。 */
+export function settleDeadlineMs(): number {
+  return DRAW_TOTAL_MAX_MS + DRAW_UNIT_MAX_MS + SETTLE_MARGIN_MS;
+}
 // 図の中で、隣り合う要素が始まる間隔の上限。要素が多いと、1 つの図の上限に収まるよう詰める。
 export const STEP_GAP_MS = 120;
 // 文章などの 1 ブロックだけの単位で、次の単位が始まるまでの間隔。

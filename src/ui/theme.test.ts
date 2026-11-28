@@ -2,6 +2,7 @@
 // 紛れ込んだら失敗させる（#rrggbb / rgb() / rgba() / hsl() / hsla()）。
 // 対象は PageViz 自身の画面。AI が生成する図解の配色は対象外。
 import { describe, expect, it } from "vitest";
+import { EASE_CURVE } from "../shared/constants";
 
 // ファイルは Vite の ?raw で文字列として読む（Node の型定義を足さずに済む）。
 const SOURCES = import.meta.glob(
@@ -60,7 +61,7 @@ function stripComments(source: string): string {
 function parseHex(hex: string): Rgb | null {
   const h = hex.slice(1);
   if (![3, 4, 6, 8].includes(h.length)) return null;
-  const full = h.length <= 4 ? [...h].map((c) => c + c).join("") : h;
+  const full = h.length <= 4 ? h.split("").map((c) => c + c).join("") : h; // 16 進数の文字だけなので、UTF-16 の単位でよい
   return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)) as Rgb;
 }
 
@@ -197,5 +198,16 @@ describe("グレースケールの配色", () => {
     expect(findChromaticColors("color: white; background: black; border-color: gray;")).toEqual([]);
     // TypeScript の識別子やコメント内の単語は誤検知しない
     expect(findChromaticColors("// red blue\nconst red = '説明文の blue';")).toEqual([]);
+  });
+});
+
+describe("動きの緩急", () => {
+  it("UI の CSS（--ease）は、共有の定数（EASE_CURVE）と同じ曲線。CSS は定数を読めないので、一致をここで確かめる", () => {
+    expect(SOURCES["./ui.css"]).toContain(`--ease: ${EASE_CURVE};`);
+  });
+
+  it("ページ上のオーバーレイは、曲線を直書きせず、共有の定数を使う", () => {
+    expect(SOURCES["../content/overlay.ts"]).not.toMatch(/cubic-bezier\(/);
+    expect(SOURCES["../content/overlay.ts"]).toContain("EASE_CURVE");
   });
 });

@@ -98,16 +98,15 @@ export async function revokeConsent(): Promise<void> {
   await chrome.storage.local.remove(KEY_CONSENT);
 }
 
-export async function getSettings(): Promise<Settings> {
-  const stored = await chrome.storage.local.get(KEY_SETTINGS);
-  const model = extractSavedModel(stored[KEY_SETTINGS]);
-  return { model: model ?? DEFAULT_MODEL };
-}
-
 // 利用者が明示的に選んで保存したモデル。まだ選んでいなければ null（既定値は含めない）。
 export async function getSavedModel(): Promise<string | null> {
   const stored = await chrome.storage.local.get(KEY_SETTINGS);
   return extractSavedModel(stored[KEY_SETTINGS]);
+}
+
+// 実際に使う設定。保存済みのモデルがなければ、既定のモデルにする。
+export async function getSettings(): Promise<Settings> {
+  return { model: (await getSavedModel()) ?? DEFAULT_MODEL };
 }
 
 export async function saveSettings(settings: Settings): Promise<void> {

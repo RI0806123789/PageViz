@@ -12,16 +12,21 @@ export interface ApiErrorInfo {
   message?: string;
 }
 
-interface ErrorBody {
+/**
+ * Google のエラー応答の形。HTTP のエラー応答の本体と、ストリームの途中で返されるエラー（HTTP ステータスは 200 のまま）で共通。
+ * details は想定外の形（配列でない等）がありうるので unknown とし、parseApiError が確かめて読む。
+ */
+export interface ApiErrorBody {
   error?: {
+    code?: number;
     status?: string;
     message?: string;
-    details?: { reason?: string }[];
+    details?: unknown;
   };
 }
 
 export function parseApiError(status: number, body: unknown): ApiErrorInfo {
-  const error = (body as ErrorBody | null | undefined)?.error;
+  const error = (body as ApiErrorBody | null | undefined)?.error;
   // 想定外の形（details が配列でない等）でも、解釈の部品が落ちないようにする。
   // 空文字の reason は飛ばして、後続の有効な reason を優先する。
   const details: unknown[] = Array.isArray(error?.details) ? error.details : [];

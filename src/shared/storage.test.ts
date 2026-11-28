@@ -45,6 +45,16 @@ describe("storage の破損データ耐性と入力検証", () => {
     expect(await hasConsent()).toBe(false);
   });
 
+  it("getSettings は、保存済みのモデルがあればそれ（前後の空白は除く）、なければ既定値。getSavedModel は既定値を含めない", async () => {
+    stubStorage({ settings: { model: "  gemini-test  " } });
+    expect(await getSavedModel()).toBe("gemini-test");
+    expect(await getSettings()).toEqual({ model: "gemini-test" });
+
+    stubStorage({});
+    expect(await getSavedModel()).toBeNull();
+    expect(await getSettings()).toEqual({ model: DEFAULT_MODEL });
+  });
+
   it("storage.session の JobState が破損していても idle にフォールバックし、正常値はそのまま返す", async () => {
     const { sessionData } = stubStorage({}, {
       "job:1": { status: "loading", stage: "invalid-stage", startedAt: 1, stageStartedAt: 1 },
