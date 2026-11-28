@@ -40,7 +40,7 @@
         <mxCell id="p_render" value="エラー表示&lt;br&gt;「ページへの表示に失敗」&lt;br&gt;RENDER_FAILED" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="1285" width="280" height="70" as="geometry" />
         </mxCell>
-        <mxCell id="p_done" value="「図解を表示中」&lt;br&gt;＋「元の表示に戻す」ボタン&lt;br&gt;（打ち切りのときは、末尾に「ここで打ち切られました」）" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="p_done" value="「図解を表示中」&lt;br&gt;＋「元の表示に戻す」ボタン&lt;br&gt;（打ち切りのときは、画面の下に、オーバーレイの通知「ここで打ち切られました」）" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="1400" width="280" height="75" as="geometry" />
         </mxCell>
         <mxCell id="p_restore" value="「元の表示に戻す」を押す" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
@@ -61,7 +61,7 @@
         <mxCell id="s_loading" value="状態を「処理中」に保存【準備】&lt;br&gt;content.js を注入&lt;br&gt;（失敗 → UNSUPPORTED_PAGE）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="400" y="585" width="240" height="70" as="geometry" />
         </mxCell>
-        <mxCell id="s_extract" value="EXTRACT を送信【抽出】&lt;br&gt;抽出結果を受信" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="s_extract" value="EXTRACT を送信【抽出】&lt;br&gt;抽出結果を受信し、タイトル・URL・本文を整形&lt;br&gt;（URL が対象外なら UNSUPPORTED_PAGE）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="400" y="700" width="240" height="80" as="geometry" />
         </mxCell>
         <mxCell id="d4" value="本文あり？&lt;br&gt;（100 字以上）" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="1">
@@ -85,7 +85,7 @@
         <mxCell id="s_restore" value="RESTORE を送信&lt;br&gt;状態を「待機」に戻す" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="400" y="1520" width="240" height="60" as="geometry" />
         </mxCell>
-        <mxCell id="c_extract" value="本文を抽出&lt;br&gt;不要要素（ナビ・広告など）を除去&lt;br&gt;見出し・リスト・表を構造化&lt;br&gt;6 万字で切り詰め" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="c_extract" value="本文を抽出&lt;br&gt;不要要素（ナビ・広告など）と、CSS で見えない文字を除去&lt;br&gt;見出し・リスト・表を構造化&lt;br&gt;6 万字で切り詰め" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="760" y="700" width="260" height="80" as="geometry" />
         </mxCell>
         <mxCell id="c_render" value="オーバーレイを重ねる（iframe: sandbox・no-referrer）&lt;br&gt;shell.html（CSP frame-src）の子フレームで&lt;br&gt;viewer.html が AI 生成の HTML/JS を実行&lt;br&gt;（&amp;lt;head&amp;gt; の直後に、図解の部品集の CSS を注入）&lt;br&gt;接続: トークン（URL の #）＋ MessageChannel&lt;br&gt;VIEWER_INIT／READY／RENDER／STREAM_*／PLAY&lt;br&gt;利用者のクリックしたリンクだけ VIEWER_OPEN_LINK&lt;br&gt;（失敗時はオーバーレイを除去）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
