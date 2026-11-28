@@ -80,9 +80,55 @@ describe("SectionSplitter", () => {
     expect(tail).toBe("<section><p>途中");
   });
 
+  describe("HTML 字句の文脈（コメント・style/script・属性値・自己終了）", () => {
+    it("HTML コメント内の <section> / </section> で深さを誤らず、後続の完結セクションや MAX_TOKENS 時も失わない", () => {
+      const commented = `${HEAD}<!-- <section> コメント内 -->${A}<!-- </section> -->${B}<section><p>途中`;
+      const { units, tail } = run(commented, 5, true);
+      expect(units).toEqual([`${HEAD}<!-- <section> コメント内 -->${A}`, `<!-- </section> -->${B}`]);
+      expect(tail).toBe("");
+    });
+
+    it("<style> や <script> 内の <section> / </section> 文字列で誤分割しない", () => {
+      const withRaw =
+        '<!doctype html><html><head><style>.x::before{content:"<section></section>"}</style></head><body><main>' +
+        `<section><script>const tpl = "</section><section>";</script><p>本物</p></section>${TAIL}`;
+      for (const size of [1, 4, 17]) {
+        const { units, tail } = run(withRaw, size);
+        expect(units, `区切り ${size}`).toHaveLength(1);
+        expect(units[0]).toContain("<p>本物</p></section>");
+        expect(tail).toBe(TAIL);
+      }
+    });
+
+    it("引用符つきの属性値の中にある > や <section> で誤分割しない", () => {
+      const attrDoc =
+        `${HEAD}<section aria-label="A > B" data-note='</section><section>'><div title="<section>">中身</div></section>${B}${TAIL}`;
+      for (const size of [1, 3, 13]) {
+        const { units, tail } = run(attrDoc, size);
+        expect(units, `区切り ${size}`).toEqual([
+          `${HEAD}<section aria-label="A > B" data-note='</section><section>'><div title="<section>">中身</div></section>`,
+          B,
+        ]);
+        expect(tail).toBe(TAIL);
+      }
+    });
+
+    it("自己終了 <section/> は深さを増やさず、属性値に / を含む通常の <section data-p=/a/b> は正しく開く", () => {
+      const selfClose = `${HEAD}<section/><section id="empty" />${A}<section data-p=/a/b><p>次</p></section>${TAIL}`;
+      for (const size of [1, 5, 20]) {
+        const { units, tail } = run(selfClose, size);
+        expect(units, `区切り ${size}`).toEqual([
+          `${HEAD}<section/><section id="empty" />${A}`,
+          "<section data-p=/a/b><p>次</p></section>",
+        ]);
+        expect(tail).toBe(TAIL);
+      }
+    });
+  });
+
   describe("コードフェンス", () => {
-    it("先頭のフェンスは取り除き、末尾のフェンスは、残りから取り除く", () => {
-      const { units, tail } = run("```html\n" + DOC + "\n```", 6);
+    it("先頭のフェンス（```html5 等を含む）は取り除き、末尾のフェンスと補足文も残りから取り除く", () => {
+      const { units, tail } = run("```html5\n" + DOC + "\n```\n以上の図解を生成しました。", 6);
       expect(units).toEqual([HEAD + A, B]);
       expect(tail).toBe(TAIL);
     });

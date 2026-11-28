@@ -165,6 +165,72 @@ describe("generateArtifact（逐次）", () => {
     await expect(generateArtifact({ ...options, onUnit })).rejects.toThrow(/打ち切られ/);
   });
 
+  it.each(["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "SPII", "BLOCKLIST", "OTHER"])(
+    "第 1 セクション送出後でも、異常な finishReason（%s）で停止したら正常完了にせず API_ERROR を投げる",
+    async (reason) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event(FIRST), event("<section><p>途中", reason)])));
+      const { units, onUnit } = collect();
+
+      const error = await rejection(generateArtifact({ ...options, onUnit }));
+
+      expect(units).toEqual([FIRST]);
+      expect(error).toMatchObject({ code: "API_ERROR", message: expect.stringContaining(reason) });
+    },
+  );
+
+  it("第 1 セクション送出後に finishReason なしでストリームが閉じた（クリーン EOF）場合も、正常完了にせず API_ERROR にする", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event(FIRST), event("<section><p>書きかけ")])));
+    const { units, onUnit } = collect();
+
+    const error = await rejection(generateArtifact({ ...options, onUnit }));
+
+    expect(units).toEqual([FIRST]);
+    expect(error).toMatchObject({ code: "API_ERROR", message: expect.stringMatching(/途中で途切れ/) });
+  });
+
+  it("ストリーム末尾に壊れた JSON や未完結の断片が残って EOF になった場合は、握り潰さず API_ERROR にする", async () => {
+    const brokenJsonBody = sseText([event(FIRST)]) + 'data: {"candidates":[{"content":{"parts":[{"text":"途中';
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(brokenJsonBody, { headers: sseHeaders })));
+    const { onUnit } = collect();
+
+    await expect(generateArtifact({ ...options, onUnit })).rejects.toMatchObject({
+      code: "API_ERROR",
+      message: expect.stringMatching(/途中で途切れ/),
+    });
+
+    const brokenLineBody = sseText([event(FIRST, "STOP")]) + "dat";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(brokenLineBody, { headers: sseHeaders })));
+    await expect(generateArtifact({ ...options, onUnit: collect().onUnit })).rejects.toMatchObject({
+      code: "API_ERROR",
+      message: expect.stringMatching(/途中で途切れ/),
+    });
+  });
+
+  it("思考対応モデルの thought: true パートが先頭にあっても画面に流出せず、後続の ```html フェンスも正しく剥がす", async () => {
+    const thoughtEvent = {
+      candidates: [{ content: { parts: [{ text: "<section><p>内部思考</p></section>", thought: true }] } }],
+    };
+    const events = [thoughtEvent, event("```html\n" + FIRST), event(SECOND + TAIL + "\n```", "STOP")];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse(events)));
+    const { units, onUnit } = collect();
+
+    const result = await generateArtifact({ ...options, onUnit });
+
+    expect(units).toEqual([FIRST, SECOND]);
+    expect(result).toEqual({ streamed: true, tail: TAIL, truncated: false });
+  });
+
+  it("末尾が単独 CR（\\r）で終わる SSE や先頭 BOM つきの SSE でも最終イベントを取りこぼさない", async () => {
+    const raw = `\uFEFFdata: ${JSON.stringify(event(FIRST))}\r\rdata: ${JSON.stringify(event(SECOND + TAIL, "STOP"))}\r`;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(raw, { headers: sseHeaders })));
+    const { units, onUnit } = collect();
+
+    const result = await generateArtifact({ ...options, onUnit });
+
+    expect(units).toEqual([FIRST, SECOND]);
+    expect(result).toEqual({ streamed: true, tail: TAIL, truncated: false });
+  });
+
   it("応答の途中で返されたエラー（HTTP 200 のまま）は、原因に合う文章にする", async () => {
     const failure = { error: { code: 429, message: "quota", status: "RESOURCE_EXHAUSTED" } };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event(FIRST), failure])));

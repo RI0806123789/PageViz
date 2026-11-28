@@ -213,8 +213,36 @@ async function forEachChunk(
     const { done, value } = await reader.read();
     if (value && value.length > 0) onData();
     pending += decoder.decode(value, { stream: !done });
-    // 終わりでは、区切りのない最後のイベントも、完結したものとして扱う。
-    const { events, rest } = takeSseEvents(done ? `${pending}\n\n` : pending);
+    if (done) {
+      if (pending.length > limits.pendingChars) {
+        throw new GeminiError("API_ERROR", "Gemini の応答の、1 つの区切りが大きすぎるため、中断しました。別のモデルをお試しください。");
+      }
+      // 終端では、空行・コメント以外の未完結行や、壊れた最終 JSON が残っていれば途中切断として扱う。
+      const normalizedRest = (pending.startsWith("\uFEFF") ? pending.slice(1) : pending)
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n");
+      const hasMeaningfulLine = normalizedRest
+        .split("\n")
+        .some((line) => line.trim() !== "" && !line.startsWith(":"));
+      if (hasMeaningfulLine) {
+        const { events } = takeSseEvents(`${normalizedRest}\n\n`, { flush: true });
+        if (events.length === 0) {
+          throw new GeminiError("API_ERROR", "Gemini の応答が途中で途切れました。ネットワークを確認してください。");
+        }
+        for (const data of events) {
+          let chunk: GeminiResponseBody;
+          try {
+            chunk = JSON.parse(data) as GeminiResponseBody;
+          } catch {
+            throw new GeminiError("API_ERROR", "Gemini の応答が途中で途切れました。ネットワークを確認してください。");
+          }
+          await handle(chunk);
+        }
+      }
+      return;
+    }
+
+    const { events, rest } = takeSseEvents(pending);
     pending = rest;
     // 区切りの空行が届かないまま、大きなデータが続くと、毎回、全体を走査し直すことになる（二乗の時間）。上限で止める。
     if (pending.length > limits.pendingChars) {
@@ -225,11 +253,10 @@ async function forEachChunk(
       try {
         chunk = JSON.parse(data) as GeminiResponseBody;
       } catch {
-        continue; // 解釈できないイベントは、読み飛ばす
+        continue; // 途中の解釈できないイベントは、読み飛ばす
       }
       await handle(chunk);
     }
-    if (done) return;
   }
 }
 
@@ -314,6 +341,9 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     }, onData, sizeLimits);
 
     checkAbnormalFinishReason(finishReason);
+    if (received > 0 && finishReason !== "STOP" && finishReason !== "MAX_TOKENS") {
+      throw new GeminiError("API_ERROR", "Gemini の応答が途中で途切れました。ネットワークを確認してください。");
+    }
     const truncated = finishReason === "MAX_TOKENS";
     if (splitter && splitter.emitted > 0) {
       // 届いた分は、すでに表示している。打ち切られていても、そこまでは活かす。
