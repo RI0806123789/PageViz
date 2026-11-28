@@ -1,6 +1,6 @@
 // E2E: 実際の Chromium に dist を読み込み、Gemini 応答だけを差し替えて、抽出 → 生成 → 上書き表示 → 復元と各エラー経路を検証する。
 // 事前に: npm run build && npx playwright install chromium
-import { consentValue } from "./helpers/shared.mjs";
+import { consentValue, findViewerFrame } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>テスト記事</title></head><body>
@@ -68,7 +68,7 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   check("ページのスクロールが固定された", (await page.evaluate(() => document.documentElement.style.overflow)) === "hidden");
   check("元のページの DOM は無変更", (await page.evaluate(() => document.querySelector("h1")?.textContent)) === "ブログの見出し");
 
-  const viewer = page.frames().find((f) => f.url().startsWith(`chrome-extension://${id}/viewer.html`));
+  const viewer = findViewerFrame(page);
   check("viewer フレームが存在する", !!viewer);
   if (viewer) {
     await viewer.waitForFunction(() => document.body?.dataset.net !== undefined, null, { timeout: 5000 }).catch(() => {});
@@ -76,7 +76,7 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
     check("AI 生成の JS が実行された", (await viewer.evaluate(() => document.getElementById("h")?.dataset.ran)) === "yes");
     check("viewer からの外部ネットワークは遮断", (await viewer.evaluate(() => document.body.dataset.net)) === "blocked",
       String(await viewer.evaluate(() => document.body.dataset.net)));
-    check("<base target=_blank> が挿入された", (await viewer.evaluate(() => document.querySelector("base")?.target)) === "_blank");
+    check("<base> は挿入されない（リンクは、親が仲介して開く）", (await viewer.evaluate(() => document.querySelector("base"))) === null);
     check("<header> を <head> と誤認しない", (await viewer.evaluate(() => document.getElementById("hd")?.tagName)) === "HEADER");
   }
 

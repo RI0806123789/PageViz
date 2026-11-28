@@ -84,9 +84,25 @@ export function isExtractResponse(response: ContentResponse): response is Extrac
 }
 
 // コンテンツスクリプト ⇔ サンドボックス表示ページ（viewer）
-// VIEWER_READY（viewer → 親）→ VIEWER_RENDER（親 → viewer。{ html, animate }）→ VIEWER_PLAY（親 → viewer）。
-// animate が true のとき、viewer は図表を描画前の状態（隠した状態）にして待ち、
-// 上から下への塗り替えが終わった合図（VIEWER_PLAY）で、図表を描いていく。
+//
+// 接続（ホストページに見られない・割り込まれないための手順）:
+//   1. コンテンツスクリプトが、使い捨てのトークンを作り、viewer の URL のフラグメント（#トークン）に入れて、iframe を作る。
+//      iframe は、ホストページの closed Shadow DOM の中にある。ホストページは、フラグメントを読めない
+//      （window.frames[n] で、iframe の WindowProxy までは届くが、cross-origin の location は読めない）。
+//   2. iframe の load の後、コンテンツスクリプトが VIEWER_INIT（{ token }）と MessagePort を、1 回だけ送る。
+//      viewer は、送信元が親で、token が自分の URL のフラグメントと一致し、ポートが添えられているときだけ、受け付ける。
+//      トークンを知らないホストページが、同じ window.postMessage で割り込んでも、無視される。
+//   3. 以後は、すべて、このポートの上でやりとりする（ホストページの window には、何も出ない）。
+//      viewer が、ポートの上で VIEWER_READY を返して、接続の完了を伝える。
+// 表示:
+//   VIEWER_RENDER（親 → viewer。{ html, animate }）→ VIEWER_PLAY（親 → viewer）。
+//   animate が true のとき、viewer は図表を描画前の状態（隠した状態）にして待ち、
+//   上から下への塗り替えが終わった合図（VIEWER_PLAY）で、図表を描いていく。
+// リンク:
+//   viewer は、生成物の中でのページの移動（location・meta refresh・popup）を、すべて取り消す。利用者が、リンクを
+//   自分で押したとき（isTrusted なクリック）だけ、VIEWER_OPEN_LINK（viewer → 親）で URL を伝え、親が、新しいタブで開く。
+export const VIEWER_INIT = "PAGEVIZ_VIEWER_INIT";
+export const VIEWER_OPEN_LINK = "PAGEVIZ_VIEWER_OPEN_LINK";
 export const VIEWER_READY = "PAGEVIZ_VIEWER_READY";
 export const VIEWER_RENDER = "PAGEVIZ_VIEWER_RENDER";
 export const VIEWER_PLAY = "PAGEVIZ_VIEWER_PLAY";
@@ -112,6 +128,47 @@ export type ViewerMessage =
 
 export function isViewerReady(data: unknown): data is ViewerReadyMessage {
   return typeof data === "object" && data !== null && (data as { type?: unknown }).type === VIEWER_READY;
+}
+
+// トークンの長さの範囲。コンテンツスクリプトは、crypto.randomUUID()（36 文字）を使う。
+const MIN_TOKEN_CHARS = 16;
+const MAX_TOKEN_CHARS = 128;
+
+/** 親 → viewer の、接続の合図（1 回だけ。MessagePort を添える）。 */
+export interface ViewerInitMessage {
+  type: typeof VIEWER_INIT;
+  token: string;
+}
+
+export function parseViewerInit(data: unknown): ViewerInitMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, token } = data as Record<string, unknown>;
+  if (type !== VIEWER_INIT || typeof token !== "string") return null;
+  return token.length >= MIN_TOKEN_CHARS && token.length <= MAX_TOKEN_CHARS ? { type, token } : null;
+}
+
+const MAX_LINK_CHARS = 2048;
+
+/** viewer → 親。利用者が、生成物の中のリンクを押した。url は、http か https の、絶対 URL だけ。 */
+export interface ViewerOpenLinkMessage {
+  type: typeof VIEWER_OPEN_LINK;
+  url: string;
+}
+
+/**
+ * リンクの URL を、開いてよい形（http・https の絶対 URL、2048 文字以内）に整える。
+ * javascript:・data:・chrome-extension:・相対 URL（viewer の中では、拡張機能の URL に解決される）は、null。
+ */
+export function parseViewerOpenLink(data: unknown): ViewerOpenLinkMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, url } = data as Record<string, unknown>;
+  if (type !== VIEWER_OPEN_LINK || typeof url !== "string" || url.length === 0 || url.length > MAX_LINK_CHARS) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? { type, url: parsed.href } : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

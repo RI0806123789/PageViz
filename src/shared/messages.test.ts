@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  VIEWER_INIT,
+  VIEWER_OPEN_LINK,
   VIEWER_PLAY,
   VIEWER_READY,
   VIEWER_RENDER,
@@ -9,7 +11,9 @@ import {
   isExtractResponse,
   isViewerReady,
   loadingState,
+  parseViewerInit,
   parseViewerMessage,
+  parseViewerOpenLink,
 } from "./messages";
 
 describe("loadingState", () => {
@@ -88,6 +92,60 @@ describe("parseViewerMessage（viewer が受け付けるメッセージ）", () 
     expect(isViewerReady({ type: VIEWER_PLAY })).toBe(false);
     expect(isViewerReady(null)).toBe(false);
     expect(isViewerReady("PAGEVIZ_VIEWER_READY")).toBe(false);
+  });
+});
+
+describe("parseViewerInit（接続の合図）", () => {
+  const token = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+  it("type と、適切な長さのトークンだけを受け付ける", () => {
+    expect(parseViewerInit({ type: VIEWER_INIT, token })).toEqual({ type: VIEWER_INIT, token });
+  });
+
+  it("トークンが、短すぎる・長すぎる・文字列でない、type が違う、は null（推測しやすい短いトークンを通さない）", () => {
+    for (const bad of [
+      null,
+      "PAGEVIZ_VIEWER_INIT",
+      { type: VIEWER_INIT },
+      { type: VIEWER_INIT, token: "" },
+      { type: VIEWER_INIT, token: "short" },
+      { type: VIEWER_INIT, token: "x".repeat(129) },
+      { type: VIEWER_INIT, token: 1234567890123456 },
+      { type: VIEWER_READY, token },
+    ]) {
+      expect([bad, parseViewerInit(bad)]).toEqual([bad, null]);
+    }
+  });
+});
+
+describe("parseViewerOpenLink（利用者が押したリンク）", () => {
+  it("http・https の絶対 URL だけを、正規化して受け付ける", () => {
+    expect(parseViewerOpenLink({ type: VIEWER_OPEN_LINK, url: "https://example.com/a?b=1#c" })).toEqual({
+      type: VIEWER_OPEN_LINK,
+      url: "https://example.com/a?b=1#c",
+    });
+    expect(parseViewerOpenLink({ type: VIEWER_OPEN_LINK, url: "http://localhost:3000" })?.url).toBe("http://localhost:3000/");
+  });
+
+  it("javascript:・data:・file:・chrome-extension:・blob:・相対 URL・空・長すぎるもの・型の違うものは、null", () => {
+    for (const url of [
+      "javascript:alert(1)",
+      "JaVaScRiPt:alert(1)",
+      "data:text/html,<script>1</script>",
+      "file:///C:/secret.txt",
+      "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
+      "blob:https://example.com/uuid",
+      "/relative/path",
+      "relative.html",
+      "//example.com/protocol-relative",
+      "",
+      `https://example.com/${"a".repeat(2048)}`,
+    ]) {
+      expect([url, parseViewerOpenLink({ type: VIEWER_OPEN_LINK, url })]).toEqual([url, null]);
+    }
+    expect(parseViewerOpenLink({ type: VIEWER_OPEN_LINK, url: 123 })).toBeNull();
+    expect(parseViewerOpenLink({ type: "OTHER", url: "https://example.com/" })).toBeNull();
+    expect(parseViewerOpenLink(null)).toBeNull();
   });
 });
 
