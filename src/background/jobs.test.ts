@@ -171,6 +171,59 @@ describe("ジョブ制御の非同期競合", () => {
     expect(sessionData["job:10"]).toEqual({ status: "done" });
   });
 
+  it("抽出結果の URL が対象のページでなければ、Gemini へ送らず UNSUPPORTED_PAGE にする（コンテンツスクリプトの応答も再検証する）", async () => {
+    const { sessionData } = setupChromeMock({
+      onSendMessage: async (_tabId, msg) => {
+        if ((msg as { type?: string }).type === "EXTRACT") {
+          return { ok: true, page: { title: "題", url: "javascript:alert(1)", text: "あ".repeat(150), truncated: false } };
+        }
+        return { ok: true };
+      },
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const state = await startJob(60);
+
+    expect(state).toMatchObject({ status: "error", code: "UNSUPPORTED_PAGE" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(sessionData["job:60"]).toMatchObject({ status: "error", code: "UNSUPPORTED_PAGE" });
+  });
+
+  it("Gemini へ送る本文に、URL の認証情報とフラグメントを含めない（コンテンツスクリプトが整えていなくても）", async () => {
+    setupChromeMock({
+      onSendMessage: async (_tabId, msg) => {
+        if ((msg as { type?: string }).type === "EXTRACT") {
+          return {
+            ok: true,
+            page: { title: "題", url: "https://user:pw-SECRET@example.com/a#access_token=TOKEN-SECRET", text: "あ".repeat(150), truncated: false },
+          };
+        }
+        return { ok: true };
+      },
+    });
+    // 送信の内容だけを見る（応答は返さない。中止されたら、実際の fetch と同じく、拒否する）
+    const fetchMock = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const job = startJob(61);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const sent = typeof init.body === "string" ? init.body : "";
+    expect(sent).not.toBe("");
+    expect(sent).toContain("https://example.com/a");
+    expect(sent).not.toContain("pw-SECRET");
+    expect(sent).not.toContain("TOKEN-SECRET");
+
+    await cancelJob(61);
+    await job;
+  });
+
   it("処理の識別子（streamId）は、暗号論的な乱数（UUID）で、処理のたびに異なる", async () => {
     const { sentMessages } = setupChromeMock();
     const section = "<!doctype html><html><head></head><body><main><section><p>一</p></section></main></body></html>";

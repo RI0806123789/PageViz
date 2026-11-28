@@ -31,6 +31,10 @@ export const STALE_JOB_MS = API_TOTAL_TIMEOUT_MS + 60_000;
 // Gemini へ送る本文の最大文字数。超えた分は切り捨てる。
 export const MAX_PAGE_CHARS = 60_000;
 
+// Gemini へ送る、ページのタイトルと URL の最大文字数（src/shared/pageMeta.ts）。本文とは別に、それぞれ上限を設ける。
+export const MAX_PAGE_TITLE_CHARS = 300;
+export const MAX_PAGE_URL_CHARS = 2_000;
+
 // 本文がこれより短いページは、図解する意味がないため処理しない。
 export const MIN_PAGE_CHARS = 100;
 
