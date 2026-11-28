@@ -202,6 +202,110 @@ describe("startDrawing（一括）", () => {
   });
 });
 
+// 失敗しても、必ず完成形が見える（#22）。生成物が、名前つきの要素で、フォームの classList・style を
+// 覆い隠したり、描画の途中で例外が起きたりしても、外へ例外を出さず、隠れた状態を残さない。
+describe("startDrawing（失敗しても完成形が見える）", () => {
+  // フォームの classList・style・children などを、名前つきの要素のように、覆い隠す
+  function clobberedForm(): HTMLFormElement {
+    // フォーム自身が、文章のブロック（描画の対象）になるよう、直接の文字だけを持たせる
+    doc.body.innerHTML = `<form id="f">フォームの中の文章</form><p>つぎ</p>`;
+    const form = doc.getElementById("f") as HTMLFormElement;
+    for (const name of ["classList", "style", "children", "localName", "textContent", "nextElementSibling"]) {
+      Object.defineProperty(form, name, { value: doc.createElement("input"), configurable: true });
+    }
+    return form;
+  }
+
+  it("フォームの classList・style が覆い隠されていても、印を付けて、外して、元に戻せる", () => {
+    const form = clobberedForm();
+
+    const drawing = startDrawing(doc);
+    expect(drawing).not.toBeNull();
+    expect(armed()).toBe(true);
+    expect(Element.prototype.getAttribute.call(form, "class")).toContain("pv-pop"); // 隠す印が付いた
+
+    drawing?.play();
+    drawing?.settle();
+
+    expect(armed()).toBe(false);
+    expect(Element.prototype.getAttribute.call(form, "class") ?? "").not.toContain("pv-");
+  });
+
+  it("extend の途中で例外が起きても、外へ出さず、完成形にする（隠れたまま残さない）", () => {
+    doc.body.innerHTML = "<p>一つ目</p>";
+    const drawing = startDrawing(doc, { streaming: true })!;
+    const first = doc.body.querySelector("p")!;
+    expect(pvClasses(first)).toEqual(["pv-pop"]);
+    doc.body.insertAdjacentHTML("beforeend", "<p>二つ目</p>");
+    vi.spyOn(window, "getComputedStyle").mockImplementation(() => {
+      throw new Error("失敗");
+    });
+
+    expect(() => drawing.extend()).not.toThrow();
+
+    expect(armed()).toBe(false);
+    expect(pvClasses(first)).toEqual([]);
+  });
+
+  it("play の途中（観測の開始）で例外が起きても、外へ出さず、完成形にする", () => {
+    setup("<p>一つ目</p>");
+    const drawing = startDrawing(doc)!;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor() {
+          throw new Error("失敗");
+        }
+      },
+    );
+
+    expect(() => drawing.play()).not.toThrow();
+
+    expect(armed()).toBe(false);
+    expect(hasDrawStyle()).toBe(false);
+  });
+
+  it("画面に入った通知の処理で例外が起きても、外へ出さず、完成形にする", () => {
+    const [a] = setup("<p>一つ目</p>") as [Element];
+    const drawing = startDrawing(doc)!;
+    drawing.play();
+    vi.spyOn(window.performance, "now").mockImplementation(() => {
+      throw new Error("失敗");
+    });
+
+    expect(() => observer().enter(a)).not.toThrow();
+
+    expect(armed()).toBe(false);
+    expect(pvClasses(a)).toEqual([]);
+  });
+
+  it("finish の途中で例外が起きても、外へ出さない", () => {
+    doc.body.innerHTML = "<p>一つ目</p>";
+    const drawing = startDrawing(doc, { streaming: true })!;
+    drawing.play();
+    vi.spyOn(window, "clearTimeout").mockImplementation(() => {
+      throw new Error("失敗");
+    });
+
+    expect(() => drawing.finish()).not.toThrow();
+    expect(armed()).toBe(false); // タイマーの片付けが失敗しても、隠しは外れる
+  });
+
+  it("settle は、片付けの 1 段が失敗しても、隠しを先に外し、残りも続ける", () => {
+    const [a] = setup("<p>一つ目</p>") as [Element];
+    const drawing = startDrawing(doc)!;
+    vi.spyOn(window, "clearTimeout").mockImplementation(() => {
+      throw new Error("失敗");
+    });
+
+    expect(() => drawing.settle()).not.toThrow();
+
+    expect(armed()).toBe(false);
+    expect(pvClasses(a)).toEqual([]);
+    expect(hasDrawStyle()).toBe(false); // タイマーの後の段（style の除去）まで、進んでいる
+  });
+});
+
 describe("startDrawing（逐次）", () => {
   function begin(initialHtml: string): { drawing: Drawing; append: (html: string) => void } {
     doc.body.innerHTML = initialHtml;

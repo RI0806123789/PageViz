@@ -20,6 +20,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { overlayElement } from "../e2e/helpers/shadow.mjs";
 import { DIST, createWorkspace, launchExtension, prepareExtension, startServer } from "../e2e/helpers/suite.mjs";
 import { readGeminiKey, resolveEnvPath } from "./env.mjs";
 import { loadTsModule } from "./loadTs.mjs";
@@ -47,8 +48,13 @@ if (!fs.existsSync(path.join(DIST, "manifest.json"))) {
 // ---- API キー（実際の Gemini を呼ぶときだけ。値は表示しない。読み込みは scripts/env.mjs）----
 let apiKey = "k";
 if (!mockFile) {
+  // --env-file は、--env-file=<パス> の形だけ。空・存在しない指定は、エラー（キーなしとして、素通りさせない）。
+  if (options["env-file"] === "" || options["env-file"] === "true") {
+    console.error("--env-file は、--env-file=<パス> の形で指定してください。");
+    process.exit(1);
+  }
   const envPath = resolveEnvPath(root, options["env-file"]);
-  apiKey = readGeminiKey(envPath);
+  apiKey = readGeminiKey(envPath, { required: options["env-file"] !== undefined });
   if (!apiKey) {
     console.error(`API キーがありません（${path.basename(envPath)} の GEMINI_API_KEY）。--mock=<HTML> なら、キーなしで動作を確かめられます。`);
     process.exit(1);
@@ -331,11 +337,13 @@ try {
               figures: document.querySelectorAll("svg.viz-fig").length,
               svgWithoutFig: svgs.filter((s) => !s.classList.contains("viz-fig") && !s.closest("svg:not(:scope)")).length,
             },
-            truncatedNotice: !!document.querySelector(".viz-notice"),
             leftoverPvClasses: document.querySelectorAll("[class*='pv-']").length,
             hiddenAfterDraw: hidden,
           };
         });
+        // 打ち切りの通知は、生成物の文書の中ではなく、オーバーレイの Shadow DOM（closed）の中。CDP で読む。
+        const notice = await overlayElement(page, "notice");
+        result.artifact.truncatedNotice = notice.found && !notice.hidden;
         const px = result.artifact.svgTextPx;
         result.artifact.svgTextPx = { min: round(Math.min(...px)), median: round(median(px)), max: round(Math.max(...px)), count: px.length };
         await page.screenshot({ path: path.join(OUT, `${label}-${run}-${scheme}.png`) });

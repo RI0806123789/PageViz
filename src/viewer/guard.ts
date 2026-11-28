@@ -8,6 +8,10 @@
 // 文書（不透明なオリジン）では、移動の試みで、イベントが発火しないため、使えない（e2e/security.mjs で確かめた）。
 //
 // DOM 以外の何にも依存しない（単体テストできる）。
+// target.closest・getAttribute は、直接呼ばない。クリックされた要素が、<form><input name="closest"> のような
+// フォームだと、名前つきの要素が、メソッドを覆い隠し（DOM Clobbering）、呼ぶと例外になって、リンクの移動を
+// 止める処理が、効かなくなる（<a><form>…</form></a> の、フォームのクリック）。natives.ts の、保持した関数を使う。
+import { attributeOf, closestOf } from "./natives";
 
 /**
  * クリックされた要素から、押されたリンク（<a href>・<area href>。SVG の <a> を含む）の、絶対 URL を取り出す。
@@ -15,7 +19,8 @@
  */
 export function clickedLinkUrl(target: EventTarget | null, baseUri: string): string | null {
   if (!(target instanceof Element)) return null;
-  const href = target.closest("a[href], area[href]")?.getAttribute("href");
+  const link = closestOf(target, "a[href], area[href]");
+  const href = link ? attributeOf(link, "href") : null;
   if (!href) return null;
   try {
     return new URL(href, baseUri).href;

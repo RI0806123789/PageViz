@@ -27,7 +27,7 @@ API キー、個人情報、非公開のページの内容は、書かないで�
 - [ ] `npm run typecheck`
 - [ ] `npm test`
 - [ ] `npm run build`
-- [ ] `npm run e2e`（画面・処理の流れ・オーバーレイ・viewer に触れたとき）
+- [ ] `npm run e2e`（画面・処理の流れ・オーバーレイ・viewer に触れたとき。viewer の隔離・DOM の操作・外への通信を変えたときは、`security` と `hints` が通ること）
 - [ ] 実際の Chrome に読み込んで、手で確かめた
 - [ ] 実際の Gemini で確かめた（`npm run measure` など。API キーが必要）
 

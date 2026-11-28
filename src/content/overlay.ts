@@ -7,7 +7,7 @@
 // viewer との接続は、使い捨てのトークン（iframe の URL のフラグメント）と MessageChannel で行う。
 // ホストページは、closed Shadow DOM の中の iframe の URL を読めず、ポートも見えないので、
 // window.postMessage で割り込んだり、やりとりを覗いたりできない（手順と理由は shared/messages.ts）。
-import { ARTIFACT_PALETTE, CONCEAL_MS, EASE_CURVE, REVEAL_MS } from "../shared/constants";
+import { ARTIFACT_PALETTE, CONCEAL_MS, EASE_CURVE, REVEAL_MS, TRUNCATED_NOTICE_TEXT } from "../shared/constants";
 import {
   VIEWER_INIT,
   VIEWER_PLAY,
@@ -42,6 +42,12 @@ interface OverlayState {
   port: MessagePort;
   brush: HTMLElement;
   closeButton: HTMLButtonElement;
+  /** 打ち切りの通知（オーバーレイの Shadow DOM の中。生成物の文書の外なので、生成物は、隠せない） */
+  notice: HTMLElement;
+  /** ホストが、Top Layer（popover）に載っている */
+  inTopLayer: boolean;
+  /** Top Layer に載せ直した回数（ページとの、載せ合いの上限に使う） */
+  promotions: number;
   previousOverflowValue: string;
   previousOverflowPriority: string;
   phase: Phase;
@@ -150,6 +156,26 @@ const SHADOW_STYLE = `
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18), 0 8px 24px rgba(0, 0, 0, 0.18);
     cursor: pointer;
     transition: background-color 0.16s ${EASE_CURVE};
+  }
+  /* 打ち切りの通知。結果（iframe）の外、オーバーレイの Shadow DOM の中にあるので、生成物は、隠したり書き換えたりできない。 */
+  .notice {
+    position: fixed; left: 50%; bottom: 16px; z-index: 2; transform: translateX(-50%);
+    box-sizing: border-box; max-width: min(720px, calc(100vw - 32px));
+    display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px;
+    border: 1px solid rgba(0, 0, 0, 0.18); border-radius: 10px;
+    background: rgba(250, 250, 250, 0.97); color: #0a0a0a;
+    font: 500 13px/1.6 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16), 0 8px 24px rgba(0, 0, 0, 0.16);
+  }
+  .notice[hidden] { display: none !important; }
+  .notice-close {
+    flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%;
+    background: transparent; color: inherit; font: 600 16px/1 system-ui, sans-serif; cursor: pointer;
+  }
+  .notice-close:hover { background: rgba(128, 128, 128, 0.22); }
+  .notice-close:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+  @media (prefers-color-scheme: dark) {
+    .notice { border-color: rgba(255, 255, 255, 0.2); background: rgba(23, 23, 23, 0.97); color: #fafafa; }
   }
   .close[data-loading="true"] { opacity: 0; pointer-events: none; }
   .close[hidden] { display: none !important; }
@@ -280,6 +306,70 @@ function applyShadowStyle(shadow: ShadowRoot): void {
   shadow.append(style);
 }
 
+// ---------- 最上位レイヤー（Top Layer） ----------
+// z-index が最大でも、ページ側の <dialog>.showModal()・popover・全画面表示は、Top Layer に載るので、その下に潜る
+// （結果が隠れる。ページが、自分の画面を、結果の上に重ねられる）。そこで、ホストを popover="manual" にして、
+// Top Layer に載せる（後から載ったものほど上）。popover に対応していないブラウザでは、従来のまま（z-index）。
+// ページが、その後に、Top Layer の要素を足したら（toggle・fullscreenchange・dialog の open）、載せ直して、上に戻す。
+// 限界: ページが <dialog>.showModal() で開いた間は、ページの他の要素は、操作できなくなる（inert）。後から載せた
+// このホストも含まれる。見た目の上では、結果が上に出るが、その間は、閉じるボタンを押せない（dialog が閉じれば、戻る）。
+
+const MAX_PROMOTIONS = 50; // ページと、載せ合いを続けないための上限
+
+function supportsPopover(el: HTMLElement): boolean {
+  return "popover" in el && typeof el.showPopover === "function" && typeof el.hidePopover === "function";
+}
+
+// ホストを、Top Layer に載せる。載せられなければ（非対応・例外）false。ページに追加した後に呼ぶ。
+function enterTopLayer(host: HTMLElement): boolean {
+  if (!supportsPopover(host)) return false;
+  try {
+    host.showPopover();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ページが、Top Layer の要素を足したら、載せ直す（hide → show で、いちばん上に戻る。同じ処理の中なので、描画は、挟まらない）。
+function keepOnTopLayer(state: OverlayState): void {
+  const { signal } = state.abortViewer;
+  let scheduled = false;
+
+  const promote = (): void => {
+    scheduled = false;
+    if (overlay !== state || state.phase === "closing" || state.promotions >= MAX_PROMOTIONS) return;
+    try {
+      state.host.hidePopover();
+      state.host.showPopover();
+      state.promotions += 1;
+    } catch {
+      // 載せ直せない。そのままにする
+    }
+  };
+  const schedule = (target?: EventTarget | null): void => {
+    if (target === state.host || scheduled) return; // 自分自身の切り替えには、反応しない
+    scheduled = true;
+    window.setTimeout(promote, 0);
+  };
+  const isTopLayerElement = (target: EventTarget | null): boolean =>
+    target instanceof Element && target.matches("[popover], dialog");
+
+  document.addEventListener("toggle", (event) => isTopLayerElement(event.target) && schedule(event.target), { capture: true, signal });
+  document.addEventListener("fullscreenchange", () => schedule(), { capture: true, signal });
+  // <dialog> は、showModal() で、open 属性が付く。
+  const observer = new MutationObserver((records) => {
+    if (records.some((record) => record.target instanceof HTMLDialogElement)) schedule();
+  });
+  observer.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["open"] });
+  signal.addEventListener("abort", () => observer.disconnect(), { once: true });
+}
+
+// 打ち切りの通知を出す（オーバーレイの Shadow DOM の中）。
+function showTruncatedNotice(state: OverlayState): void {
+  state.notice.hidden = false;
+}
+
 // 使い捨てのトークン（推測できない値）。crypto.randomUUID() は、https・localhost の外（http のページ）では使えないので、
 // 乱数の列を 16 進数にする。
 function createToken(): string {
@@ -388,6 +478,26 @@ async function mountOverlay(
   closeButton.dataset.loading = "true";
   closeButton.textContent = "元の表示に戻す";
 
+  // 打ち切りの通知（最初は隠す）。結果が打ち切られたときだけ、出す。
+  const notice = document.createElement("div");
+  notice.className = "notice";
+  notice.setAttribute("role", "status");
+  notice.hidden = true;
+  const noticeText = document.createElement("span");
+  noticeText.textContent = TRUNCATED_NOTICE_TEXT;
+  const noticeClose = document.createElement("button");
+  noticeClose.className = "notice-close";
+  noticeClose.type = "button";
+  noticeClose.setAttribute("aria-label", "通知を閉じる");
+  noticeClose.textContent = "×";
+  noticeClose.addEventListener("click", () => {
+    notice.hidden = true;
+  });
+  notice.append(noticeText, noticeClose);
+
+  // Top Layer に載せるため、popover にしておく（ページに追加した後に、showPopover する）。非対応なら、何もしない。
+  if (supportsPopover(host)) host.popover = "manual";
+
   const docStyle = document.documentElement.style;
   const previousOverflowValue = docStyle.getPropertyValue("overflow");
   const previousOverflowPriority = docStyle.getPropertyPriority("overflow");
@@ -400,6 +510,9 @@ async function mountOverlay(
     port: connection.port,
     brush,
     closeButton,
+    notice,
+    inTopLayer: enterTopLayer(host),
+    promotions: 0,
     previousOverflowValue,
     previousOverflowPriority,
     phase: "loading",
@@ -420,8 +533,9 @@ async function mountOverlay(
     onClosedByUser(state.streamId);
   });
 
-  shadow.append(frame, brush, closeButton);
+  shadow.append(frame, brush, notice, closeButton);
   overlay = state;
+  if (state.inTopLayer) keepOnTopLayer(state);
 
   try {
     await connection.ready;
@@ -494,11 +608,15 @@ export function pushStreamChunk(streamId: string, html: string): boolean {
   return true;
 }
 
-/** 残りを追記して、文書を閉じさせる。truncated は、途中で打ち切られたことを、画面に示す。 */
+/**
+ * 残りを追記して、文書を閉じさせる。truncated は、途中で打ち切られたことで、オーバーレイの通知（Shadow DOM の中）で示す。
+ * viewer（生成物の文書）には、伝えない（生成物の CSS・スクリプトで、通知を、隠したり消したりできないように）。
+ */
 export function endStream(streamId: string, html: string, truncated: boolean): boolean {
   const state = activeStream(streamId);
   if (!state) return false;
   state.streamEnded = true;
-  postToViewer(state, { type: VIEWER_STREAM_END, html, truncated });
+  postToViewer(state, { type: VIEWER_STREAM_END, html });
+  if (truncated) showTruncatedNotice(state);
   return true;
 }

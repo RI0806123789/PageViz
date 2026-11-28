@@ -1,0 +1,50 @@
+// ページ上のオーバーレイ（#pageviz-root。closed Shadow DOM）の中を、CDP で読む。
+// closed な Shadow DOM は、ページのスクリプトからも、Playwright のセレクタからも、見えない。DevTools Protocol の
+// DOM.getDocument（pierce: true）は、closed の中も含む、全体の木を返すので、テストと計測では、これを使う
+// （ホストに、テスト用の印を付けない。ページに、打ち切りなどの状態を、教えないため）。
+
+// 木の中から、条件に合う最初の要素を探す（子・Shadow DOM・iframe の文書を、すべてたどる）。
+function find(node, predicate) {
+  if (!node) return null;
+  if (node.nodeType === 1 && predicate(node)) return node;
+  for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? []), ...(node.contentDocument ? [node.contentDocument] : [])]) {
+    const found = find(child, predicate);
+    if (found) return found;
+  }
+  return null;
+}
+
+// 要素の属性（[名前, 値, 名前, 値, …] の並び）を、オブジェクトにする。
+function attributesOf(node) {
+  const attrs = node.attributes ?? [];
+  const result = {};
+  for (let i = 0; i + 1 < attrs.length; i += 2) result[attrs[i]] = attrs[i + 1];
+  return result;
+}
+
+// 要素の中の文字（子孫のテキストノードを、つなぐ）。
+function textOf(node) {
+  if (node.nodeType === 3) return node.nodeValue ?? "";
+  return [...(node.children ?? []), ...(node.shadowRoots ?? [])].map(textOf).join("");
+}
+
+/**
+ * オーバーレイの Shadow DOM の中で、クラス名が className の要素を探す。
+ * @returns {Promise<{ found: boolean, hidden?: boolean, text?: string }>}
+ *   hidden: hidden 属性がある（表示されていない）。text: 中の文字。
+ */
+export async function overlayElement(page, className) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { root } = await session.send("DOM.getDocument", { depth: -1, pierce: true });
+    const host = find(root, (n) => attributesOf(n).id === "pageviz-root");
+    if (!host) return { found: false };
+    const target = find({ nodeType: 11, children: [], shadowRoots: host.shadowRoots ?? [] }, (n) =>
+      (attributesOf(n).class ?? "").split(/\s+/).includes(className),
+    );
+    if (!target) return { found: false };
+    return { found: true, hidden: "hidden" in attributesOf(target), text: textOf(target) };
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}

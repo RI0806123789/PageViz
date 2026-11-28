@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { ARTIFACT_PALETTE, consentValue, findViewerFrame, mockGemini, sendMessage, tabIdOf } from "./helpers/shared.mjs";
 import { createPixelReader, hexToRgb } from "./helpers/pixels.mjs";
+import { overlayElement } from "./helpers/shadow.mjs";
 import { DIST, runSuite } from "./helpers/suite.mjs";
 
 // スクリーンショットの出力先（デバッグ用に残す。一時の作業用ディレクトリとは別）
@@ -156,6 +157,33 @@ for (const scheme of ["light", "dark"]) {
     }
     const bgPx = await pixelAt(shotBuf, 640, 600);
     check(`[${scheme}] 図解: 背景が、このモードの値（${expected.bg}）になる`, near(bgPx, hexToRgb(expected.bg)), `実測=${bgPx}`);
+
+    // ---- 打ち切りの通知と、閉じるボタン（オーバーレイの Shadow DOM の中）: 画素に色がない ----
+    await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
+    await article.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 5000 }).catch(() => {});
+    // 途中で打ち切られた応答（finishReason: MAX_TOKENS）。届いた <section> までを表示し、画面の下に通知を出す。
+    const truncatedBody = JSON.stringify({
+      candidates: [{
+        content: { parts: [{ text: `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:var(--bg);color:var(--text)}</style></head><body><main><section><h1>見出し</h1><p>本文です。</p></section></main></body></html>` }] },
+        finishReason: "MAX_TOKENS",
+      }],
+    });
+    await sw.evaluate((body) => {
+      self.fetch = async () => new Response(body);
+    }, truncatedBody);
+    const truncatedStart = await sendMessage(sender, { type: "START", tabId: articleTab });
+    check(`[${scheme}] 通知: 打ち切られても START は done を返す`, truncatedStart.status === "done", JSON.stringify(truncatedStart));
+    // 裏のタブでは、アニメーションが進まない。前面に出して、塗り替え（1.4 秒）と描画の完了を待つ。
+    await article.bringToFront();
+    await article.waitForTimeout(1800);
+    await findViewerFrame(article)
+      ?.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 15_000 })
+      .catch(() => {});
+    const notice = await overlayElement(article, "notice");
+    check(`[${scheme}] 通知: 打ち切りの通知が、オーバーレイに表示される`, notice.found && !notice.hidden && /ここで打ち切られました/.test(notice.text ?? ""), JSON.stringify(notice));
+    const noticeShot = await article.screenshot({ path: path.join(OUT, `${scheme}-打ち切りの通知.png`) });
+    const noticeChroma = await maxChroma(noticeShot);
+    check(`[${scheme}] 通知と閉じるボタン: 画素に色がない`, noticeChroma <= MAX_CHROMA, `最大の色み=${noticeChroma}`);
 
     // ---- アイコン ----
     if (scheme === "light") {

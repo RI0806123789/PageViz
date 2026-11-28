@@ -16,6 +16,14 @@ export const API_IDLE_TIMEOUT_MS = 30_000;
 // - 全体の上限。届き続けていても、ここで打ち切る。届いた単位があれば、そこまでを表示する（MAX_TOKENS と同じ扱い）。
 export const API_TOTAL_TIMEOUT_MS = 180_000;
 
+// Gemini の応答の、受信する大きさの上限（文字数）。生成物は約 3 万字（OUTPUT_BUDGET_CHARS）が目安なので、
+// 通常は、届かない。異常に大きい応答（区切りが届かないまま、大きなデータが続く、など）で、サービスワーカーの
+// メモリと CPU を使い切らないための、歯止め。
+// - 未完結のイベント（区切りの空行が、まだ届いていない部分）の上限。超えたら、エラー。
+export const API_MAX_PENDING_CHARS = 1_000_000;
+// - 本文（モデルの出力）の累計の上限。超えたとき、届いた単位があれば、そこまでを表示して打ち切り（MAX_TOKENS と同じ扱い）。なければ、エラー。
+export const API_MAX_RESPONSE_CHARS = 1_000_000;
+
 // 「処理中」のまま、これだけ時間が経った状態は、止まったものとみなして無視する。
 // （API の全体の上限 + 抽出・表示の余裕。サービスワーカーが途中で止まった場合の保険）
 export const STALE_JOB_MS = API_TOTAL_TIMEOUT_MS + 60_000;
@@ -23,8 +31,16 @@ export const STALE_JOB_MS = API_TOTAL_TIMEOUT_MS + 60_000;
 // Gemini へ送る本文の最大文字数。超えた分は切り捨てる。
 export const MAX_PAGE_CHARS = 60_000;
 
+// Gemini へ送る、ページのタイトルと URL の最大文字数（src/shared/pageMeta.ts）。本文とは別に、それぞれ上限を設ける。
+export const MAX_PAGE_TITLE_CHARS = 300;
+export const MAX_PAGE_URL_CHARS = 2_000;
+
 // 本文がこれより短いページは、図解する意味がないため処理しない。
 export const MIN_PAGE_CHARS = 100;
+
+// 応答が長すぎて・時間がかかりすぎて、途中で打ち切られたときに、オーバーレイが、画面の下に示す通知
+// （生成物の文書の中ではなく、ページ上のオーバーレイの Shadow DOM に出す。content/overlay.ts）。
+export const TRUNCATED_NOTICE_TEXT = "ここで打ち切られました（応答が長すぎるか、生成に時間がかかりすぎたため、続きは表示できません）。";
 
 // 同意文面を変更したときに上げる。上げると再同意が必要になる。
 export const CONSENT_VERSION = 1;
