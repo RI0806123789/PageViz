@@ -64,12 +64,13 @@ npm run build
 | `npm run build:dev` | 1 回だけの開発ビルド（`.env` のキーを埋め込む） |
 | `npm run typecheck` | 型の検査（`tsc --noEmit`） |
 | `npm test` | 単体テスト（Vitest） |
-| `npm run e2e` | 実際の Chromium に拡張機能を読み込んで検証（Playwright） |
+| `npm run lint` | 静的解析（oxlint。型情報つき） |
+| `npm run e2e` | 実際の Chromium に拡張機能を読み込んで、全スイートを検証（Playwright）。失敗しても最後まで走り、結果の表を出す |
 | `npm run privacy` | 個人情報・秘密情報の検出（読み取り専用） |
 | `npm run measure -- <URL>` | 実際の Gemini で図解を生成し、出力を計測（API キーが必要） |
 | `npm run icons` | `assets/icon.svg` から PNG のアイコンを作り直す |
 
-lint は未導入です。
+`npm run lint` は、型情報つきの [oxlint](https://oxc.rs/docs/guide/usage/linter) です（`.oxlintrc.json`）。待たない Promise（`no-floating-promises`）や、実行コンテキストに合わないグローバル（サービスワーカーでの `window`、viewer での `chrome`）を検出します。
 
 ### コードの構成
 
@@ -88,12 +89,13 @@ lint は未導入です。
 
 ```
 npm run typecheck
+npm run lint
 npm test
 npm run build
 npm run e2e        # 画面・処理の流れ・オーバーレイ・viewer に触れたとき
 ```
 
-**既知の不安定さ**: `e2e/ui.mjs` と `e2e/theme.mjs` は、待機（`waitFor`）で、間欠的にタイムアウトすることがあります。失敗したら、単独で再実行して（`node e2e/ui.mjs`）、再現するかを確かめてください。再現するなら、変更が原因の可能性があります。
+**既知の不安定さ**: `e2e/ui.mjs` と `e2e/theme.mjs` は、待機（`waitFor`）で、間欠的にタイムアウトすることがあります。失敗したら、単独で再実行して（`node e2e/ui.mjs`、または `node e2e/run-all.mjs ui --retry=1`）、再現するかを確かめてください。再現するなら、変更が原因の可能性があります。
 
 実際の Gemini の応答に依存する変更（プロンプトなど）は、モックのテストでは確かめられません。API キーがあれば、`npm run measure -- <URL>` で出力を計測し、結果をプルリクエストに書いてください。できなかったときは、「未検証」と書いてください。
 

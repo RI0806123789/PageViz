@@ -39,20 +39,29 @@ npm run typecheck    # tsc --noEmit
 npm test             # vitest（jsdom）
 npx vitest run src/content/extract.test.ts        # 単一ファイル
 npx vitest run -t "タイムアウトすると TIMEOUT"     # テスト名で絞り込み
-npm run e2e          # 実 Chromium で検証（要: npm run build と npx playwright install chromium）
+npm run lint         # oxlint（型情報つき）。no-floating-promises・コンテキスト別のグローバルの禁止など
+npm run e2e          # 実 Chromium で、全 7 スイートを完走して結果表を出す（要: npm run build と npx playwright install chromium）
+node e2e/run-all.mjs draw stream --retry=1   # 一部のスイートだけ。--retry=<回数> で失敗を再実行、--timeout=<秒>、--list
 npm run privacy      # プライバシーチェック（読み取り専用。個人情報・秘密情報の検出。詳しくは「作業ルール」）
 npm run measure -- <URL>   # 実際の Gemini で図解を生成し、出力を計測（要: npm run build と .env のキー。下の「図解の計測」）
 npm run measure -- --mock=e2e/fixtures/sample-artifact.html   # キーなしで、見本を SSE で流して計測（スクリプト自体の確認）
 npm run icons        # assets/icon.svg から public/icons/icon-*.png を作り直す（要: npx playwright install chromium）
 ```
 
-lint は未導入。
+lint は **oxlint**（`.oxlintrc.json`、`npm run lint` は `oxlint --type-aware`）。ESLint + typescript-eslint にしなかったのは、`typescript-eslint` が `typescript <6.1.0` を前提とし、このリポジトリの TypeScript 7 には JS の compiler API（`createProgram` など）がなく動かないため（2026-11 時点。TypeScript 7 の上に作られた `oxlint-tsgolint` を使う）。守ること:
+- `typescript/no-floating-promises`・`no-misused-promises` を有効にしている。待たない Promise は `void` を付けて、意図を示す。
+- **実行コンテキストごとのグローバルの禁止**（`no-restricted-globals`）: `src/background` と `src/shared` では `window`・`document`・`localStorage`・`sessionStorage`、`src/viewer` では `chrome`・`browser`（sandbox で拡張機能 API に届かない）。テストファイルは対象外。`tsconfig.json` は DOM と chrome の型を `src/` 全体に付けているため、型だけでは、この誤用を防げない。
+- `e2e/`・`scripts/` の `.mjs` も検査する。ブラウザ側で動く関数（`page.evaluate` の中身）も、同じファイルにあるので、指摘は読んで判断する。
+- `src/popup/App.tsx` の `react/set-state-in-effect` は、UI の設計判断を伴うため、警告に留めている（直すなら、E2E の `ui.mjs` で確かめること）。
 
 ## テストの方針
 
 - 単体テスト（`src/**/*.test.ts`、ソースと同じ場所）: `chrome.*` に触れない純粋なロジック（本文抽出、Gemini 応答の解釈、URL 判定）。
-- `chrome.*` を使う部分（メッセージ連携、オーバーレイ、ストレージ、UI）は E2E で確認する。`e2e/extension.mjs` は処理の流れとエラー経路、`e2e/ui.mjs` はポップアップと設定画面、`e2e/animation.mjs` は切り替えアニメーション（CDP の Animation ドメインで時刻を固定し、画素の色で「上は結果・下は元のページ」を確かめる）。`extension.mjs` は段階の遷移（`prepare` → … → `done`）、`ui.mjs` は設定画面の認証・モデルのプルダウンと、生成中のプログレスバー・「中止」ボタンも確かめる。`e2e/cancel.mjs` は「中止」（通信の打ち切り、元のページが無変更、**競合**: 打ち切れない処理が中止の後に遅れて成功しても状態・表示を壊さない／中止の直後の再実行で、古い処理が新しい処理を壊さない）。競合の検査は、`cancelJob` の `job.cancelled = true;` を一時的に外すと 6 項目が失敗することを確認してある（変更したら、同じ要領で検査が働くか確かめること）。`e2e/draw.mjs` は、塗り替えの後の**図表の描画**（白いキャンバス → 描画の途中 → 完成形、合図が来ない場合の保険、「視覚効果を減らす」、描画の途中の解除、画面の外の図）。ページ側は CDP、viewer 側（別プロセスの iframe）は `document.getAnimations()` で時刻を固定して画素を調べる。`startDrawing` を無効にしたビルドで 8 項目が失敗することを確認してある。F は、見本の図解（`e2e/fixtures/sample-artifact.html`。部品集だけで描いた、数値タイル・ガント図・評価の点・バッジ・長所と短所・手順・チェックリスト・菱形・点線）で、描画が壊れないことと、部品集が効いていること（本文 16px・h2 の縦線・アイコンの表示・手順の番号・評価の点の幅・✓/✕・図が 720px でラベルが画面上 15px）を確かめる（値が 0 の棒は高さがないため、棒として扱わない仕様）。`e2e/stream.mjs` は、**逐次の表示**（Gemini の SSE 応答を、完結した `<section>` の単位ごとに、テストが出すタイミングで流す）: 最初の単位が届くまでは元のページのまま／単位ごとの追記と、開いたままの `<main>` の中に入ること／`<script>` が最後に実行されること／途中の通信切断（元のページに戻してエラー）／中止／利用者が途中で「元の表示に戻す」を押す／`MAX_TOKENS`（届いた分まで表示 + 打ち切りの表示）／「視覚効果を減らす」／続けて 2 回目。`jobs.ts` の失敗時の `RESTORE`・`OVERLAY_CLOSED` での打ち切り・`draw.ts` の「生成の途中は片付けない」を、それぞれ外すと、対応する項目が失敗することを確認してある。いずれも `dist/` を読み込むので、先にビルドすること。テスト用サーバーはポート 5188（`animation.mjs` は 5189、`cancel.mjs` は 5195、`draw.mjs` は 5196、`stream.mjs` は 5197）を使う。
-- **既知の不安定さ**: `ui.mjs`・`theme.mjs` は、ポップアップ・設定画面の待機（`waitFor`）で、間欠的にタイムアウトすることがある（`main` のままでも、`extension.mjs` の直後の `ui.mjs` が 3 回中 1 回失敗した。単独で再実行すると通る）。原因は未調査。失敗したら、単独で再実行して、再現するかを確かめること（`npm run e2e` は、途中で失敗すると、後続を流さない）。
+- `chrome.*` を使う部分（メッセージ連携、オーバーレイ、ストレージ、UI）は E2E で確認する。`e2e/extension.mjs` は処理の流れとエラー経路、`e2e/ui.mjs` はポップアップと設定画面、`e2e/animation.mjs` は切り替えアニメーション（CDP の Animation ドメインで時刻を固定し、画素の色で「上は結果・下は元のページ」を確かめる）。`extension.mjs` は段階の遷移（`prepare` → … → `done`）、`ui.mjs` は設定画面の認証・モデルのプルダウンと、生成中のプログレスバー・「中止」ボタンも確かめる。`e2e/cancel.mjs` は「中止」（通信の打ち切り、元のページが無変更、**競合**: 打ち切れない処理が中止の後に遅れて成功しても状態・表示を壊さない／中止の直後の再実行で、古い処理が新しい処理を壊さない）。競合の検査は、`cancelJob` の `job.cancelled = true;` を一時的に外すと 6 項目が失敗することを確認してある（変更したら、同じ要領で検査が働くか確かめること）。`e2e/draw.mjs` は、塗り替えの後の**図表の描画**（白いキャンバス → 描画の途中 → 完成形、合図が来ない場合の保険、「視覚効果を減らす」、描画の途中の解除、画面の外の図）。ページ側は CDP、viewer 側（別プロセスの iframe）は `document.getAnimations()` で時刻を固定して画素を調べる。`startDrawing` を無効にしたビルドで 8 項目が失敗することを確認してある。F は、見本の図解（`e2e/fixtures/sample-artifact.html`。部品集だけで描いた、数値タイル・ガント図・評価の点・バッジ・長所と短所・手順・チェックリスト・菱形・点線）で、描画が壊れないことと、部品集が効いていること（本文 16px・h2 の縦線・アイコンの表示・手順の番号・評価の点の幅・✓/✕・図が 720px でラベルが画面上 15px）を確かめる（値が 0 の棒は高さがないため、棒として扱わない仕様）。`e2e/stream.mjs` は、**逐次の表示**（Gemini の SSE 応答を、完結した `<section>` の単位ごとに、テストが出すタイミングで流す）: 最初の単位が届くまでは元のページのまま／単位ごとの追記と、開いたままの `<main>` の中に入ること／`<script>` が最後に実行されること／途中の通信切断（元のページに戻してエラー）／中止／利用者が途中で「元の表示に戻す」を押す／`MAX_TOKENS`（届いた分まで表示 + 打ち切りの表示）／「視覚効果を減らす」／続けて 2 回目。`jobs.ts` の失敗時の `RESTORE`・`OVERLAY_CLOSED` での打ち切り・`draw.ts` の「生成の途中は片付けない」を、それぞれ外すと、対応する項目が失敗することを確認してある。いずれも `dist/` を読み込むので、先にビルドすること（`PAGEVIZ_DIST=<パス>` で、別のビルド＝変更前のものなどを検査できる）。
+- **E2E の共通部品**（`e2e/helpers/`）: `suite.mjs` の `runSuite(名前, { serve, patchManifest, launch }, 本体)` が、拡張機能のコピー（`<all_urls>` の追加。`patchManifest: false` なら `dist/` のまま。`ui.mjs` だけ）・Chromium の起動・HTTP サーバー・結果の集計・**後片付け**（ブラウザ・サーバー・一時ディレクトリ。プロファイルを含む）を行う。サーバーのポートは、固定せず、空きポートを割り当てる（`url("/パス")`・`origin` で組み立てる）。`pixels.mjs` は画素の読み取り（`createPixelReader`）、`shared.mjs` は同意・API キーの準備と、Gemini の応答の差し替え、`report.mjs` は要約の書式（`run-all.mjs` が読む。`report.test.mjs` が確かめる）。
+- **E2E・計測が使う `src/` の値は、書き写さない**: 同意の版・塗り替えの時間（`REVEAL_MS`・`CONCEAL_MS`）・パレット・`VIEWER_PLAY_WAIT_MS` は `scripts/loadTs.mjs`（Vite で TypeScript を束ねて読み込む）で本物を読み、`measure.mjs` の SSE の解釈も `src/background/sse.ts` を使う。`.env` の読み込みは `scripts/env.mjs`（`build.mjs` と共通）。
+- **閉じるボタンは、表示を始めた次の描画で押せるようになる。** START の直後にクリックする検査は、返答が速いと空振りする（変更前のビルドでも起きた）ので、`requestAnimationFrame` を 2 回待ってから押すこと（`extension.mjs` の F）。
+- **既知の不安定さ**: `ui.mjs`・`theme.mjs` は、ポップアップ・設定画面の待機（`waitFor`）で、間欠的にタイムアウトすることがある（以前、`extension.mjs` の直後の `ui.mjs` が 3 回中 1 回失敗した。単独で再実行すると通る）。原因は未調査。`npm run e2e`（`run-all.mjs`）は、途中で失敗しても、最後まで走らせて結果表を出す。失敗したら、単独で再実行して、再現するかを確かめること（`--retry=1` で再実行できる。再実行で通ったときは、表に「何回目で」と出るので、不安定さは隠れない）。
 - 図表の描画中は、図表が「描画前の状態」（隠れた状態）になる。`e2e/theme.mjs` のように、描画された色を測る検査は、viewer の `html.pv-armed` クラスが外れる（描画が完了する）まで待ってから測ること。
 - `e2e/theme.mjs` は、ライト/ダークの両テーマで、ポップアップ（初期・同意・キー未設定・生成中・完了・エラー）・設定画面・アイコンの**描画された画素**に色がないことを確かめる（`src/ui/theme.test.ts` が「書いてある色」、こちらが「描画された色」）。Chromium に `--disable-lcd-text` を渡している。Windows のサブピクセル描画（ClearType）は、文字の縁に赤・青の色のにじみを出す（要素の色は灰色でも起きる）が、これは OS の文字描画でありデザインの配色ではないため。
 - Vitest は既定で CSS ファイルを空文字で読み込む。`theme.test.ts` が `ui.css` を `?raw` で読むため、`vitest.config.ts` の `test.css.include` で CSS を実際の内容で読ませている。このテストには「全ファイルが空でなく読めている」確認があり、空の検査で素通りしないようにしてある。
@@ -81,7 +90,8 @@ lint は未導入。
 - 実行中の処理は、タブごとにメモリ上の `runningJobs`（`cancelled` の旗・`AbortController`・世代番号・`streamId`）で持つ。`startJob` は、非同期の処理に入る**前**に登録する（準備の途中で中止されても効くように）。サービスワーカーが再起動して失われても、そのとき処理自体も止まっているので問題ない。
 - 通信中でない段階（本文の抽出など）は打ち切れない。そのため、**各段階の境目で `ensureActive()`** を呼び、中止済み・タブ閉鎖済み・後続処理への置換済みなら次の段階に進まない（前提確認の各待機後、`enter` の前後、抽出の後、表示の後、完了の書き込みの前後）。
 - **中止された古い処理自身は状態を書かずに終わる。** 「待機」を書くのは明示的な解除・リセット経路（`cancelJob`・`restoreJob`・`OVERLAY_CLOSED`・タブ遷移/クローズ、および未同意/キー未設定時の前回エラー消去）だけとし、タブごとの世代番号と直列キューによって、後から始まった**新しい処理の状態を上書きしない**。同様に、`finally` で `runningJobs` から消すのは、自分のときだけ（新しい処理の登録を消さない）。
-- 重ねた表示が出ている段階（`renderStarted`）まで進んでいた処理が中止されたときだけ、`streamId` を指定した `RESTORE` で自分の表示だけを取り除く（古い処理が、新しい処理の表示を取り除かないため）。
+- 重ねた表示が出ている段階（`job.render` が `none` 以外。`stream` = 逐次、`bulk` = 一括）まで進んでいた処理が中止されたときだけ、`streamId` を指定した `RESTORE` で自分の表示だけを取り除く（古い処理が、新しい処理の表示を取り除かないため。新しい処理が始まっているときは、逐次の表示だったときだけ送る）。
+- 状態を書く・戻す経路は、`jobs.ts` の関数にそろえてある: 処理自身の書き込みは `writeStateIfCurrent`（書く直前に、まだ現行のときだけ）、中断は `interruptJob`（世代番号を進め、同期的に打ち切る）、「待機」へ戻すのは `resetIfCurrent`（世代番号が `interruptJob` で得たままのときだけ）。新しい経路を足すときも、これを使うこと。前提条件の確認は `checkPrerequisites`。
 - 生成中は「ページを図解する」ボタンを隠す（押せないボタンと「中止」を並べない）。中止後は「生成を中止しました。元のページは変更されていません。」を出す。
 - 「待機」に戻せない「処理中」のまま残った古い状態も、「中止」で消せる。
 - **タブが閉じられた・ページが移動した**（`tabs.onRemoved` / `onUpdated` の `loading` および SPA の URL 変化）ときも、`abortRunningJob` で実行中の処理を打ち切る（残すと、新しいページでの開始が「処理中」と判断されて詰まったり、閉じたタブの孤立状態が `storage.session` に残ったりする）。状態は、リスナー側のハンドラが「待機」にする。`e2e/cancel.mjs` の F が確かめる。
@@ -102,7 +112,7 @@ lint は未導入。
 - `hideOverlay()`（引数なし）は演出なしの**即時除去**。失敗時のやり直しと、別の結果での置き換え（`showOverlay` の冒頭）に使う。解除中に即時除去を求められたら、演出を打ち切る。
 - 状態は `phase`（`loading` → `revealing` → `shown` → `closing`）で管理する。`removeOverlay` は何度呼んでも安全で、後から作られた別のオーバーレイの状態は壊さない。タブが裏にあって演出が進まなくても取り除かれるよう、保険のタイマーを置いている。
 
-**図表の描画アニメーション**（二段目。`src/viewer/draw.ts`・`drawPlan.ts`）: 塗り替えで現れるのは、完成した図解ではなく**白いキャンバス**（生成物の地。ライトは白、ダークは濃い灰で、モードに追従する）。その中で、図・表・文章が順に描かれる。「元のページ →（上から下へ）→ 白いキャンバス →（描画）→ 完成形」。
+**図表の描画アニメーション**（二段目。`src/viewer/draw.ts`（観測・タイマー・状態）・`drawCollect.ts`（対象の収集）・`drawStyle.ts`（CSS と印の付け外し）・`drawPlan.ts`（開始時刻・棒の判定・時間定数）。時間は `drawPlan.ts` の `STEP_DURATIONS_MS`、緩急は `constants.ts` の `EASE_CURVE` が唯一の定義。逐次の追記では、後ろに別の要素が続く＝閉じた要素の内側を、`ctx.complete` で再走査しない。単体テストは `draw.test.ts`・`drawCollect.test.ts`）: 塗り替えで現れるのは、完成した図解ではなく**白いキャンバス**（生成物の地。ライトは白、ダークは濃い灰で、モードに追従する）。その中で、図・表・文章が順に描かれる。「元のページ →（上から下へ）→ 白いキャンバス →（描画）→ 完成形」。
 - 流れ: `showOverlay` が `VIEWER_RENDER` に `animate`（= `canAnimate()`）を添えて送る。`animate` が true なら、viewer は書き込んだ直後に `startDrawing` で図表を**描画前の状態**にして待つ。塗り替えが終わると（`playReveal` の `finish`）、`overlay.ts` が `VIEWER_PLAY` を送り、viewer が描き始める。塗り替えの途中で解除（逆再生）されたら、合図は送らない。
 - 動きの定義（CSS）は viewer がこちらで固定し、**モデルには書かせない**（出力は変わらない。`OUTPUT_BUDGET_CHARS`・`MAX_TOKENS` に影響しない）。クラスと順序は、**DOM の並び順**で自動付与する: 塗りなしで線だけの `path`/`line` などは `.pv-draw`（`stroke-dashoffset`。長さは `getTotalLength()`。矢印の先端は、線が引き終わるまで出さない）、幅と下端（または高さと左端）がそろい、伸びる方向の長さが 2 種類以上ある、3 本以上の `rect` は棒として（同じ大きさの箱が並ぶだけのフローチャートは、棒にしない） `.pv-grow-y` / `.pv-grow-x`（`scale`、基線から伸びる）、そのほか（箱・文字・表の行・文章のブロック・背景つきのカード）は `.pv-pop`（`opacity` + 軽い `translate`）。弾ませない（`--pv-ease`）。棒の判定などの計画は `drawPlan.ts`（単体テストあり）、DOM の操作は `draw.ts`。
 - 画面に入った単位（図・表・文章のブロック）から描く（`IntersectionObserver`）。同時に入ったものは文書の並び順で、前の単位が終わるのを待って**直列**に始める。1 つの図で最後の要素が出終わるまで約 2.4 秒（`DRAW_UNIT_MAX_MS`。要素が多いと間隔を詰める）、描き始める期限は合図から約 10 秒（`DRAW_TOTAL_MAX_MS`。超えた分は即表示）。
@@ -111,7 +121,7 @@ lint は未導入。
 - **限界**: DOM 順が描いてほしい順と合わない図でも、壊れず DOM 順に描かれるだけ。合図から約 10 秒を過ぎて画面に入った図は、アニメーションなしで即表示される。`script` が後から足す要素は、隠れず、そのまま見える。体感の長さ: headed の Chromium で、図表の多い見本（カード・フローチャート・棒グラフ・表・画面外の図）を実時間で測ったところ、描画の開始は約 1.6 秒後、**最初の画面が描き終わるまで約 6.3 秒**（ライト/ダークとも）。作者（RI）が実機で見て「いい感じ」と確認済み。長いと感じたら、定数（`constants.ts` の `DRAW_UNIT_MAX_MS`・`DRAW_TOTAL_MAX_MS`、`drawPlan.ts` の `BLOCK_GAP_MS`・`STEP_GAP_MS`）で詰める。実際の Gemini の出力では未測定。
 - 逐次の表示でも、この描画アニメーションを使う（下の「逐次の表示」）。追加された部分だけを対象にする（`extend()`）。
 
-**逐次の表示**（`gemini.ts`・`sectionSplitter.ts`・`sse.ts`・`jobs.ts` の `createRenderStream`・`overlay.ts`・`viewer/index.ts`）: Gemini の応答を、全部届くのを待たず、完結した `<section>` の単位から順に表示する。生成の待ちと、表示（描画アニメーション）の時間を重ねる。
+**逐次の表示**（`gemini.ts`・`sectionSplitter.ts`・`codeFence.ts`・`sse.ts`・`renderSession.ts`（送信の直列化・失敗と `closed` の伝え方。`chrome.*` に触れず、単体テストできる）・`jobs.ts`・`overlay.ts`・`viewer/index.ts`。親 ⇔ viewer のメッセージ型と解釈は `shared/messages.ts` の `ViewerMessage`・`parseViewerMessage`）: Gemini の応答を、全部届くのを待たず、完結した `<section>` の単位から順に表示する。生成の待ちと、表示（描画アニメーション）の時間を重ねる。
 - **通信**: `:streamGenerateContent?alt=sse`。API キーはヘッダー、`AbortController` も従来どおり。`response.body` を読み、`takeSseEvents`（`sse.ts`）でイベントに分け、テキストの差分を `SectionSplitter` に渡す。SSE でない応答（全体が 1 つの JSON。配列でもよい）も、チャンクとして読む。終わったら、通信を必ず `abort()` する（途中で呼び出し側が失敗・中断したとき、接続を開いたままにしない）。
 - **単位**: 最も外側の `<section>…</section>` が閉じるたびに、**文書の連続した切片**として切り出す（最初の単位は、先頭の `<head>`・`<main>` の開きなどを含む）。つなぐと元の文書に戻る。viewer は、書きかけの文書へ**追記する**（`document.open()` を 1 回 → 単位ごとに `document.write()` → `document.close()`）。開いたままの `<main>` の中に後の単位が入るので、一括のときと同じ構造になり、生成物の `<script>` も、書き込まれたときに実行される。プロンプト（`prompt.ts`）で、`<head>` に CSS をすべて先に出す／本文は `<section>` ごとに完結させる／図・表・文章は `<section>` の中に置く／入れ子にしない／`<script>` は最後の `</section>` の後ろ、と指示している。
 - **流れ**: 最初の単位が届いた時点で `RENDER_START`（= 塗り替えの開始）→ 単位ごとに `RENDER_CHUNK` → 最後に `RENDER_END`（残り + `truncated`）。**塗り替えは、最初の単位が届いてから始める**（それまでは、元のページと、ポップアップの進捗が見える）。生成の開始と同時に始めると、最初の内容が届くまで、全面が白いキャンバスになるため（作者が選んだ）。送信は、サービスワーカーの連鎖で**直列**にして順序を守り、生成の通信は止めない。送信の失敗は、次の単位・終わりのときに伝える（`gemini.ts` は、`onUnit` が投げたエラーを、API のエラーと取り違えず、そのまま投げる）。
@@ -175,7 +185,7 @@ PageViz の目的は、文章を読まなくても図と表で理解できるこ
 ### 図解の計測（`scripts/measure.mjs`）
 
 実際の Gemini の出力は、プロンプトどおりになるとは限らない（#15・#16 の未検証の多くがこれ）。`npm run measure -- [--runs=N] [--model=<モデル>] [--scheme=light|dark] <URL>...` は、`dist/` を実 Chromium に読み込み（検証用コピーに `<all_urls>` を足す、E2E と同じ方式）、ページで `START` を送り、次を JSON で出す: 最初の表示（`RENDER_START` / `RENDER`）と完了までの時間、表示の方式（逐次か一括か）と単位数、SSE の形（`data:` 行の JSON が `candidates[0].content.parts[].text` を持つか）・`finishReason`・出力の文字数、`<svg>` の数と要素数・`viewBox` の幅・文字の表示上の大きさ、`<table>` の数と行数、限定パレットの変数・tone のクラスを使った回数と、パレットにない色の値、生成物の `<style>` の文字数（`styleChars`）、部品集の使い方（`artifact.kit`: 部品ごとの使用数・一覧にないアイコン名・`viz-fig` のない SVG の数）、描画後に隠れた要素や描画用のクラスが残っていないか。生成物（HTML）・画面の画像・結果は、OS の一時フォルダの `pageviz-measure` に保存する（リポジトリには入れない）。
-- API キーは `.env` の `GEMINI_API_KEY` だけを読み（`build.mjs` と同じ。`--env-file=<パス>` で変更）、表示しない。`--mock=<HTML>` なら Gemini を呼ばず、そのファイルを SSE で少しずつ流す（キー不要。スクリプト自体と見本の確認用。URL を省くと、ポート 5198 の検証用の記事を使う）。
+- API キーは `.env` の `GEMINI_API_KEY` だけを読み（`build.mjs` と同じ。`--env-file=<パス>` で変更）、表示しない。`--mock=<HTML>` なら Gemini を呼ばず、そのファイルを SSE で少しずつ流す（キー不要。スクリプト自体と見本の確認用。URL を省くと、空きポートで起動した検証用の記事を使う）。
 - サービスワーカーの `fetch` を包んで応答を `tee()` で記録し、`chrome.tabs.sendMessage` を包んで `RENDER*` の時刻を記録する（拡張機能の本体は変えない）。
 - **#16 の時点で、実際の Gemini では一度も実行していない**（このリポジトリの環境に `.env` がなかったため）。`--mock` での動作だけを確かめた。
 
