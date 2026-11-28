@@ -1,0 +1,94 @@
+// 設計図（PageViz-flow.drawio）の構造の検査。draw.io で編集したり、手でテキストを直したりしたときに、
+// 壊れやすい点（エッジの端が存在しない・id の重複・ノードの重なり・レーンからのはみ出し）を、機械的に確かめる。
+// 内容（処理の流れが現行の仕様と合っているか）までは、確かめられない。仕様を変えたら、図も更新すること（CLAUDE.md）。
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+// vitest は、リポジトリの直下で動く（jsdom 環境では、import.meta.url が file: として扱えないため、cwd から探す）。
+const xml = fs.readFileSync(path.join(process.cwd(), "PageViz-flow.drawio"), "utf8");
+const doc = new DOMParser().parseFromString(xml, "text/xml");
+const cells = [...doc.querySelectorAll("mxCell")];
+
+const geometryOf = (cell) => {
+  const g = cell.querySelector("mxGeometry");
+  if (!g) return null;
+  const [x, y, width, height] = ["x", "y", "width", "height"].map((name) => Number(g.getAttribute(name)));
+  return Number.isFinite(x + y + width + height) ? { x, y, width, height } : null;
+};
+
+const vertices = cells.filter((c) => c.getAttribute("vertex") === "1");
+const edges = cells.filter((c) => c.getAttribute("edge") === "1");
+const isLane = (c) => c.getAttribute("id")?.startsWith("lane_");
+// 重なりを調べる対象: レーン（入れ物）と、題・副題（文字だけ）を除く、図の部品
+const parts = vertices.filter((c) => !isLane(c) && !["title", "subtitle"].includes(c.getAttribute("id")));
+const lanes = vertices.filter(isLane);
+
+describe("PageViz-flow.drawio の構造", () => {
+  it("XML として読め、図の部品とエッジがある", () => {
+    expect(doc.querySelector("parsererror")).toBeNull();
+    expect(parts.length).toBeGreaterThan(20);
+    expect(edges.length).toBeGreaterThan(20);
+  });
+
+  it("id が重複していない", () => {
+    const ids = cells.map((c) => c.getAttribute("id"));
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
+  });
+
+  it("すべてのエッジの source と target が、存在する部品を指している", () => {
+    const known = new Set(vertices.map((c) => c.getAttribute("id")));
+    const broken = edges
+      .filter((e) => !known.has(e.getAttribute("source") ?? "") || !known.has(e.getAttribute("target") ?? ""))
+      .map((e) => e.getAttribute("id"));
+    expect(broken).toEqual([]);
+  });
+
+  it("すべての部品が座標と大きさを持つ", () => {
+    expect(parts.filter((c) => geometryOf(c) === null).map((c) => c.getAttribute("id"))).toEqual([]);
+  });
+
+  it("部品どうしが重ならない（ノードの重なりなし）", () => {
+    const overlaps = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      for (let j = i + 1; j < parts.length; j += 1) {
+        const a = geometryOf(parts[i]);
+        const b = geometryOf(parts[j]);
+        if (!a || !b) continue;
+        const separated = a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+        if (!separated) overlaps.push(`${parts[i].getAttribute("id")} × ${parts[j].getAttribute("id")}`);
+      }
+    }
+    expect(overlaps).toEqual([]);
+  });
+
+  it("すべての部品が、いずれかのレーンの中に収まっている", () => {
+    const laneBoxes = lanes.map(geometryOf);
+    const outside = parts
+      .filter((c) => {
+        const g = geometryOf(c);
+        return !laneBoxes.some(
+          (lane) => g.x >= lane.x && g.y >= lane.y && g.x + g.width <= lane.x + lane.width && g.y + g.height <= lane.y + lane.height,
+        );
+      })
+      .map((c) => c.getAttribute("id"));
+    expect(outside).toEqual([]);
+  });
+
+  it("現行の主な仕様が、図に書かれている（逐次の表示・中止・打ち切り・待ち時間・部品集・集計）", () => {
+    const text = [...doc.querySelectorAll("mxCell")].map((c) => c.getAttribute("value") ?? "").join("\n");
+    for (const keyword of [
+      "RENDER_START", // 逐次の表示
+      "CANCEL", // 中止
+      "RESTORE", // 解除
+      "OVERLAY_CLOSED", // ページ上のボタンからの通知
+      "VIEWER_PLAY", // 二段の描画の合図
+      "MAX_TOKENS", // 打ち切り
+      "page_outline", // 見出し・表の機械的な集計
+      "部品集", // viewer が注入する CSS
+      "abortRunningJob", // タブの移動・閉鎖でも打ち切る
+    ]) {
+      expect([keyword, text.includes(keyword)]).toEqual([keyword, true]);
+    }
+  });
+});

@@ -6,8 +6,10 @@ import {
   API_TOTAL_TIMEOUT_MS,
   GEMINI_ENDPOINT,
 } from "../shared/constants";
-import { describeApiError, parseApiError } from "../shared/geminiError";
+import { createFetchGuard } from "../shared/fetchGuard";
+import { type ApiErrorBody, describeApiError, parseApiError } from "../shared/geminiError";
 import { JobCancelledError } from "./cancel";
+import { stripCodeFence } from "./codeFence";
 import type { ErrorCode, ExtractedPage } from "../shared/messages";
 import { SYSTEM_INSTRUCTION, buildUserText } from "./prompt";
 import { SectionSplitter } from "./sectionSplitter";
@@ -28,13 +30,12 @@ interface GeminiPart {
   thought?: boolean;
 }
 
-interface GeminiResponseBody {
+interface GeminiResponseBody extends ApiErrorBody {
   candidates?: {
     content?: { parts?: GeminiPart[] };
     finishReason?: string;
   }[];
   promptFeedback?: { blockReason?: string };
-  error?: { code?: number; message?: string; status?: string; details?: unknown };
 }
 
 // 正常終了とみなす finishReason。これ以外（SAFETY・RECITATION・PROHIBITED_CONTENT・SPII 等）は中断エラーとする。
@@ -57,36 +58,19 @@ function checkAbnormalFinishReason(finishReason: string | undefined): void {
   throw new GeminiError("API_ERROR", `Gemini の出力が途中で中断されました（${finishReason}）。`);
 }
 
-// モデルがコードフェンスで囲って返した場合に、中身の HTML だけ取り出す。
-// ```html5 等の言語名、1 行フェンス、フェンス前後の短い説明文にも対応する（生 HTML 内部の <pre>```...```</pre> は壊さない）。
-export function stripCodeFence(text: string): string {
-  const trimmed = text.trim();
-  // 全体がコードフェンスで囲まれている場合（複数行・1 行とも）
-  const wholeMultiline = /^(`{3,})[^\r\n`]*\r?\n([\s\S]*?)\r?\n?\1$/.exec(trimmed);
-  if (wholeMultiline) return wholeMultiline[2]!.trim();
-  const wholeSingleLine = /^(`{3,})(?:[a-zA-Z0-9_+-]+[ \t]+)?([\s\S]+?)\1$/.exec(trimmed);
-  if (wholeSingleLine) return wholeSingleLine[2]!.trim();
-
-  // 先頭または末尾に説明文が付いていて、その中に HTML のコードフェンスがある場合
-  if (!trimmed.startsWith("<") || !trimmed.endsWith(">")) {
-    const embeddedMultiline = /(?:^|\r?\n)[ \t]*(`{3,})[^\r\n`]*\r?\n([\s\S]*?)\r?\n?[ \t]*\1[ \t]*(?=\r?\n|$)/.exec(
-      trimmed,
-    );
-    if (embeddedMultiline?.[2]?.includes("<")) return embeddedMultiline[2].trim();
-    const embeddedSingleLine = /(`{3,})(?:[a-zA-Z0-9_+-]+[ \t]+)?([^\r\n]*<[^\r\n]*)\1/.exec(trimmed);
-    if (embeddedSingleLine?.[2]) return embeddedSingleLine[2].trim();
+// 入力がブロックされていたら投げる（一括・逐次の応答で共通）。
+function throwIfBlocked(body: GeminiResponseBody): void {
+  const blockReason = body.promptFeedback?.blockReason;
+  if (blockReason) {
+    throw new GeminiError("API_ERROR", `Gemini が入力を処理できませんでした（${blockReason}）。`);
   }
-  return trimmed;
 }
 
 export function parseGeminiResponse(body: GeminiResponseBody): string {
   if (typeof body !== "object" || body === null) {
     throw new GeminiError("API_ERROR", "Gemini API から不正な形式の応答が返されました。");
   }
-  const blockReason = body.promptFeedback?.blockReason;
-  if (blockReason) {
-    throw new GeminiError("API_ERROR", `Gemini が入力を処理できませんでした（${blockReason}）。`);
-  }
+  throwIfBlocked(body);
 
   const candidate = Array.isArray(body.candidates) ? body.candidates[0] : undefined;
   const finishReason = typeof candidate?.finishReason === "string" ? candidate.finishReason : undefined;
@@ -151,16 +135,24 @@ export interface GenerateOptions {
   onUnit?: (html: string, index: number) => void | Promise<void>;
 }
 
-export interface ArtifactResult {
-  /** 単位を 1 つ以上、onUnit に渡した。true のとき html は空で、続きは tail を使う。 */
-  streamed: boolean;
-  /** streamed のとき: 最後の単位より後ろの残り（</main> や <script> など）。打ち切られたときは空。 */
-  tail: string;
-  /** streamed のとき: 途中で打ち切られた（MAX_TOKENS、または全体の時間の上限）。届いた分までを表示できる。 */
-  truncated: boolean;
-  /** streamed でないとき: 完成した HTML（一括の表示に使う） */
-  html: string;
-}
+/**
+ * 生成の結果。streamed で見分ける。
+ *  - streamed: true … 単位を 1 つ以上、onUnit に渡した（すでに表示している）。続きは tail を使う。
+ *  - streamed: false … 単位を切り出せなかった（onUnit を渡さなかった・<section> がない・閉じない）。完成した HTML を一括で表示する。
+ */
+export type ArtifactResult =
+  | {
+      streamed: true;
+      /** 最後の単位より後ろの残り（</main> や <script> など）。打ち切られたときは空。 */
+      tail: string;
+      /** 途中で打ち切られた（MAX_TOKENS、または全体の時間の上限）。届いた分までを表示できる。 */
+      truncated: boolean;
+    }
+  | {
+      streamed: false;
+      /** 完成した HTML（一括の表示に使う） */
+      html: string;
+    };
 
 // 応答（SSE、または、全体を 1 つの JSON にしたもの）を、チャンクごとに handle へ渡す。
 // データが届くたびに onData を呼ぶ（待ち時間の張り替えに使う）。
@@ -229,22 +221,14 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
   if (signal?.aborted) throw new JobCancelledError();
 
   // 待ち時間は 3 つ。全体の上限と、「最初の応答まで」→（データが届くたびに）「次のデータまで」に張り替える待ち。
-  // 届き続けている間は、全体の上限まで打ち切らない。
-  const controller = new AbortController();
-  let timedOut: TimeoutKind | null = null;
-  const expire = (kind: TimeoutKind) => (): void => {
-    timedOut ??= kind;
-    controller.abort();
-  };
-  const totalTimer = setTimeout(expire("total"), limits.totalMs);
-  let waitTimer = setTimeout(expire("first"), limits.firstResponseMs);
+  // 届き続けている間は、全体の上限まで打ち切らない。外からの中止の信号も、この通信の打ち切りにつながる。
+  const guard = createFetchGuard<TimeoutKind>(signal);
+  guard.setTimer("total", limits.totalMs);
+  guard.setTimer("first", limits.firstResponseMs);
   const onData = (): void => {
-    clearTimeout(waitTimer);
-    waitTimer = setTimeout(expire("idle"), limits.idleMs);
+    guard.clearTimer("first");
+    guard.setTimer("idle", limits.idleMs);
   };
-  // 外からの中止の信号を、この通信の打ち切りにつなぐ。
-  const onCancel = (): void => controller.abort();
-  signal?.addEventListener("abort", onCancel, { once: true });
 
   const splitter = onUnit ? new SectionSplitter() : null;
   let text = "";
@@ -261,7 +245,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
         contents: [{ role: "user", parts: [{ text: buildUserText(page) }] }],
         generationConfig: { temperature: 0.4 },
       }),
-      signal: controller.signal,
+      signal: guard.signal,
     });
 
     if (!response.ok) {
@@ -275,10 +259,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
         const status = typeof chunk.error.code === "number" ? chunk.error.code : 500;
         throw new GeminiError("API_ERROR", describeApiError(parseApiError(status, chunk), [apiKey]));
       }
-      const blockReason = chunk.promptFeedback?.blockReason;
-      if (blockReason) {
-        throw new GeminiError("API_ERROR", `Gemini が入力を処理できませんでした（${blockReason}）。`);
-      }
+      throwIfBlocked(chunk);
 
       const candidate = Array.isArray(chunk.candidates) ? chunk.candidates[0] : undefined;
       if (typeof candidate?.finishReason === "string" && candidate.finishReason) {
@@ -303,20 +284,21 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     const truncated = finishReason === "MAX_TOKENS";
     if (splitter && splitter.emitted > 0) {
       // 届いた分は、すでに表示している。打ち切られていても、そこまでは活かす。
-      return { streamed: true, tail: splitter.finish(truncated), truncated, html: "" };
+      return { streamed: true, tail: splitter.finish(truncated), truncated };
     }
     // 単位を切り出せなかった（<section> がない・閉じない）。一括の表示のために、全体を検証して返す。
     const html = parseGeminiResponse({ candidates: [{ content: { parts: [{ text }] }, finishReason }] });
-    return { streamed: false, tail: "", truncated: false, html };
+    return { streamed: false, html };
   } catch (error) {
     // 中止が最優先（打ち切られた通信は、タイムアウトや接続エラーに見えるため）
     if (signal?.aborted) throw new JobCancelledError();
     if (sinkFailure) throw sinkFailure.error;
     if (error instanceof GeminiError) throw error;
+    const { timedOut } = guard;
     if (timedOut === "total" && splitter && splitter.emitted > 0) {
       // 届き続けていたが、全体の上限に達した。届いた単位は表示済みなので、MAX_TOKENS と同じく「打ち切り」として、
       // そこまでを活かす（書きかけの残りは捨てる）。途切れ（idle）は通信の失敗なので、従来どおりエラーにする。
-      return { streamed: true, tail: splitter.finish(true), truncated: true, html: "" };
+      return { streamed: true, tail: splitter.finish(true), truncated: true };
     }
     if (timedOut) throw new GeminiError("TIMEOUT", timeoutMessage(timedOut, limits));
     if (text) {
@@ -324,10 +306,8 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     }
     throw new GeminiError("API_ERROR", "Gemini API に接続できませんでした。ネットワークを確認してください。");
   } finally {
-    clearTimeout(totalTimer);
-    clearTimeout(waitTimer);
-    signal?.removeEventListener("abort", onCancel);
-    // 読み終えていれば、何も起きない。途中で呼び出し側が失敗・中断したときは、応答の通信を開いたままにしない。
-    controller.abort();
+    // タイマーと購読を片付け、通信を打ち切る。読み終えていれば、何も起きない。
+    // 途中で呼び出し側が失敗・中断したときは、応答の通信を開いたままにしない。
+    guard.dispose();
   }
 }

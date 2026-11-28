@@ -1,6 +1,10 @@
 // 「ページを図解する」1回分の処理の制御。
 // 同意・API キーの確認 → 本文抽出 → Gemini → 上書き表示、の順に進める。
 // どの段階で失敗しても、元のページ表示は残す（失敗したら、重ねた表示を取り除いて元に戻す）。
+//
+// 状態の書き込みは、タブごとの世代番号（revisions）と直列キュー（stateChains）で守る。
+// 「待機」に戻す経路（cancelJob・restoreJob・handleOverlayClosed・タブの遷移/クローズ）は interruptJob と
+// resetIfCurrent を使い、処理自身の書き込みは writeStateIfCurrent を使う（後から始まった新しい処理の状態を上書きしない）。
 import {
   BLOCKED_URL_PATTERNS,
   MIN_PAGE_CHARS,
@@ -14,11 +18,13 @@ import {
   type ExtractedPage,
   type JobState,
   type LoadingStage,
+  isExtractResponse,
   loadingState,
 } from "../shared/messages";
 import { getApiKey, getJobState, getSettings, hasConsent, setJobState } from "../shared/storage";
 import { JobCancelledError } from "./cancel";
 import { GeminiError, generateArtifact } from "./gemini";
+import { createRenderSession } from "./renderSession";
 
 class JobError extends Error {
   readonly code: ErrorCode;
@@ -47,6 +53,9 @@ function toErrorState(error: unknown): JobState {
   return errorState("UNKNOWN", `予期しないエラーが発生しました: ${message}`);
 }
 
+// 「待機」の状態。呼び出し側が受け取って変更しても、ほかに影響しないよう、毎回新しい値を作る。
+const idleState = (): JobState => ({ status: "idle" });
+
 async function sendToTab(tabId: number, request: ContentRequest): Promise<ContentResponse> {
   const response = (await chrome.tabs.sendMessage(tabId, request)) as ContentResponse | undefined;
   return response ?? { ok: false, message: "ページから応答がありませんでした。" };
@@ -67,7 +76,7 @@ async function extractFromTab(tabId: number): Promise<ExtractedPage> {
   } catch {
     throw new JobError("EXTRACT_FAILED", "ページの本文を取得できませんでした。");
   }
-  if (!response.ok || !response.page) {
+  if (!isExtractResponse(response)) {
     throw new JobError("EXTRACT_FAILED", "ページの本文を取得できませんでした。");
   }
   if (response.page.text.length < MIN_PAGE_CHARS) {
@@ -87,70 +96,18 @@ async function sendRender(tabId: number, request: ContentRequest): Promise<{ clo
   if (!response.ok) {
     throw new JobError("RENDER_FAILED", `ページへの表示に失敗しました（${response.message}）。`);
   }
-  return { closed: response.closed === true };
-}
-
-async function renderInTab(tabId: number, html: string, streamId: string): Promise<void> {
-  await sendRender(tabId, { type: "RENDER", html, streamId });
+  return { closed: "closed" in response && response.closed === true };
 }
 
 function createStreamId(tabId: number): string {
   return `${tabId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/**
- * 逐次の表示（RENDER_START → RENDER_CHUNK → RENDER_END）。
- * 完結した単位が届くたびに、コンテンツスクリプトへ送る。送信は、前の送信が終わってから次を送る（順序を守る）。
- * 生成の通信を止めないよう、送信の完了は待たず、失敗は、次の単位・終わりのときに伝える。
- */
-function createRenderStream(tabId: number, job: RunningJob) {
-  const { streamId } = job;
-  let started = false; // RENDER_START を送り始めた（重ねた表示が出ているかもしれない）
-  let failure: { error: unknown } | undefined;
-  let chain: Promise<void> = Promise.resolve();
-  // 送信の連鎖の中で更新されるため、読むときは関数を介す（TypeScript が、更新を見落として絞り込まないように）。
-  const currentFailure = (): { error: unknown } | undefined => failure;
-
-  const enqueue = (request: ContentRequest): void => {
-    chain = chain.then(async () => {
-      if (failure || job.cancelled) return; // 失敗・中止の後は、送らない
-      try {
-        const { closed } = await sendRender(tabId, request);
-        // 表示がすでに取り除かれている（利用者が閉じた・別の処理に置き換わった）。続きは送らず、中断する。
-        if (closed) failure = { error: new JobCancelledError() };
-      } catch (error) {
-        failure = { error };
-      }
-    });
-  };
-
-  return {
-    streamId,
-    get started(): boolean {
-      return started;
-    },
-    /** gemini.ts の onUnit に渡す。前の送信が失敗していたら、ここで投げて、生成を打ち切る。 */
-    onUnit(html: string, index: number): void {
-      const previous = currentFailure();
-      if (previous) throw previous.error;
-      if (job.cancelled) throw new JobCancelledError();
-      started = true;
-      job.renderStarted = true;
-      enqueue(
-        index === 0 ? { type: "RENDER_START", streamId, html } : { type: "RENDER_CHUNK", streamId, html },
-      );
-    },
-    /** 残りを送って、文書を閉じさせ、すべての送信が終わるのを待つ。失敗していたら投げる。 */
-    async end(html: string, truncated: boolean): Promise<void> {
-      const previous = currentFailure();
-      if (previous) throw previous.error;
-      enqueue({ type: "RENDER_END", streamId, html, truncated });
-      await chain;
-      const last = currentFailure();
-      if (last) throw last.error;
-    },
-  };
-}
+// 重ねた表示をどう出したか。失敗・中止のとき、取り除く必要があるかの判断に使う。
+//  - none: まだ出していない
+//  - stream: 逐次の表示（RENDER_START を送り始めた）
+//  - bulk: 一括の表示（RENDER を送り始めた）
+type RenderMode = "none" | "stream" | "bulk";
 
 // 実行中の処理（タブごと）。「中止」で、Gemini への通信の打ち切りと、各段階の境目での停止に使う。
 // サービスワーカーが再起動すると失われるが、そのときは処理自体も止まっているので問題ない。
@@ -159,7 +116,7 @@ interface RunningJob {
   controller: AbortController;
   revision: number;
   streamId: string;
-  renderStarted: boolean;
+  render: RenderMode;
   enteredStage: boolean;
   initPromise?: Promise<JobState>;
 }
@@ -216,6 +173,43 @@ function enqueueStateOp<T>(tabId: number, fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+// ---------- 状態の書き込み（世代で守る） ----------
+
+/** この処理が、まだ現行か（中止・タブ閉鎖・新しい処理への置き換えが起きていない）。 */
+function isCurrentJob(tabId: number, job: RunningJob): boolean {
+  return (
+    !job.cancelled && !removedTabs.has(tabId) && runningJobs.get(tabId) === job && revisions.get(tabId) === job.revision
+  );
+}
+
+/** 処理自身の状態の書き込み。書く直前に、まだ現行のときだけ書く（古い処理が、新しい処理の状態を上書きしない）。 */
+function writeStateIfCurrent(tabId: number, job: RunningJob, state: JobState): Promise<void> {
+  return enqueueStateOp(tabId, async () => {
+    if (!isCurrentJob(tabId, job)) return;
+    await setJobState(tabId, state);
+  });
+}
+
+/**
+ * 実行中の処理を打ち切り、世代番号を進める（状態は書かない）。戻り値の世代番号を resetIfCurrent に渡す。
+ * 同期的に行うので、呼んだ直後に、cancelled = true と abort() が効いている。
+ */
+function interruptJob(tabId: number): number {
+  const revision = nextRevision(tabId);
+  abortRunningJob(tabId);
+  return revision;
+}
+
+/** 世代番号が、interruptJob で得たまま（後から別の処理が始まっていない）のときだけ、状態を「待機」に戻す。 */
+function resetIfCurrent(tabId: number, revision: number): Promise<void> {
+  return enqueueStateOp(tabId, async () => {
+    if (removedTabs.has(tabId) || revisions.get(tabId) !== revision) return;
+    await setJobState(tabId, idleState());
+  });
+}
+
+// ---------- 開始・中止・解除 ----------
+
 export async function startJob(tabId: number): Promise<JobState> {
   // 処理中なら二重に始めない（中止済みのものは数えない）。
   // 1 つ目がまだ序盤の前提確認中（loading を書く前）なら、最初の状態が確定するのを待って返す。
@@ -240,7 +234,7 @@ export async function startJob(tabId: number): Promise<JobState> {
     controller: new AbortController(),
     revision,
     streamId: createStreamId(tabId),
-    renderStarted: false,
+    render: "none",
     enteredStage: false,
     initPromise,
   };
@@ -256,7 +250,7 @@ export async function startJob(tabId: number): Promise<JobState> {
   } finally {
     if (job.initPromise) {
       job.initPromise = undefined;
-      resolveInit({ status: "idle" });
+      resolveInit(idleState());
     }
     // 中止の後に始まった別の処理を消さないよう、自分のときだけ消す。
     if (runningJobs.get(tabId) === job) runningJobs.delete(tabId);
@@ -281,18 +275,58 @@ export function abortRunningJob(tabId: number): void {
  * 通信中でない段階（本文の抽出など）は打ち切れないので、実行中の処理が次の段階に進む前に止まる。
  */
 export async function cancelJob(tabId: number): Promise<JobState> {
-  // 呼び出しの同期パス内で即座に cancelled = true と abort() を実行する。
-  const rev = nextRevision(tabId);
-  abortRunningJob(tabId);
-  const idle: JobState = { status: "idle" };
+  const rev = interruptJob(tabId);
   await enqueueStateOp(tabId, async () => {
     if (removedTabs.has(tabId)) return;
-    // 直後に新しい startJob が始まり、すでに段階を進めて状態を書いていたら上書きしない。
+    // 直後に新しい startJob が始まり、すでに段階を進めて状態を書いていたら上書きしない
+    // （まだ段階に入っていない新しい処理の「待機」への巻き戻しは、前の処理の残り状態を消すために行う）。
     const active = runningJobs.get(tabId);
     if (revisions.get(tabId) !== rev && (!active || active.enteredStage)) return;
-    await setJobState(tabId, idle);
+    await setJobState(tabId, idleState());
   });
-  return idle;
+  return idleState();
+}
+
+// ---------- 処理の本体 ----------
+
+type Prerequisites =
+  | { ok: true; apiKey: string }
+  // persist: state を状態として保存するか。false なら、前回の状態を消して（待機に戻して）、応答でだけ返す。
+  | { ok: false; state: JobState; persist: boolean };
+
+/**
+ * 前提条件（同意・API キー・対応するページ）の確認。満たさないときは、その状態を返す。
+ * 同意・API キーが足りないときは、状態として保存せず（ポップアップが、同意画面・設定画面へ誘導する）、
+ * 対応しないページのときは、エラーとして保存する。
+ */
+async function checkPrerequisites(tabId: number, ensureActive: () => void): Promise<Prerequisites> {
+  const consented = await hasConsent();
+  ensureActive();
+  if (!consented) {
+    return {
+      ok: false,
+      persist: false,
+      state: errorState("NO_CONSENT", "ページ内容を Gemini API へ送信することへの同意が必要です。"),
+    };
+  }
+
+  const apiKey = await getApiKey();
+  ensureActive();
+  if (!apiKey) {
+    return { ok: false, persist: false, state: errorState("NO_API_KEY", "Gemini API キーが設定されていません。") };
+  }
+
+  const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+  ensureActive();
+  if (tab?.url) tabUrls.set(tabId, tab.url);
+  if (!isSupportedUrl(tab?.url)) {
+    return {
+      ok: false,
+      persist: true,
+      state: errorState("UNSUPPORTED_PAGE", "このページでは PageViz を実行できません。"),
+    };
+  }
+  return { ok: true, apiKey };
 }
 
 async function runJob(
@@ -302,21 +336,23 @@ async function runJob(
   onInitialized: (state: JobState) => void,
 ): Promise<JobState> {
   // 中止・タブ閉鎖・新しい処理への置き換えが起きていたら、次の段階に進まない。
-  const isCurrent = (): boolean =>
-    !job.cancelled && !removedTabs.has(tabId) && runningJobs.get(tabId) === job && revisions.get(tabId) === job.revision;
   const ensureActive = (): void => {
-    if (!isCurrent()) throw new JobCancelledError();
+    if (!isCurrentJob(tabId, job)) throw new JobCancelledError();
   };
   const writeState = async (state: JobState): Promise<void> => {
     ensureActive();
-    await enqueueStateOp(tabId, async () => {
-      if (!isCurrent()) return;
-      await setJobState(tabId, state);
-    });
+    await writeStateIfCurrent(tabId, job, state);
     ensureActive();
   };
 
-  const stream = createRenderStream(tabId, job);
+  const stream = createRenderSession({
+    streamId: job.streamId,
+    send: (request) => sendRender(tabId, request),
+    isCancelled: () => job.cancelled,
+    onStarted: () => {
+      job.render = "stream";
+    },
+  });
 
   try {
     const current = await enqueueStateOp(tabId, () => getJobState(tabId));
@@ -328,34 +364,11 @@ async function runJob(
       return current;
     }
 
-    // 前提条件。満たさない場合は状態としては保存せず（前回のエラーも消して）、
-    // ポップアップに直接返す。ポップアップが同意画面・設定画面へ誘導する。
-    const consented = await hasConsent();
-    ensureActive();
-    if (!consented) {
-      await writeState({ status: "idle" });
-      const state = errorState("NO_CONSENT", "ページ内容を Gemini API へ送信することへの同意が必要です。");
-      onInitialized(state);
-      return state;
-    }
-
-    const apiKey = await getApiKey();
-    ensureActive();
-    if (!apiKey) {
-      await writeState({ status: "idle" });
-      const state = errorState("NO_API_KEY", "Gemini API キーが設定されていません。");
-      onInitialized(state);
-      return state;
-    }
-
-    const tab = await chrome.tabs.get(tabId).catch(() => undefined);
-    ensureActive();
-    if (tab?.url) tabUrls.set(tabId, tab.url);
-    if (!isSupportedUrl(tab?.url)) {
-      const state = errorState("UNSUPPORTED_PAGE", "このページでは PageViz を実行できません。");
-      await writeState(state);
-      onInitialized(state);
-      return state;
+    const prerequisites = await checkPrerequisites(tabId, ensureActive);
+    if (!prerequisites.ok) {
+      await writeState(prerequisites.persist ? prerequisites.state : idleState());
+      onInitialized(prerequisites.state);
+      return prerequisites.state;
     }
 
     // 段階ごとに状態を更新する（ポップアップの円形プログレスバーが、これを購読して進み具合を示す）。
@@ -377,7 +390,7 @@ async function runJob(
     ensureActive();
     await enter("generate");
     const result = await generateArtifact({
-      apiKey,
+      apiKey: prerequisites.apiKey,
       model,
       page,
       signal: job.controller.signal,
@@ -390,8 +403,8 @@ async function runJob(
       await stream.end(result.tail, result.truncated);
     } else {
       // 単位を切り出せなかった（<section> がない・閉じない）。一括で表示する。
-      job.renderStarted = true;
-      await renderInTab(tabId, result.html, job.streamId);
+      job.render = "bulk";
+      await sendRender(tabId, { type: "RENDER", html: result.html, streamId: job.streamId });
     }
     ensureActive();
 
@@ -400,63 +413,50 @@ async function runJob(
     return done;
   } catch (error) {
     // 重ねた表示が出ていれば、自分の表示だけを取り除く。
-    // 後続の新しい処理がすでに始まっている場合は無条件 RESTORE を抑止し、streamId で自分の表示に限定する。
+    // 後続の新しい処理がすでに始まっている場合は、逐次の表示だったときだけ送る（streamId で自分の表示に限定する）。
     const restore = async (): Promise<void> => {
-      if (removedTabs.has(tabId) || !job.renderStarted) return;
-      if (latestJobs.get(tabId) !== job && !stream.started) return;
+      if (removedTabs.has(tabId) || job.render === "none") return;
+      if (latestJobs.get(tabId) !== job && job.render !== "stream") return;
       await sendToTab(tabId, { type: "RESTORE", streamId: job.streamId }).catch(() => undefined);
     };
-    if (error instanceof JobCancelledError || !isCurrent()) {
+    if (error instanceof JobCancelledError || !isCurrentJob(tabId, job)) {
       // 状態は解除・リセット側が更新しているので、古い処理自身は書かない。
       await restore();
-      return { status: "idle" };
+      return idleState();
     }
     // 失敗しても、元のページを壊さない。生成の途中から重ねていた表示は、取り除く。
     await restore();
     const state = toErrorState(error);
-    await enqueueStateOp(tabId, async () => {
-      if (!isCurrent()) return;
-      await setJobState(tabId, state);
-    });
-    if (!isCurrent()) return { status: "idle" };
+    await writeStateIfCurrent(tabId, job, state);
+    if (!isCurrentJob(tabId, job)) return idleState();
     onInitialized(state);
     return state;
   }
 }
 
 export async function restoreJob(tabId: number): Promise<JobState> {
-  const rev = nextRevision(tabId);
-  abortRunningJob(tabId);
+  const rev = interruptJob(tabId);
   // コンテンツスクリプトがいない（ページが移動した等）場合も、状態は元に戻す。
   await sendToTab(tabId, { type: "RESTORE" }).catch(() => undefined);
-  const idle: JobState = { status: "idle" };
-  await enqueueStateOp(tabId, async () => {
-    if (removedTabs.has(tabId) || revisions.get(tabId) !== rev) return;
-    await setJobState(tabId, idle);
-  });
-  return idle;
+  await resetIfCurrent(tabId, rev);
+  return idleState();
 }
 
 /** ページ上の「元の表示に戻す」ボタンから通知されたとき。新しい処理の状態は壊さない。 */
 export async function handleOverlayClosed(tabId: number, streamId?: string): Promise<void> {
   const running = runningJobs.get(tabId);
   if (running && !running.cancelled) {
-    const matchesRunning = streamId !== undefined ? running.streamId === streamId : running.renderStarted;
+    const matchesRunning = streamId !== undefined ? running.streamId === streamId : running.render !== "none";
     if (!matchesRunning) return;
-    abortRunningJob(tabId);
   }
-  const rev = nextRevision(tabId);
-  await enqueueStateOp(tabId, async () => {
-    if (removedTabs.has(tabId) || revisions.get(tabId) !== rev) return;
-    await setJobState(tabId, { status: "idle" });
-  });
+  await resetIfCurrent(tabId, interruptJob(tabId));
 }
 
 /** タブが閉じられたとき。実行中の処理を打ち切り、storage.session に孤立データが残らないようにする。 */
 export async function handleTabRemoved(tabId: number): Promise<void> {
   rememberRemovedTab(tabId);
   abortRunningJob(tabId);
-  await enqueueStateOp(tabId, () => setJobState(tabId, { status: "idle" }));
+  await enqueueStateOp(tabId, () => setJobState(tabId, idleState()));
 }
 
 /** タブの読み込み開始または SPA 遷移（URL 変化）のとき。同一ページ内のハッシュ移動は除く。 */
@@ -481,27 +481,18 @@ export async function handleTabUpdated(
     }
 
     const prevStreamId = latestJobs.get(tabId)?.streamId;
-    const rev = nextRevision(tabId);
-    abortRunningJob(tabId);
+    const rev = interruptJob(tabId);
     // SPA 遷移ではドキュメントが破棄されないため、残っている旧ページのオーバーレイも即座に取り除く。
     await sendToTab(tabId, {
       type: "RESTORE",
       ...(prevStreamId !== undefined ? { streamId: prevStreamId } : {}),
       immediate: true,
     }).catch(() => undefined);
-    await enqueueStateOp(tabId, async () => {
-      if (removedTabs.has(tabId) || revisions.get(tabId) !== rev) return;
-      await setJobState(tabId, { status: "idle" });
-    });
+    await resetIfCurrent(tabId, rev);
     return;
   }
 
   if (changeInfo.status !== "loading") return;
   tabUrls.delete(tabId);
-  const rev = nextRevision(tabId);
-  abortRunningJob(tabId);
-  await enqueueStateOp(tabId, async () => {
-    if (removedTabs.has(tabId) || revisions.get(tabId) !== rev) return;
-    await setJobState(tabId, { status: "idle" });
-  });
+  await resetIfCurrent(tabId, interruptJob(tabId));
 }

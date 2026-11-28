@@ -1,0 +1,48 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "react"],
+  "categories": { "correctness": "error" },
+  "env": { "es2022": true },
+  "ignorePatterns": ["dist/**", "node_modules/**", "public/**", "assets/**", ".claude/**"],
+  "rules": {
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
+    "eqeqeq": ["error", "always", { "null": "ignore" }],
+    "react/set-state-in-effect": "warn"
+  },
+  "overrides": [
+    {
+      "files": ["src/background/**", "src/shared/**"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          { "name": "window", "message": "サービスワーカー（background）や共有コードには window がない。DOM は content・viewer・popup・options だけで使う。" },
+          { "name": "document", "message": "サービスワーカー（background）や共有コードには document がない。DOM は content・viewer・popup・options だけで使う。" },
+          { "name": "localStorage", "message": "サービスワーカーには localStorage がない。chrome.storage（src/shared/storage.ts）を使う。" },
+          { "name": "sessionStorage", "message": "サービスワーカーには sessionStorage がない。chrome.storage.session（src/shared/storage.ts）を使う。" }
+        ]
+      }
+    },
+    {
+      "files": ["src/viewer/**"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          { "name": "chrome", "message": "viewer は sandbox のページで、拡張機能 API に届かない（CSP とマニフェストの sandbox）。親との連携は postMessage だけ。" },
+          { "name": "browser", "message": "viewer は sandbox のページで、拡張機能 API に届かない。" }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/*.test.mjs"],
+      "rules": {
+        "no-restricted-globals": "off"
+      }
+    },
+    {
+      "files": ["e2e/**", "scripts/**", "vitest.config.ts"],
+      "env": { "node": true }
+    }
+  ]
+}

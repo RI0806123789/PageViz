@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ARTIFACT_COLOR_ROLES, ARTIFACT_PALETTE } from "../shared/constants";
+import { ARTIFACT_COLOR_ROLES, ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE } from "../shared/constants";
 import { ICONS, ICON_NAMES, iconSvg } from "../shared/icons";
-import { KIT_CSS, KIT_STYLE_ID, prepareDocument } from "./kit";
+import { KIT_CSS, KIT_STYLE_ID, TRUNCATED_NOTICE, prepareDocument } from "./kit";
 
 // data: の URL（アイコンのマスク）を除いた CSS。色の検査は、この部分で行う。
 const cssWithoutData = KIT_CSS.replace(/url\("data:[^"]*"\)/g, "url()");
@@ -56,7 +56,7 @@ describe("部品集の CSS: 構造と文字の階層", () => {
     expect(before).toContain("font:16px/1.6");
     expect(KIT_CSS.endsWith("}")).toBe(true);
     // 括弧が対応し、層の外に規則が漏れていない: 層の { から最後の } の手前まで、深さが 1 を下回らない
-    const chars = [...cssWithoutData.slice(cssWithoutData.indexOf("@layer viz-kit{"))];
+    const chars = cssWithoutData.slice(cssWithoutData.indexOf("@layer viz-kit{")).split(""); // 括弧の数を数えるだけなので、UTF-16 の単位でよい
     const open = chars.indexOf("{");
     let depth = 0;
     let minInside = Infinity;
@@ -102,6 +102,18 @@ describe("部品集の CSS: 構造と文字の階層", () => {
 
   it("評価の点は、0〜5 に収める（範囲外の --v でも崩れない）", () => {
     expect(KIT_CSS).toContain("width:calc(min(max(var(--v,0),0),5)*14px)");
+  });
+});
+
+describe("打ち切りの通知（TRUNCATED_NOTICE）", () => {
+  it("部品集の .viz-notice を使い、インラインの style・パレット外の色・描画アニメーション用の pv- を持たない", () => {
+    expect(TRUNCATED_NOTICE).toContain('class="viz-notice"');
+    expect(TRUNCATED_NOTICE).not.toMatch(/style=|#[0-9a-f]{3,8}\b|pv-/i);
+    expect(KIT_CSS).toMatch(/\.viz-notice\{[^}]*var\(--surface\)[^}]*var\(--muted\)/);
+  });
+
+  it("本文と同じ最大幅（ARTIFACT_MAX_WIDTH）に合わせる", () => {
+    expect(KIT_CSS).toContain(`.viz-notice{max-width:${ARTIFACT_MAX_WIDTH}px`);
   });
 });
 

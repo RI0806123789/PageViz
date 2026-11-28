@@ -75,21 +75,90 @@ export function loadTerms(file) {
     .filter((line) => line && !line.startsWith("#"));
 }
 
+// ---- コマンドの部品（git や標準出力に触れない純粋な処理。privacy-check.test.mjs が確かめる） ----
+
+/**
+ * コマンドライン引数を読む。
+ * @param {string[]} argv process.argv.slice(2)
+ * @param {Record<string, string | undefined>} env 環境変数（PRIVACY_TERMS_FILE）
+ * @returns {{ termsFile: string | undefined, base: string | undefined }}
+ */
+export function parseArgs(argv, env = {}) {
+  // 「--名前 値」の値を取る。値がない（末尾、または次が別のオプション）ときは undefined。
+  const option = (name) => {
+    const i = argv.indexOf(name);
+    const value = i >= 0 ? argv[i + 1] : undefined;
+    return value === undefined || value.startsWith("--") ? undefined : value;
+  };
+  return { termsFile: option("--terms") ?? env.PRIVACY_TERMS_FILE, base: option("--base") };
+}
+
+/**
+ * 1 つの文字列を行ごとに調べ、見つけたものを（値を伏せて）返す。where には、行番号（:1 から）が付く。
+ * @param {string} text
+ * @param {string} where 場所の表示（例: "[ファイル] src/a.ts"）
+ * @param {string[]} terms
+ * @returns {{ where: string, category: string, value: string }[]}
+ */
+export function scanText(text, where, terms = []) {
+  const findings = [];
+  text.split("\n").forEach((line, i) => {
+    for (const issue of findIssues(line, terms)) {
+      findings.push({ where: `${where}:${i + 1}`, category: issue.category, value: mask(issue.match) });
+    }
+  });
+  return findings;
+}
+
+/**
+ * `git log -p --format="@@COMMIT %h %s"` の出力から、追加された行（履歴に残る行）を取り出す。
+ * ファイルの見出し（+++）と、削除・文脈の行は除く。
+ * @param {string} log
+ * @returns {{ where: string, text: string }[]}
+ */
+export function addedLinesFromLog(log) {
+  const added = [];
+  let commit = "";
+  for (const line of log.split("\n")) {
+    if (line.startsWith("@@COMMIT ")) commit = line.slice(9, 40);
+    else if (line.startsWith("+") && !line.startsWith("+++")) added.push({ where: `[履歴 ${commit}]`, text: line.slice(1) });
+  }
+  return added;
+}
+
+/**
+ * 検出の集計。分類ごとの件数（多い順）と、場所の一覧（同じ場所・分類・値の重複を除き、先頭から limit 件）。
+ * @param {{ where: string, category: string, value: string }[]} findings
+ * @param {number} limit
+ */
+export function summarize(findings, limit = 60) {
+  const counts = new Map();
+  for (const f of findings) counts.set(f.category, (counts.get(f.category) ?? 0) + 1);
+  const byCategory = [...counts].sort((a, b) => b[1] - a[1]);
+
+  const seen = new Set();
+  const locations = [];
+  for (const f of findings) {
+    const key = `${f.where}|${f.category}|${f.value}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (locations.length >= limit) break;
+    locations.push(f);
+  }
+  return { total: findings.length, byCategory, locations };
+}
+
 // ---- コマンドとして実行したとき ----
 
 function main() {
-  const args = process.argv.slice(2);
-  const option = (name) => {
-    const i = args.indexOf(name);
-    return i >= 0 ? args[i + 1] : undefined;
-  };
   const repo = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
   const git = (...gitArgs) => execFileSync("git", ["-C", repo, ...gitArgs], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
 
-  const termsFile = option("--terms") ?? process.env.PRIVACY_TERMS_FILE;
+  const args = parseArgs(process.argv.slice(2), process.env);
+  const termsFile = args.termsFile;
   const terms = loadTerms(termsFile);
   const base =
-    option("--base") ??
+    args.base ??
     (() => {
       try {
         return git("merge-base", "HEAD", "origin/main").trim();
@@ -100,13 +169,7 @@ function main() {
   const range = base ? [`${base}..HEAD`] : ["HEAD"];
 
   const findings = [];
-  const scan = (text, where) => {
-    text.split("\n").forEach((line, i) => {
-      for (const issue of findIssues(line, terms)) {
-        findings.push({ where: `${where}:${i + 1}`, category: issue.category, value: mask(issue.match) });
-      }
-    });
-  };
+  const scan = (text, where) => findings.push(...scanText(text, where, terms));
 
   // 1. 追跡ファイル
   const files = git("ls-files", "-z").split("\0").filter(Boolean);
@@ -119,10 +182,8 @@ function main() {
     }
   }
   // 2. 履歴の、追加された行
-  let commit = "";
-  for (const line of git("log", "-p", "--no-color", "--format=@@COMMIT %h %s", ...range).split("\n")) {
-    if (line.startsWith("@@COMMIT ")) commit = line.slice(9, 40);
-    else if (line.startsWith("+") && !line.startsWith("+++")) scan(line.slice(1), `[履歴 ${commit}]`);
+  for (const { where, text } of addedLinesFromLog(git("log", "-p", "--no-color", "--format=@@COMMIT %h %s", ...range))) {
+    scan(text, where);
   }
   // 3. メタデータ
   scan(git("log", "--format=%an <%ae> | %cn <%ce>", ...range), "[作者・コミッター]");
@@ -138,19 +199,11 @@ function main() {
     console.log("検出: 0 件。問題は見つかりませんでした。");
     return;
   }
-  const byCategory = new Map();
-  for (const f of findings) byCategory.set(f.category, (byCategory.get(f.category) ?? 0) + 1);
-  console.log(`検出: ${findings.length} 件`);
-  for (const [category, n] of [...byCategory].sort((a, b) => b[1] - a[1])) console.log(`  ${category}: ${n} 件`);
+  const { total, byCategory, locations } = summarize(findings);
+  console.log(`検出: ${total} 件`);
+  for (const [category, n] of byCategory) console.log(`  ${category}: ${n} 件`);
   console.log("\n--- 場所（重複を除く。先頭 60 件）---");
-  const seen = new Set();
-  for (const f of findings) {
-    const key = `${f.where}|${f.category}|${f.value}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (seen.size > 60) break;
-    console.log(`${f.where}  ${f.category}  ${f.value}`);
-  }
+  for (const f of locations) console.log(`${f.where}  ${f.category}  ${f.value}`);
   process.exitCode = 1;
 }
 
