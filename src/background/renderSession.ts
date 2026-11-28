@@ -28,12 +28,16 @@ export interface RenderSession {
   readonly onUnit: (html: string, index: number) => void;
   /** 残りを送って、文書を閉じさせ、すべての送信が終わるのを待つ。失敗していたら投げる。 */
   readonly end: (html: string, truncated: boolean) => Promise<void>;
+  /** 以降の未送信キューを抑止する（API エラーや途中切断のときも、残りの送信を止める）。 */
+  readonly abort: () => void;
+  /** 現在進行中の送信があれば、それが落ち着くまで待つ（例外は投げない）。 */
+  readonly flush: () => Promise<void>;
 }
 
 export function createRenderSession(deps: RenderSessionDeps): RenderSession {
   const { streamId } = deps;
   // 送信の連鎖の中で更新される。オブジェクトに入れて読むので、TypeScript が、更新を見落として絞り込むことがない。
-  const status: { failure?: { error: unknown } } = {};
+  const status: { failure?: { error: unknown }; stopped: boolean } = { stopped: false };
   let chain: Promise<void> = Promise.resolve();
 
   const throwIfFailed = (): void => {
@@ -43,7 +47,8 @@ export function createRenderSession(deps: RenderSessionDeps): RenderSession {
 
   const enqueue = (request: ContentRequest): void => {
     chain = chain.then(async () => {
-      if (status.failure || deps.isCancelled()) return; // 失敗・中止の後は、送らない
+      if (status.stopped || status.failure || deps.isCancelled()) return; // 停止・失敗・中止の後は、送らない
+      deps.onStarted();
       try {
         const { closed } = await deps.send(request);
         // 表示がすでに取り除かれている。続きは送らず、中断する。
@@ -57,15 +62,21 @@ export function createRenderSession(deps: RenderSessionDeps): RenderSession {
   return {
     onUnit: (html, index) => {
       throwIfFailed();
-      if (deps.isCancelled()) throw new JobCancelledError();
-      deps.onStarted();
+      if (status.stopped || deps.isCancelled()) throw new JobCancelledError();
       enqueue(index === 0 ? { type: "RENDER_START", streamId, html } : { type: "RENDER_CHUNK", streamId, html });
     },
     end: async (html, truncated) => {
       throwIfFailed();
+      if (status.stopped || deps.isCancelled()) throw new JobCancelledError();
       enqueue({ type: "RENDER_END", streamId, html, truncated });
       await chain;
       throwIfFailed();
+    },
+    abort: () => {
+      status.stopped = true;
+    },
+    flush: async () => {
+      await chain;
     },
   };
 }

@@ -431,9 +431,18 @@ async function runJob(
     // 重ねた表示が出ていれば、自分の表示だけを取り除く。
     // 後続の新しい処理がすでに始まっている場合は、逐次の表示だったときだけ送る（streamId で自分の表示に限定する）。
     const restore = async (): Promise<void> => {
-      if (removedTabs.has(tabId) || job.render === "none") return;
-      if (latestJobs.get(tabId) !== job && job.render !== "stream") return;
-      await sendToTab(tabId, { type: "RESTORE", streamId: job.streamId }).catch(() => undefined);
+      stream.abort();
+      const shouldSend = (): boolean =>
+        !removedTabs.has(tabId) && job.render !== "none" && (latestJobs.get(tabId) === job || job.render === "stream");
+      // すでに RENDER_START が送信中（viewer の準備待ち）なら、先に RESTORE を送って待機を即座に中断させる。
+      if (shouldSend()) {
+        await sendToTab(tabId, { type: "RESTORE", streamId: job.streamId }).catch(() => undefined);
+      }
+      await stream.flush();
+      // 進行中の送信が終わった後に表示が残っている場合も、確実に取り除く（RESTORE は冪等）。
+      if (shouldSend()) {
+        await sendToTab(tabId, { type: "RESTORE", streamId: job.streamId }).catch(() => undefined);
+      }
     };
     if (error instanceof JobCancelledError || !isCurrentJob(tabId, job)) {
       // 状態は解除・リセット側が更新しているので、古い処理自身は書かない。

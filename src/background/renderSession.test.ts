@@ -128,4 +128,33 @@ describe("createRenderSession（逐次の表示の送信）", () => {
 
     expect(sent).toHaveLength(1); // 2 つ目は、中止の後なので送られない
   });
+
+  it("abort() を呼ぶと、未送信キューが抑止され（onStarted も呼ばれず）、flush() で進行中の送信完了を待てる", async () => {
+    const { session, sent, onStarted } = createHarness();
+
+    // まだマイクロタスクが走る前に abort すると、1 件も送られない
+    session.onUnit("<a>", 0);
+    session.abort();
+    await session.flush();
+    expect(sent).toHaveLength(0);
+    expect(onStarted).not.toHaveBeenCalled();
+
+    // 1 つ目が送信中に abort されたら、2 つ目は抑止しつつ 1 つ目の完了を flush で待てる
+    const second = createHarness();
+    second.session.onUnit("<a>", 0);
+    second.session.onUnit("<b>", 1);
+    await vi.waitFor(() => expect(second.sent).toHaveLength(1));
+    second.session.abort();
+    let flushed = false;
+    const flushing = second.session.flush().then(() => {
+      flushed = true;
+    });
+    await Promise.resolve();
+    expect(flushed).toBe(false);
+
+    await second.settle(0);
+    await flushing;
+    expect(flushed).toBe(true);
+    expect(second.sent).toHaveLength(1);
+  });
 });
