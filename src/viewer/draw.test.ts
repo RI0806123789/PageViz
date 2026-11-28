@@ -124,6 +124,24 @@ describe("startDrawing（一括）", () => {
     expect(hasDrawStyle()).toBe(false);
   });
 
+  it("擬似要素のアニメーションや、生成物独自の CSS アニメーション（pv-* 以外）の終了では早期解除しない", () => {
+    const [a] = setup("<p>一つ目</p>") as [Element];
+    const drawing = startDrawing(doc)!;
+    drawing.play();
+    observer().enter(a);
+
+    a.dispatchEvent(Object.assign(new Event("animationend", { bubbles: true }), { animationName: "pulse", pseudoElement: "" }));
+    expect(pvClasses(a)).toEqual(["pv-pop", "pv-on"]);
+    a.dispatchEvent(
+      Object.assign(new Event("animationend", { bubbles: true }), { animationName: "pv-pop", pseudoElement: "::before" }),
+    );
+    expect(pvClasses(a)).toEqual(["pv-pop", "pv-on"]);
+
+    a.dispatchEvent(Object.assign(new Event("animationend", { bubbles: true }), { animationName: "pv-pop", pseudoElement: "" }));
+    expect(pvClasses(a)).toEqual([]);
+    expect(armed()).toBe(false);
+  });
+
   it("合図が来なければ、VIEWER_PLAY_WAIT_MS の後に、隠した状態をすべて解く（必ず完成形が見える）", () => {
     const [a, b] = setup("<p>一つ目</p><p>二つ目</p>") as [Element, Element];
     startDrawing(doc);
@@ -388,5 +406,28 @@ describe("startDrawing（逐次）", () => {
 
     expect(armed()).toBe(false);
     expect([...doc.body.querySelectorAll("p")].flatMap(pvClasses)).toEqual([]);
+  });
+
+  it("finish 完了から DRAW_TOTAL_MAX_MS を過ぎて画面に入った単位は即表示にし、endTimer と途中切断で競合しない", () => {
+    const { drawing, append } = begin("<p>一つ目</p>");
+    drawing.play();
+    // 生成に 20 秒かかった後に第 2・第 3 の単位が届いて finish する
+    vi.advanceTimersByTime(DRAW_TOTAL_MAX_MS * 2);
+    append("<p>二つ目</p><p>三つ目</p>");
+    drawing.extend();
+    drawing.finish();
+
+    const [a, b, c] = doc.body.querySelectorAll("p") as unknown as [Element, Element, Element];
+    // finish 直後に画面に入った b は通常どおりアニメーションを始める
+    observer().enter(a, b);
+    expect(pvClasses(b)).toEqual(["pv-pop", "pv-on"]);
+    finishAnimation(a);
+    finishAnimation(b);
+
+    // finish から DRAW_TOTAL_MAX_MS を過ぎてスクロールインした c は、アニメーションせず即座に完成形になる
+    vi.advanceTimersByTime(DRAW_TOTAL_MAX_MS + 100);
+    observer().enter(c);
+    expect(pvClasses(c)).toEqual([]);
+    expect(armed()).toBe(false);
   });
 });

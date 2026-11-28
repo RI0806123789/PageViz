@@ -14,6 +14,23 @@
 import { attributeOf, closestOf } from "./natives";
 
 /**
+ * クリックされた要素が、同一文書内のアンカーリンク（href="#..."）なら、そのフラグメント名（# を除きデコードしたもの）を返す。
+ * href="#" は空文字 ""、アンカーリンクでなければ null。
+ */
+export function clickedAnchorId(target: EventTarget | null): string | null {
+  if (!(target instanceof Element)) return null;
+  const link = closestOf(target, "a[href], area[href]");
+  const raw = link ? attributeOf(link, "href")?.trim() : null;
+  if (!raw || !raw.startsWith("#")) return null;
+  const fragment = raw.slice(1);
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment;
+  }
+}
+
+/**
  * クリックされた要素から、押されたリンク（<a href>・<area href>。SVG の <a> を含む）の、絶対 URL を取り出す。
  * リンクでなければ null。相対 URL は、baseUri（viewer では、拡張機能の URL）に対して解決される。
  */

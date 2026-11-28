@@ -341,4 +341,93 @@ await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 }
     await send({ type: "RESTORE", tabId });
     await page.close();
   }
+
+  // ---------- G. ドーナツグラフ・インライン破線・表の背景・.viz-steps の待機隠しと、#アンカー のページ内スクロール ----------
+  {
+    // 上半分（y=100, r=60 → 上端 (200,40) は塗られ、下端 (200,160) は円周の半分だけなので塗られない）のドーナツ円弧と、
+    // 2 番目に出るインライン破線、表の背景、.viz-steps、およびページ内 #anchor リンク。
+    const DONUT_PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>
+      html,body{margin:0;background:#fff}main{max-width:none;padding:0}section{margin:0}
+    </style></head><body><main>
+      <section>
+        <svg id="donut" width="400" height="220" viewBox="0 0 400 220">
+          <rect x="20" y="20" width="40" height="40" fill="#0b3d91"/>
+          <circle id="arc" cx="200" cy="100" r="60" fill="none" stroke="#0b3d91" stroke-width="24"
+            stroke-dasharray="188 377" transform="rotate(-180 200 100)"/>
+          <line id="delayed-dash" x1="20" y1="200" x2="380" y2="200" stroke="#0b3d91" stroke-width="10" style="stroke-dasharray: 8 6"/>
+        </svg>
+        <table id="tbl"><tr><td>セル1</td><td>セル2</td></tr></table>
+        <ol class="viz-steps" id="steps"><li><b>手順見出し</b>手順の説明文です</li></ol>
+        <p><a id="jump" href="#bottom-sec">下へ移動</a></p>
+        <div style="height:1800px"></div>
+        <h2 id="bottom-sec">末尾の節</h2>
+      </section>
+    </main></body></html>`;
+
+    await setResult(DONUT_PAGE);
+    const { page, tabId, errors } = await openArticle("no-preference");
+    const wipe = await holdWipe(page);
+    await send({ type: "START", tabId });
+    await wipe.pause();
+    await wipe.seek(REVEAL_MS); // 塗り替え完了・VIEWER_PLAY 合図の前（白いキャンバス待機段階）
+    const viewer = await viewerOf(page);
+
+    const tableBox = await viewer.evaluate(() => {
+      const r = document.getElementById("tbl").getBoundingClientRect();
+      return { x: Math.round(r.x + 20), y: Math.round(r.y + r.height / 2) };
+    });
+    const stepBox = await viewer.evaluate(() => {
+      const r = document.querySelector("#steps > li").getBoundingClientRect();
+      return { badgeX: Math.round(r.x + 16), badgeY: Math.round(r.y + 16), textX: Math.round(r.x + 70), textY: Math.round(r.y + r.height - 10) };
+    });
+    check("G: 白いキャンバス段階: 表の背景面（--surface）が露出しない",
+      near(await pixel(page, tableBox.x, tableBox.y), WHITE, 3), `表=${await pixel(page, tableBox.x, tableBox.y)}`);
+    check("G: 白いキャンバス段階: .viz-steps の番号丸も説明文も露出しない",
+      near(await pixel(page, stepBox.badgeX, stepBox.badgeY), WHITE, 3) && near(await pixel(page, stepBox.textX, stepBox.textY), WHITE, 3),
+      `丸=${await pixel(page, stepBox.badgeX, stepBox.badgeY)} 文=${await pixel(page, stepBox.textX, stepBox.textY)}`);
+
+    // 合図を送って描画を開始し、1 つ目の要素（rect）の途中・3 つ目のインライン破線の開始遅延待ち中（t = 50ms）で止める
+    await wipe.resume();
+    await viewer.waitForFunction(() => document.querySelector(".pv-on") !== null, null, { timeout: 5000 }).catch(() => {});
+    const arcKind = await viewer.evaluate(() => {
+      const all = document.getAnimations();
+      all.forEach((a) => {
+        a.pause();
+        a.currentTime = 50; // 3 番目の要素（delayed-dash、delay 240ms）はまだ遅延待ち中
+      });
+      const arc = document.getElementById("arc");
+      return { pop: arc.classList.contains("pv-pop"), draw: arc.classList.contains("pv-draw") };
+    });
+    await page.waitForTimeout(150);
+    check("G: ドーナツグラフの部分円弧は pv-draw ではなく pv-pop になる", arcKind.pop && !arcKind.draw, JSON.stringify(arcKind));
+    check("G: 開始遅延待ち中のインライン破線はフライング表示されない",
+      near(await pixel(page, 60, 200), WHITE, 3), `破線=${await pixel(page, 60, 200)}`);
+
+    // ドーナツ円弧のアニメーション途中（delay + duration * 0.7）でも、空いている下側（200, 160）が 100% 円で塗られない
+    await viewer.evaluate(() => {
+      for (const a of document.getAnimations()) {
+        const t = a.effect.getComputedTiming();
+        a.currentTime = Number(t.delay) + Number(t.duration) * 0.7;
+      }
+    });
+    await page.waitForTimeout(150);
+    check("G: アニメーション中もドーナツの空隙側が 100% 円まで伸びて塗られない",
+      near(await pixel(page, 200, 160), WHITE, 3), `下端=${await pixel(page, 200, 160)}`);
+
+    await finishDraw(viewer);
+    await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 5000 }).catch(() => {});
+
+    // ページ内 #アンカー リンクのクリック: 新しい空タブが開かず、viewer 内で対象位置へスクロールする
+    const pagesBefore = context.pages().length;
+    await viewer.click("#jump");
+    await page.waitForTimeout(300);
+    const scrollY = await viewer.evaluate(() => window.scrollY);
+    check("G: #anchor リンク押下で新しい空タブが開かず、同一文書内でスクロールする",
+      context.pages().length === pagesBefore && scrollY > 500 && errors.length === 0,
+      `pages=${context.pages().length}/${pagesBefore}, scrollY=${scrollY}`);
+
+    await send({ type: "RESTORE", tabId });
+    await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 3000 }).catch(() => {});
+    await page.close();
+  }
 });

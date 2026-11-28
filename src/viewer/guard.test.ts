@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clickedLinkUrl } from "./guard";
+import { clickedAnchorId, clickedLinkUrl } from "./guard";
 
 describe("clickedLinkUrl", () => {
   const base = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/viewer.html";
@@ -36,5 +36,14 @@ describe("clickedLinkUrl", () => {
     expect(clickedLinkUrl(link('<a id="t" name="anchor">x</a>', "#t"), base)).toBeNull();
     expect(clickedLinkUrl(null, base)).toBeNull();
     expect(clickedLinkUrl(window, base)).toBeNull();
+  });
+
+  it("clickedAnchorId: 同一文書内の #アンカー だけをデコードして返し、外部リンクや相対パスは null", () => {
+    expect(clickedAnchorId(link('<a href="#section-2"><span id="t">目次</span></a>', "#t"))).toBe("section-2");
+    expect(clickedAnchorId(link('<a id="t" href="#%E6%A6%82%E8%A6%81">概要</a>', "#t"))).toBe("概要");
+    expect(clickedAnchorId(link('<a id="t" href="#">先頭へ</a>', "#t"))).toBe("");
+    expect(clickedAnchorId(link('<a id="t" href="https://example.com/#sec">外部</a>', "#t"))).toBeNull();
+    expect(clickedAnchorId(link('<a id="t" href="next.html#sec">別ページ</a>', "#t"))).toBeNull();
+    expect(clickedAnchorId(link('<a id="t" href="javascript:void 0">js</a>', "#t"))).toBeNull();
   });
 });
