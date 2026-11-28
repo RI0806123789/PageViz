@@ -47,8 +47,13 @@ if (!fs.existsSync(path.join(DIST, "manifest.json"))) {
 // ---- API キー（実際の Gemini を呼ぶときだけ。値は表示しない。読み込みは scripts/env.mjs）----
 let apiKey = "k";
 if (!mockFile) {
+  // --env-file は、--env-file=<パス> の形だけ。空・存在しない指定は、エラー（キーなしとして、素通りさせない）。
+  if (options["env-file"] === "" || options["env-file"] === "true") {
+    console.error("--env-file は、--env-file=<パス> の形で指定してください。");
+    process.exit(1);
+  }
   const envPath = resolveEnvPath(root, options["env-file"]);
-  apiKey = readGeminiKey(envPath);
+  apiKey = readGeminiKey(envPath, { required: options["env-file"] !== undefined });
   if (!apiKey) {
     console.error(`API キーがありません（${path.basename(envPath)} の GEMINI_API_KEY）。--mock=<HTML> なら、キーなしで動作を確かめられます。`);
     process.exit(1);
