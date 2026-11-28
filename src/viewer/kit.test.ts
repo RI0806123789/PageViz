@@ -56,7 +56,7 @@ describe("部品集の CSS: 構造と文字の階層", () => {
     expect(before).toContain("font:16px/1.6");
     expect(KIT_CSS.endsWith("}")).toBe(true);
     // 括弧が対応し、層の外に規則が漏れていない: 層の { から最後の } の手前まで、深さが 1 を下回らない
-    const chars = [...cssWithoutData.slice(cssWithoutData.indexOf("@layer viz-kit{"))];
+    const chars = cssWithoutData.slice(cssWithoutData.indexOf("@layer viz-kit{")).split(""); // 括弧の数を数えるだけなので、UTF-16 の単位でよい
     const open = chars.indexOf("{");
     let depth = 0;
     let minInside = Infinity;

@@ -80,8 +80,8 @@ export function normalizeModels(raw: RawModel[]): ModelInfo[] {
 export function pickDefaultModel(models: ModelInfo[], preferred?: string): string | null {
   if (preferred && models.some((model) => model.id === preferred)) return preferred;
   const stable = models.filter((model) => groupRank(model.id) === 1);
-  const flash = stable.find((model) => /-flash$/.test(model.id));
-  const flashLite = stable.find((model) => /-flash-lite$/.test(model.id));
+  const flash = stable.find((model) => model.id.endsWith("-flash"));
+  const flashLite = stable.find((model) => model.id.endsWith("-flash-lite"));
   return (flash ?? flashLite ?? models[0])?.id ?? null;
 }
 

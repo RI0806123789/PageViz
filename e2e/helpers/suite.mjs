@@ -91,14 +91,15 @@ export async function startServer(handler) {
 export function createReporter() {
   let total = 0;
   let failed = 0;
+  // check は、各スイートに切り離して渡す（this に頼らない）ので、メソッドではなく、関数のプロパティにする。
   return {
-    check(name, ok, detail = "") {
+    check: (name, ok, detail = "") => {
       total += 1;
       if (!ok) failed += 1;
       console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
     },
     /** 要約を表示し、失敗があれば終了コードを 1 にする。失敗の件数を返す。 */
-    finish() {
+    finish: () => {
       console.log(`\n${formatSummary(total, failed)}`);
       process.exitCode = failed ? 1 : 0;
       return failed;

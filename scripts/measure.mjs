@@ -21,13 +21,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DIST, createWorkspace, launchExtension, prepareExtension, startServer } from "../e2e/helpers/suite.mjs";
-import { envFileArgOf, readGeminiKey, resolveEnvPath } from "./env.mjs";
+import { readGeminiKey, resolveEnvPath } from "./env.mjs";
 import { loadTsModule } from "./loadTs.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 // ---- 引数 ----
 const options = {};
+/** @type {string[]} */
 const urls = [];
 for (const arg of process.argv.slice(2)) {
   const m = arg.match(/^--([^=]+)(?:=(.*))?$/);
@@ -161,8 +162,9 @@ try {
     self.__mark = mark;
     const realFetch = self.fetch.bind(self);
     self.fetch = async (url, init) => {
-      if (!/:(stream)?generateContent/i.test(String(url))) return realFetch(url, init);
-      mark("request", { url: String(url).replace(/key=[^&]+/i, "key=***") });
+      const requestUrl = typeof url === "string" ? url : "href" in url ? url.href : url.url;
+      if (!/:(stream)?generateContent/i.test(requestUrl)) return realFetch(url, init);
+      mark("request", { url: requestUrl.replace(/key=[^&]+/i, "key=***") });
       let response;
       if (mock !== null) {
         // 見本を、約 600 文字ずつの SSE のイベントにして、少しずつ流す。
@@ -188,7 +190,8 @@ try {
       if (!response.body) return response;
       // 本文を 2 つに分け、片方を拡張機能に、もう片方を記録に使う。
       const [forApp, forLog] = response.body.tee();
-      (async () => {
+      // 記録は、拡張機能の処理と並行して読む（待たない。失敗は、中で記録する）。
+      void (async () => {
         const reader = forLog.getReader();
         const decoder = new TextDecoder();
         let first = true;
