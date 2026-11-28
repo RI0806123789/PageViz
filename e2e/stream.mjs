@@ -292,7 +292,7 @@ try {
     check("E: 打ち切られても、届いた分は表示し、done になる", result.status === "done", JSON.stringify(result));
     const viewer = await viewerOf(page);
     check("E: 完結した 2 つの単位だけが表示される（書きかけの 3 つ目は出さない）", !!viewer && (await waitSections(viewer, 2)), `単位: ${viewer ? await sections(viewer) : "-"}`);
-    const notice = await viewer.evaluate(() => document.querySelector(".pv-notice")?.textContent ?? "");
+    const notice = await viewer.evaluate(() => document.querySelector(".viz-notice")?.textContent ?? "");
     check("E: 「ここで打ち切られました」が表示される", /ここで打ち切られました/.test(notice), notice);
     check("E: 文書が閉じられる", (await viewer.evaluate(() => document.readyState)) === "complete");
     await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 8000 }).catch(() => {});

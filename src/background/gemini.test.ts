@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { JobCancelledError } from "./cancel";
-import { GeminiError, generateArtifact, parseGeminiResponse, stripCodeFence } from "./gemini";
+import { GeminiError, generateArtifact, parseGeminiResponse } from "./gemini";
 
 const page = { title: "題", url: "https://example.com/", text: "本文", truncated: false };
 
@@ -25,29 +25,6 @@ async function rejection(promise: Promise<unknown>): Promise<Error> {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
-});
-
-describe("stripCodeFence", () => {
-  it("```html で囲まれていれば中身だけを返す", () => {
-    expect(stripCodeFence("```html\n<p>a</p>\n```")).toBe("<p>a</p>");
-  });
-
-  it("数字や記号つきの言語名（```html5）、1 行フェンス、前後の短い説明文にも対応する", () => {
-    expect(stripCodeFence("```html5\n<p>a</p>\n```")).toBe("<p>a</p>");
-    expect(stripCodeFence("```html <p>a</p>```")).toBe("<p>a</p>");
-    expect(stripCodeFence("以下が図解です:\n```html\n<!doctype html><p>a</p>\n```\n以上です。")).toBe(
-      "<!doctype html><p>a</p>",
-    );
-  });
-
-  it("生の HTML の中にある <pre>```...```</pre> は誤って剥がさない", () => {
-    const rawHtml = "<!doctype html><html><body><pre>\n```js\nconst x = 1;\n```\n</pre></body></html>";
-    expect(stripCodeFence(rawHtml)).toBe(rawHtml);
-  });
-
-  it("囲まれていなければそのまま返す", () => {
-    expect(stripCodeFence("  <p>a</p>  ")).toBe("<p>a</p>");
-  });
 });
 
 describe("parseGeminiResponse", () => {
@@ -280,7 +257,7 @@ describe("generateArtifact", () => {
 
       const result = await generateArtifact({ ...options, signal: new AbortController().signal });
 
-      expect(result.html).toBe("<p>ok</p>");
+      expect(result).toEqual({ streamed: false, html: "<p>ok</p>" });
     });
 
     it("完了後に abort されても、何も起きない（後始末で、リスナーが外れている）", async () => {

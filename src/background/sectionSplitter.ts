@@ -7,13 +7,12 @@
 // （<main> など）の中に、後の単位が入り、一括で解釈したときと同じ構造になる。
 //
 // 単位を 1 つも切り出せなかった（<section> がない・閉じない）ときは、呼び出し側が一括の表示に戻す。
+//
+// モデルが、全体をコードフェンスで囲んで返す場合の先頭・末尾の取り除きは、codeFence.ts の定義を使う。
+import { CLOSING_FENCE, OPENING_FENCE } from "./codeFence";
 
 // <section ...> と </section>。<sectionX> などに誤一致しないよう、名前の直後は空白か > か / に限る。
 const SECTION_TAG = /<(\/?)section(?=[\s>/])[^>]*>/gi;
-
-// モデルが、全体をコードフェンスで囲んで返す場合がある（```html5 などの数字・記号つき言語名も許容）。
-const OPENING_FENCE = /^```[A-Za-z0-9_+-]*[ \t]*\r?\n/;
-const CLOSING_FENCE = /\r?\n?```\s*$/;
 
 export class SectionSplitter {
   private buffer = "";

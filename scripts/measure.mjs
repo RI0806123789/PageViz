@@ -338,8 +338,8 @@ try {
               figures: document.querySelectorAll("svg.viz-fig").length,
               svgWithoutFig: svgs.filter((s) => !s.classList.contains("viz-fig") && !s.closest("svg:not(:scope)")).length,
             },
-            truncatedNotice: !!document.querySelector(".pv-notice"),
-            leftoverPvClasses: document.querySelectorAll("[class*='pv-']:not(.pv-notice)").length,
+            truncatedNotice: !!document.querySelector(".viz-notice"),
+            leftoverPvClasses: document.querySelectorAll("[class*='pv-']").length,
             hiddenAfterDraw: hidden,
           };
         });
