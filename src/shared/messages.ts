@@ -107,8 +107,10 @@ export const VIEWER_READY = "PAGEVIZ_VIEWER_READY";
 export const VIEWER_RENDER = "PAGEVIZ_VIEWER_RENDER";
 export const VIEWER_PLAY = "PAGEVIZ_VIEWER_PLAY";
 // 逐次の表示。VIEWER_STREAM_START（{ html, animate }。文書を開いて書き始める）→ VIEWER_STREAM_CHUNK（{ html }）→
-// VIEWER_STREAM_END（{ html, truncated }。書き終えて、文書を閉じる）。続きは、書きかけの文書に追記する
+// VIEWER_STREAM_END（{ html }。書き終えて、文書を閉じる）。続きは、書きかけの文書に追記する
 // （document.write）ので、開いたままの <main> などの入れ物の中に、後の単位が入る。
+// 途中で打ち切られたことの通知は、viewer には送らない。生成物の文書の中に出すと、生成物の CSS・スクリプトで、
+// 隠したり消したりできるため。親（オーバーレイの Shadow DOM。content/overlay.ts）が、自分の画面に出す。
 export const VIEWER_STREAM_START = "PAGEVIZ_VIEWER_STREAM_START";
 export const VIEWER_STREAM_CHUNK = "PAGEVIZ_VIEWER_STREAM_CHUNK";
 export const VIEWER_STREAM_END = "PAGEVIZ_VIEWER_STREAM_END";
@@ -124,7 +126,7 @@ export type ViewerMessage =
   | { type: typeof VIEWER_PLAY }
   | { type: typeof VIEWER_STREAM_START; html: string; animate: boolean }
   | { type: typeof VIEWER_STREAM_CHUNK; html: string }
-  | { type: typeof VIEWER_STREAM_END; html: string; truncated: boolean };
+  | { type: typeof VIEWER_STREAM_END; html: string };
 
 export function isViewerReady(data: unknown): data is ViewerReadyMessage {
   return typeof data === "object" && data !== null && (data as { type?: unknown }).type === VIEWER_READY;
@@ -173,11 +175,11 @@ export function parseViewerOpenLink(data: unknown): ViewerOpenLinkMessage | null
 
 /**
  * postMessage で届いた値を、viewer が受け付ける形に整える。想定外の形（型の違う html など）は null。
- * animate・truncated は、真偽値の true のときだけ true とみなす。
+ * animate は、真偽値の true のときだけ true とみなす。
  */
 export function parseViewerMessage(data: unknown): ViewerMessage | null {
   if (typeof data !== "object" || data === null) return null;
-  const { type, html, animate, truncated } = data as Record<string, unknown>;
+  const { type, html, animate } = data as Record<string, unknown>;
   switch (type) {
     case VIEWER_PLAY:
       return { type };
@@ -185,9 +187,8 @@ export function parseViewerMessage(data: unknown): ViewerMessage | null {
     case VIEWER_STREAM_START:
       return typeof html === "string" ? { type, html, animate: animate === true } : null;
     case VIEWER_STREAM_CHUNK:
-      return typeof html === "string" ? { type, html } : null;
     case VIEWER_STREAM_END:
-      return typeof html === "string" ? { type, html, truncated: truncated === true } : null;
+      return typeof html === "string" ? { type, html } : null;
     default:
       return null;
   }

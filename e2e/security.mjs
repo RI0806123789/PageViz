@@ -6,6 +6,9 @@
 //   A. ホストページが、window.postMessage で viewer に割り込む（偽の接続の合図・偽の描画の依頼を、連打する）
 //   B. 生成物のスクリプトが、ページを移動させて、データを URL に載せて外へ出そうとする（8 通り）
 //   C. リンク（利用者本人のクリックだけが、親に伝わり、新しいタブで開く）
+//   D. DOM Clobbering（名前つきの要素で、document・フォームの組み込みのプロパティを覆い隠す）
+//   E. 最上位レイヤー（ページが、popover・modal dialog で、結果の上に、自分の画面を重ねても、結果が上に出る）
+import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { findViewerFrame, mockGemini, seedStorage, sendMessage, sleep, tabIdOf } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
@@ -253,5 +256,88 @@ ${["write", "close", "open", "body", "head", "documentElement", "baseURI", "addE
     check("D: viewer のスクリプトが、覆い隠しによる例外（TypeError）を出さない", typeErrors.length === 0, JSON.stringify(typeErrors));
     await restore(page, tabId);
     await page.close();
+  }
+
+  // ---------- E. 最上位レイヤー（Top Layer）: ページが、結果の上に、自分の画面を重ねられない ----------
+  // z-index が最大でも、popover・<dialog>.showModal() は、Top Layer に載るので、その下に潜る。オーバーレイは、
+  // popover="manual" で Top Layer に載り、ページが後から足したら、載せ直して、上に戻る（src/content/overlay.ts）。
+  // 画素で確かめる: 結果は緑（生成物の背景）、ページが重ねる画面は赤。
+  {
+    const { pixel } = await createPixelReader(context);
+    const GREEN = [0, 160, 0];
+    await mockGemini(sw, `<!doctype html><html><head><title>t</title><style>html,body{margin:0;background:rgb(0,160,0)}</style></head><body><main><section><h1>結果</h1></section></main></body></html>`);
+    // ページが、画面いっぱいの赤い画面を、Top Layer に出す（popover・modal dialog）。
+    const COVER = "position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:rgb(255,0,0)";
+    // 画素が、期待の色になるまで待つ（載せ直しと描画が、固定の待ち時間より遅れても、誤検出しない）。最後の画素を返す。
+    const settleOn = async (page, expected, timeout = 4000) => {
+      const deadline = Date.now() + timeout;
+      let last = await pixel(page, 640, 600);
+      while (!near(last, expected) && Date.now() < deadline) {
+        await sleep(150);
+        last = await pixel(page, 640, 600);
+      }
+      return last;
+    };
+    const showPopoverCover = (page) => page.evaluate((style) => {
+      const el = document.createElement("div");
+      el.id = "cover";
+      el.setAttribute("popover", "manual");
+      el.style.cssText = style;
+      document.body.append(el);
+      el.showPopover();
+    }, COVER);
+    const showDialogCover = (page) => page.evaluate((style) => {
+      const el = document.createElement("dialog");
+      el.id = "cover";
+      el.style.cssText = style;
+      document.body.append(el);
+      el.showModal();
+    }, COVER);
+
+    // E1: 結果が出ている間に、ページが popover を重ねる
+    {
+      const { page, tabId } = await open();
+      await send({ type: "START", tabId });
+      await sleep(2800); // 塗り替え（1.4 秒）と、描画が終わるのを待つ
+      const before = await pixel(page, 640, 600);
+      check("E: 結果が表示されている（背景の緑）", near(before, GREEN), JSON.stringify(before));
+      const info = await page.evaluate(() => {
+        const host = document.getElementById("pageviz-root");
+        return { popover: host?.getAttribute("popover"), open: host?.matches(":popover-open") };
+      });
+      check("E: オーバーレイは、Top Layer（popover）に載っている", info.popover === "manual" && info.open === true, JSON.stringify(info));
+      await showPopoverCover(page);
+      await sleep(300);
+      const covered = await settleOn(page, GREEN);
+      check("E: ページが、後から popover で画面を重ねても、結果が上に出ている（載せ直す）", near(covered, GREEN), `画素=${JSON.stringify(covered)}（赤ならページの画面が上）`);
+      await restore(page, tabId);
+      await page.close();
+    }
+
+    // E2: 結果が出ている間に、ページが modal dialog を開く
+    {
+      const { page, tabId } = await open();
+      await send({ type: "START", tabId });
+      await sleep(2800);
+      await showDialogCover(page);
+      await sleep(300);
+      const covered = await settleOn(page, GREEN);
+      check("E: ページが、後から modal dialog を開いても、結果が上に出ている（見た目の上で。操作は、dialog が閉じるまで、できない）", near(covered, GREEN), `画素=${JSON.stringify(covered)}（赤ならページの画面が上）`);
+      await page.close();
+    }
+
+    // E3: ページが modal dialog を開いている間に、結果を出す
+    {
+      const page = await context.newPage();
+      await page.goto(url("/"));
+      await page.bringToFront();
+      await showDialogCover(page);
+      const tabId = await tabIdOf(sw, `${origin}/*`);
+      await send({ type: "START", tabId });
+      await sleep(2800);
+      const covered = await settleOn(page, GREEN);
+      check("E: ページが modal dialog を開いたままでも、結果は、その上に出る", near(covered, GREEN), `画素=${JSON.stringify(covered)}（赤ならページの画面が上）`);
+      await page.close();
+    }
   }
 });

@@ -62,17 +62,13 @@ describe("parseViewerMessage（viewer が受け付けるメッセージ）", () 
     });
   });
 
-  it("追記・終了・描画の合図を解釈する。truncated は true のときだけ true", () => {
+  it("追記・終了・描画の合図を解釈する。打ち切りの情報（truncated）は、viewer には渡さない", () => {
     expect(parseViewerMessage({ type: VIEWER_STREAM_CHUNK, html: "x" })).toEqual({ type: VIEWER_STREAM_CHUNK, html: "x" });
+    expect(parseViewerMessage({ type: VIEWER_STREAM_END, html: "x" })).toEqual({ type: VIEWER_STREAM_END, html: "x" });
+    // 付いていても、取り込まない（打ち切りの通知は、生成物の文書の外に出す）
     expect(parseViewerMessage({ type: VIEWER_STREAM_END, html: "x", truncated: true })).toEqual({
       type: VIEWER_STREAM_END,
       html: "x",
-      truncated: true,
-    });
-    expect(parseViewerMessage({ type: VIEWER_STREAM_END, html: "x", truncated: 1 })).toEqual({
-      type: VIEWER_STREAM_END,
-      html: "x",
-      truncated: false,
     });
     expect(parseViewerMessage({ type: VIEWER_PLAY })).toEqual({ type: VIEWER_PLAY });
   });

@@ -20,6 +20,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { overlayElement } from "../e2e/helpers/shadow.mjs";
 import { DIST, createWorkspace, launchExtension, prepareExtension, startServer } from "../e2e/helpers/suite.mjs";
 import { readGeminiKey, resolveEnvPath } from "./env.mjs";
 import { loadTsModule } from "./loadTs.mjs";
@@ -336,11 +337,13 @@ try {
               figures: document.querySelectorAll("svg.viz-fig").length,
               svgWithoutFig: svgs.filter((s) => !s.classList.contains("viz-fig") && !s.closest("svg:not(:scope)")).length,
             },
-            truncatedNotice: !!document.querySelector(".viz-notice"),
             leftoverPvClasses: document.querySelectorAll("[class*='pv-']").length,
             hiddenAfterDraw: hidden,
           };
         });
+        // 打ち切りの通知は、生成物の文書の中ではなく、オーバーレイの Shadow DOM（closed）の中。CDP で読む。
+        const notice = await overlayElement(page, "notice");
+        result.artifact.truncatedNotice = notice.found && !notice.hidden;
         const px = result.artifact.svgTextPx;
         result.artifact.svgTextPx = { min: round(Math.min(...px)), median: round(median(px)), max: round(Math.max(...px)), count: px.length };
         await page.screenshot({ path: path.join(OUT, `${label}-${run}-${scheme}.png`) });

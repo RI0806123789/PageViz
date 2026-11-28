@@ -35,7 +35,7 @@ import {
 } from "../shared/messages";
 import { type Drawing, startDrawing } from "./draw";
 import { clickedLinkUrl } from "./guard";
-import { TRUNCATED_NOTICE, prepareDocument } from "./kit";
+import { prepareDocument } from "./kit";
 import { addListener, baseUriOf, docClose, docOpen, docWrite } from "./natives";
 
 // 接続のトークン。親が、iframe の URL のフラグメントに入れた。ホストページは、cross-origin の iframe の URL を読めない。
@@ -95,7 +95,7 @@ function onPortMessage(event: MessageEvent): void {
     case VIEWER_STREAM_END:
       if (!streaming) return;
       streaming = false;
-      docWrite(document, message.truncated ? `${message.html}${TRUNCATED_NOTICE}` : message.html);
+      docWrite(document, message.html);
       docClose(document);
       drawing?.extend();
       drawing?.finish();

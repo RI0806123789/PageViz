@@ -4,6 +4,7 @@
 //   元のページ = 橙（#ffe4b5）、結果の単位 = 青（#0b3d91）・赤（#b00020）・緑（#1b7f3b）の 200px の帯
 import { findViewerFrame, seedStorage, sendMessage, sleep, sseEvent as event, tabIdOf } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
+import { overlayElement } from "./helpers/shadow.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
 const ORIGINAL = [255, 228, 181];
@@ -244,8 +245,10 @@ await runSuite("stream", { serve, launch: { viewport: { width: 1280, height: 800
     check("E: 打ち切られても、届いた分は表示し、done になる", result.status === "done", JSON.stringify(result));
     const viewer = await viewerOf(page);
     check("E: 完結した 2 つの単位だけが表示される（書きかけの 3 つ目は出さない）", !!viewer && (await waitSections(viewer, 2)), `単位: ${viewer ? await sections(viewer) : "-"}`);
-    const notice = await viewer.evaluate(() => document.querySelector(".viz-notice")?.textContent ?? "");
-    check("E: 「ここで打ち切られました」が表示される", /ここで打ち切られました/.test(notice), notice);
+    // 通知は、生成物の文書（viewer）の中ではなく、オーバーレイの Shadow DOM（closed）の中に出る。生成物は、隠せない。
+    const notice = await overlayElement(page, "notice");
+    check("E: 「ここで打ち切られました」が、オーバーレイの通知として表示される（隠れていない）", notice.found && !notice.hidden && /ここで打ち切られました/.test(notice.text ?? ""), JSON.stringify(notice));
+    check("E: 通知は、生成物の文書の中には、出ない", await viewer.evaluate(() => !document.querySelector(".viz-notice") && !(document.body?.textContent ?? "").includes("打ち切られました")));
     check("E: 文書が閉じられる", (await viewer.evaluate(() => document.readyState)) === "complete");
     await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 8000 }).catch(() => {});
     check("E: 描画の後に、隠れた状態が残らない", !(await armed(viewer)));

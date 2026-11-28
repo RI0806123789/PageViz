@@ -38,6 +38,10 @@ export const MAX_PAGE_URL_CHARS = 2_000;
 // 本文がこれより短いページは、図解する意味がないため処理しない。
 export const MIN_PAGE_CHARS = 100;
 
+// 応答が長すぎて・時間がかかりすぎて、途中で打ち切られたときに、オーバーレイが、画面の下に示す通知
+// （生成物の文書の中ではなく、ページ上のオーバーレイの Shadow DOM に出す。content/overlay.ts）。
+export const TRUNCATED_NOTICE_TEXT = "ここで打ち切られました（応答が長すぎるか、生成に時間がかかりすぎたため、続きは表示できません）。";
+
 // 同意文面を変更したときに上げる。上げると再同意が必要になる。
 export const CONSENT_VERSION = 1;
 
