@@ -53,17 +53,44 @@ function truncateDetail(text: string, maxChars: number): string {
   return `${text.slice(0, end)}…`;
 }
 
-// 詳細（HTTP ステータス・理由・Google のメッセージ）。API キーが紛れ込んでいたら伏せる。
+// これより短い値は、秘密として伏せない。テスト用のダミー（"k"・"bad" など）や、短い断片を伏せると、
+// エラー文の中の、ふつうの語（"bad request" の "bad" など）を、「***」に壊してしまうため。
+// 本物の API キーは、これよりずっと長い（Google の API キーは 39 文字）。
+const MIN_SECRET_CHARS = 8;
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * 秘密の値（API キー）が、文字列の中にあれば、「***」に置き換える。
+ * - 前後の空白を除いた値で探す。URL にエンコードされた形（encodeURIComponent・encodeURI）も、探す。
+ * - 大文字・小文字を区別しない。
+ * - 長いものから置き換える（複数の値に、部分文字列の関係があっても、残骸が出ない）。
+ * - MIN_SECRET_CHARS 未満の値は、使わない（ふつうの語を壊さないため）。
+ */
+export function redactSecrets(text: string, secrets: string[]): string {
+  const forms = new Map<string, string>(); // 小文字 → 元の形（重複を除く）
+  for (const raw of secrets) {
+    const secret = typeof raw === "string" ? raw.trim() : "";
+    if (secret.length < MIN_SECRET_CHARS) continue;
+    for (const form of [secret, encodeURIComponent(secret), encodeURI(secret)]) {
+      forms.set(form.toLowerCase(), form);
+    }
+  }
+  let result = text;
+  for (const form of [...forms.values()].sort((a, b) => b.length - a.length)) {
+    result = result.replace(new RegExp(escapeRegExp(form), "gi"), "***");
+  }
+  return result;
+}
+
+// 詳細（HTTP ステータス・理由・Google のメッセージ）。API キーが紛れ込んでいたら、全体から伏せる
+// （メッセージだけでなく、理由・ステータスにも。切り詰める前に伏せるので、切り詰めの境目で、キーの一部が残らない）。
 function detailOf(info: ApiErrorInfo, secrets: string[]): string {
   const parts = [`HTTP ${info.status}`];
-  if (info.reason) parts.push(info.reason);
-  else if (info.apiStatus) parts.push(info.apiStatus);
+  if (info.reason) parts.push(redactSecrets(info.reason, secrets));
+  else if (info.apiStatus) parts.push(redactSecrets(info.apiStatus, secrets));
 
-  let message = info.message ?? "";
-  for (const secret of secrets) {
-    if (secret) message = message.split(secret).join("***");
-  }
-  message = truncateDetail(message, MAX_DETAIL_CHARS);
+  const message = truncateDetail(redactSecrets(info.message ?? "", secrets), MAX_DETAIL_CHARS);
 
   return `（${parts.join(" ")}${message ? `: ${message}` : ""}）`;
 }

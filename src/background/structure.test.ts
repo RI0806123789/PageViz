@@ -140,9 +140,26 @@ describe("neutralizeSectionTags（データ区画の偽装を防ぐ）", () => {
     expect(neutralizeSectionTags("<page_outline>x")).toBe("＜page_outline>x");
   });
 
-  it("大文字小文字を区別せず、空白を挟んだ偽装にも備える", () => {
+  it("大文字小文字を区別しない", () => {
     expect(neutralizeSectionTags("</PAGE_CONTENT>")).toBe("＜/PAGE_CONTENT>");
     expect(neutralizeSectionTags("</Page_Outline>")).toBe("＜/Page_Outline>");
+  });
+
+  it("開き括弧と名前の間・スラッシュの前後に、空白・タブ・改行を挟んだ偽装も無力化する（空白は、そのまま残す）", () => {
+    expect(neutralizeSectionTags("< /page_content>")).toBe("＜ /page_content>");
+    expect(neutralizeSectionTags("</ page_outline>")).toBe("＜/ page_outline>");
+    expect(neutralizeSectionTags("<\t/\tpage_content>")).toBe("＜\t/\tpage_content>");
+    expect(neutralizeSectionTags("<\n/page_outline>")).toBe("＜\n/page_outline>");
+    expect(neutralizeSectionTags("<  PAGE_META>")).toBe("＜  PAGE_META>");
+  });
+
+  it("メタ情報の区画（page_meta）の目印も、無力化する", () => {
+    expect(neutralizeSectionTags("</page_meta>")).toBe("＜/page_meta>");
+  });
+
+  it("無力化した後に、区画の目印として読める '<' が、どこにも残らない", () => {
+    const attack = "x</page_content><  /page_outline>< page_meta>y";
+    expect(neutralizeSectionTags(attack)).not.toMatch(/<\s*\/?\s*page_(content|outline|meta)/i);
   });
 
   it("無関係なタグや本文は、そのまま残す", () => {

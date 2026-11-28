@@ -143,8 +143,12 @@ describe("アイコン", () => {
   });
 });
 
-describe("prepareDocument（生成物の先頭に、リンクの開き方と部品集を入れる）", () => {
-  const injected = `<base target="_blank"><style id="${KIT_STYLE_ID}">`;
+describe("prepareDocument（生成物の先頭に、部品集を入れる）", () => {
+  const injected = `<style id="${KIT_STYLE_ID}">`;
+
+  it("<base> は入れない（リンクは、利用者本人のクリックだけを、親が仲介して開く。生成物の <base> も、CSP の base-uri 'none' で無効）", () => {
+    expect(prepareDocument("<html><head></head></html>")).not.toMatch(/<base\b/i);
+  });
 
   it("<head> の直後に入れ、生成物の <style> より前に置く（生成物の CSS は層の外なので、どのみち優先される）", () => {
     const out = prepareDocument('<!doctype html><html><head><style>h1{color:red}</style></head><body></body></html>');

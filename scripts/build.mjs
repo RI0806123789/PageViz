@@ -43,7 +43,7 @@ await build({
 });
 
 // 2. スクリプト類（それぞれ独立した IIFE）
-for (const name of ["background", "content", "viewer"]) {
+for (const name of ["background", "content", "viewer", "shell"]) {
   await build({
     root,
     configFile: false,

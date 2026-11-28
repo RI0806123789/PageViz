@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, seedStorage, sendMessage, tabIdOf } from "./helpers/shared.mjs";
+import { REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, findViewerFrame, seedStorage, sendMessage, tabIdOf } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
@@ -75,7 +75,7 @@ await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 }
   };
   const viewerOf = async (page) => {
     for (let i = 0; i < 60; i++) {
-      const frame = page.frames().find((f) => f.url().startsWith(`chrome-extension://${id}/viewer.html`));
+      const frame = findViewerFrame(page);
       if (frame) return frame;
       await page.waitForTimeout(50);
     }

@@ -19,9 +19,11 @@ export interface PageStructure {
 const MAX_HEADINGS = 40;
 const MAX_HEADING_CHARS = 80;
 
-// プロンプト中のデータ区画の目印。ページ本文に同じ文字列があると、区画から抜け出したように
-// 見せかけられるため、本文中のものは全角の「＜」に置き換えて無力化する。
-const SECTION_TAG = /<(\/?)(page_content|page_outline)/gi;
+// プロンプト中のデータ区画（page_meta・page_outline・page_content）の目印。ページ由来の文字列に同じ文字列があると、
+// 区画から抜け出したように見せかけられるため、先頭の「<」を全角の「＜」に置き換えて無力化する。
+// 「<」と名前の間、スラッシュの前後には、空白・タブ・改行を挟める（`< /page_content>` など。モデルは、そう書かれていても、
+// 区画の終わりと読みうる）ので、挟まれた空白は、そのまま残して、同じように無力化する。
+const SECTION_TAG = /<(\s*\/?\s*)(page_content|page_outline|page_meta)/gi;
 
 /** ページ由来の文字列が、データ区画の終わりを偽装できないようにする。 */
 export function neutralizeSectionTags(text: string): string {

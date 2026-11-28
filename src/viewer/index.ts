@@ -3,6 +3,11 @@
 // マニフェストの sandbox CSP により、この文書はネットワークにも拡張機能 API にも
 // アクセスできない。
 //
+// 接続（shared/messages.ts の先頭に、手順と理由）: 親が、iframe の URL のフラグメントに入れたトークンと、
+// MessagePort を、VIEWER_INIT で 1 回だけ送ってくる。トークンが一致したときだけ、そのポートを使う。
+// 以後のやりとりは、すべてポートの上。ホストページの window には、何も出さない（以前は、準備ができたことを
+// window.parent.postMessage(…, "*") で出していて、ホストページのスクリプトが、先に任意の HTML を送れた）。
+//
 // 表示は 2 通り。
 //  - 一括（VIEWER_RENDER）: 完成した HTML を、1 回で書き込む。
 //  - 逐次（VIEWER_STREAM_START → VIEWER_STREAM_CHUNK → VIEWER_STREAM_END）: 文書を開いたまま、完結した単位ごとに
@@ -11,18 +16,30 @@
 //
 // どちらも、animate が true なら、図表を描画前の状態にして待つ（見えるのは背景のキャンバスだけ）。
 // 親が上から下への塗り替えを終えて VIEWER_PLAY を送ると、描いていく。
+//
+// 生成物（信頼できない）の、ページの移動（ページ由来のデータを URL に載せて外へ出す経路）は、この文書の外で防ぐ:
+// 殻のページ（shell.html）の CSP frame-src と、iframe の sandbox 属性（src/shell/index.ts）。
+// リンクは、文書の中では移動させず、利用者本人のクリックだけを、親に伝える（guard.ts）。
 import {
+  VIEWER_OPEN_LINK,
   VIEWER_PLAY,
-  VIEWER_RENDER,
   VIEWER_READY,
+  VIEWER_RENDER,
   VIEWER_STREAM_CHUNK,
   VIEWER_STREAM_END,
   VIEWER_STREAM_START,
   type ViewerReadyMessage,
+  parseViewerInit,
   parseViewerMessage,
+  parseViewerOpenLink,
 } from "../shared/messages";
 import { type Drawing, startDrawing } from "./draw";
+import { clickedLinkUrl } from "./guard";
 import { TRUNCATED_NOTICE, prepareDocument } from "./kit";
+
+// 接続のトークン。親が、iframe の URL のフラグメントに入れた。ホストページは、cross-origin の iframe の URL を読めない。
+const token = window.location.hash.slice(1);
+let port: MessagePort | null = null;
 
 let drawing: Drawing | null = null;
 let streaming = false; // 文書を開いたまま、追記を受けている
@@ -33,18 +50,30 @@ function discardDrawing(): void {
   drawing = null;
 }
 
-// 文書を開いて、書き始める。先頭に、リンクの開き方（新しいタブ）と、図解の部品集（kit.ts）を入れる。
-function openDocument(html: string): void {
-  document.open();
-  document.write(prepareDocument(html));
-  // document.open() は、実装によって window のリスナーを消す。書き込んだ後に、登録し直す
-  // （同じ関数なので、消えていなければ二重にならない）。
-  window.addEventListener("message", onMessage);
+// リンクのクリック。生成物の中では、リンクによる移動を、すべて止める（スクリプトが起こした a.click() も）。
+// 利用者本人のクリック（isTrusted）だけを、http・https の絶対 URL に限って、親に伝える（親が、新しいタブで開く）。
+function onLinkClick(event: MouseEvent): void {
+  const url = clickedLinkUrl(event.target, document.baseURI);
+  if (url === null) return;
+  event.preventDefault();
+  if (!event.isTrusted) return;
+  const message = parseViewerOpenLink({ type: VIEWER_OPEN_LINK, url });
+  if (message) port?.postMessage(message);
 }
 
-function onMessage(event: MessageEvent): void {
-  // 親（コンテンツスクリプトのいるページ）からのメッセージのみ受け付ける。
-  if (event.source !== window.parent) return;
+// 文書を開いて、書き始める。先頭に、図解の部品集（kit.ts）を入れる。
+// document.open() は、文書のイベントリスナーを消す。書き込む前に、リンクのリスナーを付け直す
+// （生成物のスクリプトより、先に登録されるので、生成物は、これを外せない）。
+function openDocument(html: string): void {
+  document.open();
+  document.addEventListener("click", onLinkClick, true);
+  document.addEventListener("auxclick", (event) => {
+    if (clickedLinkUrl(event.target, document.baseURI) !== null) event.preventDefault();
+  }, true);
+  document.write(prepareDocument(html));
+}
+
+function onPortMessage(event: MessageEvent): void {
   const message = parseViewerMessage(event.data);
   if (!message) return;
 
@@ -86,5 +115,24 @@ function onMessage(event: MessageEvent): void {
   }
 }
 
-window.addEventListener("message", onMessage);
-window.parent.postMessage({ type: VIEWER_READY } satisfies ViewerReadyMessage, "*");
+// 接続の合図。親（window.parent）から、トークンが一致し、ポートが添えられているときだけ、1 回だけ受け付ける。
+// ホストページのスクリプトも、window.frames[n].postMessage で送れるが、トークンを知らないので、無視される。
+function onInit(event: MessageEvent): void {
+  if (port !== null || event.source !== window.parent) return;
+  const init = parseViewerInit(event.data);
+  const [received] = event.ports;
+  if (!init || !received || token === "" || init.token !== token) return;
+
+  port = received;
+  port.onmessage = onPortMessage;
+  window.removeEventListener("message", onInit);
+  // トークンは、使い終わった。URL から消す（できなくても、接続には影響しない）。
+  try {
+    window.history.replaceState(null, "", window.location.href.split("#")[0]);
+  } catch {
+    // 無視する
+  }
+  port.postMessage({ type: VIEWER_READY } satisfies ViewerReadyMessage);
+}
+
+window.addEventListener("message", onInit);

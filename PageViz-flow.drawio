@@ -88,17 +88,17 @@
         <mxCell id="c_extract" value="本文を抽出&lt;br&gt;不要要素（ナビ・広告など）を除去&lt;br&gt;見出し・リスト・表を構造化&lt;br&gt;6 万字で切り詰め" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="760" y="700" width="260" height="80" as="geometry" />
         </mxCell>
-        <mxCell id="c_render" value="オーバーレイを重ねる&lt;br&gt;sandbox の viewer.html で AI 生成の HTML/JS を実行&lt;br&gt;（&amp;lt;head&amp;gt; の直後に、図解の部品集の CSS を注入）&lt;br&gt;親 ⇔ viewer: VIEWER_READY／RENDER／&lt;br&gt;STREAM_START・CHUNK・END／PLAY&lt;br&gt;（失敗時はオーバーレイを除去）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
-          <mxGeometry x="760" y="1160" width="260" height="105" as="geometry" />
+        <mxCell id="c_render" value="オーバーレイを重ねる（iframe: sandbox・no-referrer）&lt;br&gt;shell.html（CSP frame-src）の子フレームで&lt;br&gt;viewer.html が AI 生成の HTML/JS を実行&lt;br&gt;（&amp;lt;head&amp;gt; の直後に、図解の部品集の CSS を注入）&lt;br&gt;接続: トークン（URL の #）＋ MessageChannel&lt;br&gt;VIEWER_INIT／READY／RENDER／STREAM_*／PLAY&lt;br&gt;利用者のクリックしたリンクだけ VIEWER_OPEN_LINK&lt;br&gt;（失敗時はオーバーレイを除去）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="760" y="1160" width="260" height="140" as="geometry" />
         </mxCell>
         <mxCell id="note_draw" value="二段の表示:&lt;br&gt;① 上から下へ、白いキャンバスを塗り替え&lt;br&gt;　（図表は描画前の状態で待機）&lt;br&gt;② 塗り替えが終わったら VIEWER_PLAY&lt;br&gt;　→ 画面に入った図表から順に描く&lt;br&gt;&lt;br&gt;合図が来ない・失敗・タブが裏でも、&lt;br&gt;保険のタイマーで完成形にする&lt;br&gt;「視覚効果を減らす」では即・完成形&lt;br&gt;&lt;br&gt;逐次: 最初の &amp;lt;section&amp;gt; が届いてから&lt;br&gt;塗り替えを始め、続きは追記（document.write）&lt;br&gt;途中の失敗は RESTORE で元のページへ" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;spacingLeft=8;fillColor=#fff9e6;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="760" y="1275" width="260" height="215" as="geometry" />
+          <mxGeometry x="760" y="1310" width="260" height="215" as="geometry" />
         </mxCell>
         <mxCell id="c_restore" value="結果を下から上へ引き戻して除去&lt;br&gt;（逆向きの演出 → スクロール固定を解除）&lt;br&gt;※ページ上のボタン・SPA 遷移・表示後の中止でも除去&lt;br&gt;（OVERLAY_CLOSED を通知して待機へ）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
-          <mxGeometry x="760" y="1505" width="260" height="90" as="geometry" />
+          <mxGeometry x="760" y="1535" width="260" height="90" as="geometry" />
         </mxCell>
-        <mxCell id="note_err" value="どの失敗でも:&lt;br&gt;・状態「エラー」を保存し、ポップアップに表示&lt;br&gt;・元のページは変更されない&lt;br&gt;　（重ねた表示は、失敗・中止・解除で取り除く）&lt;br&gt;&lt;br&gt;同意・API キーの不足だけは&lt;br&gt;状態に残さず、応答で直接返す&lt;br&gt;&lt;br&gt;「中止」（CANCEL）を押すと:&lt;br&gt;・Gemini への通信を打ち切る&lt;br&gt;・表示が出ていれば RESTORE（streamId 指定）で除去&lt;br&gt;・状態を待機に戻す（元のページは無変更）&lt;br&gt;&lt;br&gt;タブの閉鎖・ページ移動・SPA 遷移・&lt;br&gt;ページ上の「元の表示に戻す」でも、&lt;br&gt;実行中の処理を打ち切る（abortRunningJob）&lt;br&gt;打ち切られた古い処理は、状態を書かない" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;spacingLeft=8;fillColor=#fff9e6;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="760" y="282.5" width="260" height="330" as="geometry" />
+        <mxCell id="note_err" value="どの失敗でも:&lt;br&gt;・状態「エラー」を保存し、ポップアップに表示&lt;br&gt;・元のページは変更されない&lt;br&gt;　（重ねた表示は、失敗・中止・解除で取り除く）&lt;br&gt;&lt;br&gt;同意・API キーの不足だけは&lt;br&gt;状態に残さず、応答で直接返す&lt;br&gt;&lt;br&gt;「中止」（CANCEL）を押すと:&lt;br&gt;・Gemini への通信を打ち切る&lt;br&gt;・表示が出ていれば RESTORE（streamId 指定）で除去&lt;br&gt;・状態を待機に戻す（元のページは無変更）&lt;br&gt;&lt;br&gt;タブの閉鎖・ページ移動・SPA 遷移・&lt;br&gt;ページ上の「元の表示に戻す」でも、&lt;br&gt;実行中の処理を打ち切る（abortRunningJob）&lt;br&gt;打ち切られた古い処理は、状態を書かない&lt;br&gt;&lt;br&gt;受け付けるメッセージは、送信元と形を検証する（messageGuard）&lt;br&gt;・START 等: 拡張機能のページから、tabId は整数&lt;br&gt;・OVERLAY_CLOSED: 最上位フレームの content から&lt;br&gt;ページ由来のタイトル・URL・本文は、すべてデータ区画（page_meta・page_outline・page_content）" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;spacingLeft=8;fillColor=#fff9e6;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="760" y="282.5" width="260" height="410" as="geometry" />
         </mxCell>
         <mxCell id="a_gen" value="図解 HTML を生成&lt;br&gt;（streamGenerateContent）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="1100" y="935" width="180" height="70" as="geometry" />
