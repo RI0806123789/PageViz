@@ -338,4 +338,26 @@ describe("ジョブ制御の非同期競合", () => {
     await cancelJob(40);
     await nextJob;
   });
+
+  it("同一 SSE バッチで第 1 セクションの直後に API エラーが返ったとき、RENDER_START が遅れて発火して孤立表示を残さない", async () => {
+    const { sentMessages, sessionData } = setupChromeMock();
+    const firstSec = "<!doctype html><html><head></head><body><main><section><p>一</p></section>";
+    const sseBody =
+      `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: firstSec }] } }] })}\n\n` +
+      `data: ${JSON.stringify({ error: { code: 500, message: "internal failure" } })}\n\n`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(sseBody, { headers: { "content-type": "text/event-stream" } })),
+    );
+
+    const state = await startJob(70);
+
+    expect(state).toMatchObject({ status: "error", code: "API_ERROR" });
+    expect(sessionData["job:70"]).toMatchObject({ status: "error", code: "API_ERROR" });
+    // RENDER_START 後に取りこぼされることがない（未送信で抑止されるか、送信されていれば必ず後ろに RESTORE が続く）
+    const types = sentMessages.map((m) => (m.msg as { type?: string }).type);
+    const lastRender = types.lastIndexOf("RENDER_START");
+    const lastRestore = types.lastIndexOf("RESTORE");
+    expect(lastRender === -1 || lastRestore > lastRender).toBe(true);
+  });
 });

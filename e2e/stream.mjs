@@ -284,4 +284,34 @@ await runSuite("stream", { serve, launch: { viewport: { width: 1280, height: 800
     check("G: 新しい結果の単位が、3 つそろう（古い結果と混ざらない）", !!viewer && (await waitSections(viewer, 3)), `単位: ${viewer ? await sections(viewer) : "-"}`);
     await cleanup(page, tabId);
   }
+
+  // ---------- H. ストリーム開始直後の失敗・中止と即再実行で、孤立オーバーレイ残留や新表示の消失が起きない ----------
+  {
+    const { page, tabId } = await open();
+    // (1) 同一読み込みバッチ内で、第 1 セクションの直後に API エラーイベントが続く場合
+    const batchError = [
+      event(HEAD + SEC.a) + `data: ${JSON.stringify({ error: { code: 500, message: "stream boom" } })}\n\n`,
+    ];
+    await configure(batchError, 1);
+    const failed = await send({ type: "START", tabId });
+    check("H: 第 1 単位と同一バッチでエラーになっても API_ERROR を返す", failed.status === "error" && failed.code === "API_ERROR", JSON.stringify(failed));
+    await sleep(300);
+    check("H: 同一バッチエラーの後に、閉じられない孤立オーバーレイが残らない", !(await hasOverlay(page)));
+
+    // (2) 第 1 単位到着直後（viewer 準備中を含む極短時間）に中止し、即座に再実行しても 5 秒後に新しい表示が消えない
+    await configure(NORMAL, 0);
+    const first = send({ type: "START", tabId });
+    await waitForStage(tabId, "generate");
+    await release(1);
+    await sleep(10); // RENDER_START が飛び始めた直後
+    await send({ type: "CANCEL", tabId });
+    await first;
+
+    await configure(NORMAL, 4);
+    const rerun = await send({ type: "START", tabId });
+    check("H: 中止直後の再実行が done になる", rerun.status === "done", JSON.stringify(rerun));
+    await sleep(5300); // VIEWER_READY_TIMEOUT_MS（5 秒）を過ぎても、前の残骸タイマーが新オーバーレイを消さない
+    check("H: 5 秒経過後も再実行のオーバーレイが消えずに残っている", await hasOverlay(page));
+    await cleanup(page, tabId);
+  }
 });

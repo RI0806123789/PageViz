@@ -39,7 +39,7 @@ html.pv-armed .pv-draw:not(.pv-on) {
 }
 /* 描画中。終わったらクラスを外し、作者の指定どおりの見た目に戻す。 */
 .pv-on.pv-pop { animation: pv-pop ${POP_MS}ms var(--pv-ease) var(--pv-d, 0ms) backwards; }
-.pv-on.pv-draw { stroke-dasharray: var(--pv-len); animation: pv-draw ${DRAW_MS}ms var(--pv-ease) var(--pv-d, 0ms) backwards; }
+.pv-on.pv-draw { stroke-dasharray: var(--pv-len) !important; animation: pv-draw ${DRAW_MS}ms var(--pv-ease) var(--pv-d, 0ms) backwards; }
 .pv-on.pv-grow-y { transform-box: fill-box; transform-origin: 50% 100%; animation: pv-grow-y ${GROW_Y_MS}ms var(--pv-ease) var(--pv-d, 0ms) backwards; }
 .pv-on.pv-grow-x { transform-box: fill-box; transform-origin: 0 50%; animation: pv-grow-x ${GROW_X_MS}ms var(--pv-ease) var(--pv-d, 0ms) backwards; }
 `;
