@@ -97,23 +97,47 @@ const EXT = prepareExtension(workspace.dir);
 const OUT = path.join(os.tmpdir(), "pageviz-measure", new Date().toISOString().replace(/[:.]/g, "-"));
 fs.mkdirSync(OUT, { recursive: true });
 
-// SSE の本文から、テキスト・finishReason・形の検査結果を取り出す。
+// 応答の本文（SSE または単一/配列 JSON）から、思考パート（thought: true）を除いたテキスト・finishReason・形の検査結果を取り出す。
 // イベントの切り出しは、拡張機能本体（src/background/sse.ts）と同じ実装を使う。
-// 末尾に区切りがなくても、最後のイベントは完結したものとして扱う（本体の gemini.ts と同じ）。
-function parseSse(raw) {
+function parseResponse(raw, contentType = "text/event-stream") {
   let text = "";
   let finishReason = null;
   let events = 0;
   let unexpected = 0;
-  for (const data of takeSseEvents(`${raw}\n\n`).events) {
+
+  const consumeChunk = (json) => {
+    const candidate = json?.candidates?.[0];
+    const parts = candidate?.content?.parts;
+    if (!Array.isArray(parts) && !candidate?.finishReason) unexpected += 1;
+    for (const part of parts ?? []) {
+      if (part && typeof part === "object" && part.thought !== true && typeof part.text === "string") {
+        text += part.text;
+      }
+    }
+    if (candidate?.finishReason) finishReason = candidate.finishReason;
+  };
+
+  if (!contentType.includes("text/event-stream")) {
+    const trimmed = raw.trim();
+    if (!trimmed) return { text, finishReason, events: 0, unexpected: 0 };
+    try {
+      const parsed = JSON.parse(trimmed);
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of list) {
+        events += 1;
+        consumeChunk(item);
+      }
+    } catch {
+      events = 1;
+      unexpected = 1;
+    }
+    return { text, finishReason, events, unexpected };
+  }
+
+  for (const data of takeSseEvents(`${raw}\n\n`, { flush: true }).events) {
     events += 1;
     try {
-      const json = JSON.parse(data);
-      const candidate = json?.candidates?.[0];
-      const parts = candidate?.content?.parts;
-      if (!Array.isArray(parts) && !candidate?.finishReason) unexpected += 1;
-      for (const part of parts ?? []) if (typeof part?.text === "string") text += part.text;
-      if (candidate?.finishReason) finishReason = candidate.finishReason;
+      consumeChunk(JSON.parse(data));
     } catch {
       unexpected += 1;
     }
@@ -122,12 +146,24 @@ function parseSse(raw) {
 }
 
 // 生成物の文字列から、色の使い方を数える（変数での使用と、部品集の tone のクラス viz-<役割> での使用）。
+// 本文中の "#123" や "#cafe" を誤検出しないよう、<style>・style 属性・SVG/HTML の色属性の文脈に絞って調べる。
 function colorUsage(html) {
   const vars = Object.fromEntries(ROLES.map((role) => [role, (html.match(new RegExp(`var\\(--${role}\\)`, "g")) ?? []).length]));
   const toneClasses = Object.fromEntries(ROLES.map((role) => [role, (html.match(new RegExp(`\\bviz-${role}\\b`, "g")) ?? []).length]));
+
+  const styleSnippets = [];
+  for (const m of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) styleSnippets.push(m[1]);
+  for (const m of html.matchAll(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) styleSnippets.push(m[1] ?? m[2] ?? "");
+  for (const m of html.matchAll(/\b(?:fill|stroke|stop-color|flood-color|lighting-color|color|bgcolor)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+    styleSnippets.push(m[1] ?? m[2] ?? m[3] ?? "");
+  }
+
+  const cleaned = styleSnippets
+    .join("\n")
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/url\([^)]*\)/gi, " ");
   const literals = new Set();
-  // url(#id)・href="#id"・数値の文字参照（&#10003;）は、色ではないので除く。
-  for (const m of html.matchAll(/(?<![&\w]|url\(|href=["'])#[0-9a-f]{3,8}\b|(?:rgba?|hsla?|oklch|lab|lch)\([^)]*\)/gi)) {
+  for (const m of cleaned.matchAll(/#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|(?:rgba?|hsla?|oklch|lab|lch|color-mix)\([^)]*\)/gi)) {
     const value = m[0].toLowerCase();
     if (!paletteValues.has(value)) literals.add(value);
   }
@@ -164,6 +200,7 @@ try {
   await sw.evaluate((mock) => {
     self.__log = [];
     self.__raw = "";
+    self.__contentType = "text/event-stream";
     const mark = (ev, extra = {}) => self.__log.push({ ev, t: performance.now(), ...extra });
     self.__mark = mark;
     const realFetch = self.fetch.bind(self);
@@ -192,29 +229,43 @@ try {
       } else {
         response = await realFetch(url, init);
       }
+      self.__contentType = response.headers.get("content-type") ?? "";
       mark("response", { status: response.status });
       if (!response.body) return response;
-      // 本文を 2 つに分け、片方を拡張機能に、もう片方を記録に使う。
-      const [forApp, forLog] = response.body.tee();
-      // 記録は、拡張機能の処理と並行して読む（待たない。失敗は、中で記録する）。
-      void (async () => {
-        const reader = forLog.getReader();
-        const decoder = new TextDecoder();
-        let first = true;
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (first) mark("first-byte");
-            first = false;
-            self.__raw += decoder.decode(value, { stream: true });
+      // tee() を使うと、本体側が読み終えて controller.abort() した瞬間に記録側のストリームが AbortError で途中切断されうる。
+      // 1 本のラッパでチャンク通過時に同期記録し、終端で TextDecoder の残りをフラッシュしてから下流へ渡す。
+      const source = response.body.getReader();
+      const decoder = new TextDecoder();
+      let first = true;
+      const loggedBody = new ReadableStream({
+        async pull(controller) {
+          try {
+            const { done, value } = await source.read();
+            if (done) {
+              self.__raw += decoder.decode();
+              mark("body-end");
+              controller.close();
+              return;
+            }
+            if (value && value.byteLength > 0) {
+              if (first) {
+                mark("first-byte");
+                first = false;
+              }
+              self.__raw += decoder.decode(value, { stream: true });
+            }
+            controller.enqueue(value);
+          } catch (error) {
+            self.__raw += decoder.decode();
+            mark("body-error", { message: String(error) });
+            controller.error(error);
           }
-          mark("body-end");
-        } catch (error) {
-          mark("body-error", { message: String(error) });
-        }
-      })();
-      return new Response(forApp, { status: response.status, statusText: response.statusText, headers: response.headers });
+        },
+        cancel(reason) {
+          return source.cancel(reason);
+        },
+      });
+      return new Response(loggedBody, { status: response.status, statusText: response.statusText, headers: response.headers });
     };
     try {
       const realSend = chrome.tabs.sendMessage.bind(chrome.tabs);
@@ -233,9 +284,14 @@ try {
   const sender = await context.newPage();
   await sender.goto(`chrome-extension://${id}/popup.html`);
 
-  for (const url of urls) {
+  for (const [urlIndex, url] of urls.entries()) {
     for (let run = 1; run <= runs; run += 1) {
-      const label = `${new URL(url).host}${new URL(url).pathname}`.replace(/[^\w.-]+/g, "_").slice(0, 60);
+      const parsedUrl = new URL(url);
+      const rawLabel = `${parsedUrl.host}${parsedUrl.pathname}${parsedUrl.search}`
+        .replace(/[^\w.-]+/g, "_")
+        .replace(/^_+|_+$/g, "")
+        .slice(0, 60) || "page";
+      const filePrefix = `${String(urlIndex + 1).padStart(2, "0")}-${rawLabel}`;
       const page = await context.newPage();
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto(url, { waitUntil: "load" });
@@ -248,17 +304,20 @@ try {
       await sw.evaluate(() => {
         self.__log = [];
         self.__raw = "";
+        self.__contentType = "text/event-stream";
         self.__mark("start");
       });
       const started = await sender.evaluate((t) => chrome.runtime.sendMessage({ type: "START", tabId: t }), tabId);
       await sw.evaluate(() => self.__mark("done"));
-      await page.waitForTimeout(300); // 記録の読み込み（tee の片方）が終わるのを待つ
-      const log = await sw.evaluate(() => self.__log);
-      const raw = await sw.evaluate(() => self.__raw);
+      const { log, raw, contentType } = await sw.evaluate(() => ({
+        log: self.__log,
+        raw: self.__raw,
+        contentType: self.__contentType,
+      }));
       const at = (ev) => log.find((e) => e.ev === ev)?.t;
       const t0 = at("start");
       const since = (ev) => (at(ev) == null ? null : Math.round(at(ev) - t0));
-      const sse = parseSse(raw);
+      const sse = parseResponse(raw, contentType);
       const rendered = log.filter((e) => e.ev.startsWith("RENDER")).map((e) => e.ev);
       const mode = rendered.includes("RENDER_START") ? "逐次" : rendered.includes("RENDER") ? "一括" : "表示なし";
 
@@ -281,7 +340,7 @@ try {
         styleChars: styleChars(sse.text),
         colors: colorUsage(sse.text),
       };
-      fs.writeFileSync(path.join(OUT, `${label}-${run}.html`), sse.text);
+      fs.writeFileSync(path.join(OUT, `${filePrefix}-${run}.html`), sse.text);
 
       // 図解の中身（viewer の中の DOM）。画面の外の図も描かれるよう、ウィンドウを文書の高さまで広げてから待つ。
       const viewer = page.frames().find((f) => f.url().startsWith(`chrome-extension://${id}/viewer.html`));
@@ -345,8 +404,18 @@ try {
         const notice = await overlayElement(page, "notice");
         result.artifact.truncatedNotice = notice.found && !notice.hidden;
         const px = result.artifact.svgTextPx;
-        result.artifact.svgTextPx = { min: round(Math.min(...px)), median: round(median(px)), max: round(Math.max(...px)), count: px.length };
-        await page.screenshot({ path: path.join(OUT, `${label}-${run}-${scheme}.png`) });
+        if (px.length === 0) {
+          result.artifact.svgTextPx = { min: null, median: null, max: null, count: 0 };
+        } else {
+          const sortedPx = [...px].sort((a, b) => a - b);
+          result.artifact.svgTextPx = {
+            min: round(sortedPx[0]),
+            median: round(median(sortedPx)),
+            max: round(sortedPx[sortedPx.length - 1]),
+            count: px.length,
+          };
+        }
+        await page.screenshot({ path: path.join(OUT, `${filePrefix}-${run}-${scheme}.png`) });
       }
       results.push(result);
       console.log(JSON.stringify(result, null, 2));

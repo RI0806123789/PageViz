@@ -60,6 +60,9 @@ export async function launchExtension({ extPath, profileDir, viewport, colorSche
   });
   let [sw] = context.serviceWorkers();
   if (!sw) sw = await context.waitForEvent("serviceworker");
+  // background.js のトップレベル評価（onMessage.addListener 登録）が完了するのを保証する。
+  // これがないと、起動直後に開いた popup / options の初回メッセージが "Receiving end does not exist" で失敗しうる。
+  await sw.evaluate(() => true);
   const id = new URL(sw.url()).host;
   return { context, sw, id };
 }
