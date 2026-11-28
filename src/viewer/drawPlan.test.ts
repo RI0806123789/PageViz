@@ -26,6 +26,7 @@ describe("時間定数の一元化", () => {
       expect(STYLE).toMatch(new RegExp(`\\.pv-on\\.pv-${kind} \\{[^}]*animation: pv-${kind} ${ms}ms var\\(--pv-ease\\)`));
     }
     expect(STYLE).toContain(`--pv-ease: ${EASE_CURVE};`);
+    expect(STYLE).toContain(".pv-on.pv-draw { stroke-dasharray: var(--pv-len) !important;");
   });
 
   it("残りを片付ける期限は、描き始めの期限と、1 つの図の長さと、余裕の合計", () => {

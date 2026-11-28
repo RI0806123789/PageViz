@@ -58,7 +58,10 @@ export function docClose(doc: Document): void {
 }
 
 const nativeCreateElement = Document.prototype.createElement as (this: Document, tag: string) => HTMLElement;
+const nativeGetElementById = Document.prototype.getElementById;
 export const createElementIn = (doc: Document, tag: string): HTMLElement => nativeCreateElement.call(doc, tag);
+export const elementByIdIn = (doc: Document, id: string): HTMLElement | null =>
+  nativeGetElementById.call(doc, id) as HTMLElement | null;
 
 export function addListener(target: EventTarget, type: string, listener: EventListener, capture = false): void {
   nativeAddListener.call(target, type, listener, capture);
@@ -82,6 +85,7 @@ const getSvgStyle = accessor(SVGElement.prototype, "style");
 const nativeClosest = Element.prototype.closest;
 const nativeGetAttribute = Element.prototype.getAttribute;
 const nativeQueryAll = Element.prototype.querySelectorAll;
+const nativeScrollIntoView = Element.prototype.scrollIntoView;
 const tokenAdd = DOMTokenList.prototype.add;
 const tokenRemove = DOMTokenList.prototype.remove;
 const tokenContains = DOMTokenList.prototype.contains;
@@ -98,6 +102,9 @@ export const closestOf = (el: Element, selector: string): Element | null =>
   nativeClosest.call(el, selector) as Element | null;
 export const attributeOf = (el: Element, name: string): string | null => nativeGetAttribute.call(el, name);
 export const queryAllOf = (el: Element, selector: string): Element[] => Array.from(nativeQueryAll.call(el, selector));
+export function scrollIntoViewOf(el: Element): void {
+  nativeScrollIntoView.call(el);
+}
 
 export function addClass(el: Element, name: string): void {
   tokenAdd.call(getClassList(el) as DOMTokenList, name);

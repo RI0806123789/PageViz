@@ -34,10 +34,21 @@ import {
   parseViewerOpenLink,
 } from "../shared/messages";
 import { type Drawing, startDrawing } from "./draw";
-import { clickedLinkUrl } from "./guard";
+import { clickedAnchorId, clickedLinkUrl } from "./guard";
 import { disableWebRtc, filterWrite, guardLinkSinks, resetWrites } from "./hints";
 import { prepareDocument } from "./kit";
-import { addListener, baseUriOf, docClose, docOpen, docWrite } from "./natives";
+import {
+  addListener,
+  attributeOf,
+  baseUriOf,
+  docClose,
+  docOpen,
+  docRoot,
+  docWrite,
+  elementByIdIn,
+  queryAllOf,
+  scrollIntoViewOf,
+} from "./natives";
 
 // 接続のトークン。親が、iframe の URL のフラグメントに入れた。ホストページは、cross-origin の iframe の URL を読めない。
 const token = window.location.hash.slice(1);
@@ -55,9 +66,31 @@ function discardDrawing(): void {
 // 文書（document）の操作は、すべて、natives.ts の、保持した関数で行う（document.write・document.baseURI などを、
 // 直接呼ばない）。生成物が、名前つきの要素（<img name="write"> など）で、覆い隠せるため（DOM Clobbering）。
 
+// 同一文書内の #アンカー リンクで対象要素へスクロールする（空タブを開かず、location も変えない）。
+function scrollToAnchor(targetId: string): void {
+  if (targetId === "") {
+    window.scrollTo(0, 0);
+    return;
+  }
+  const byId = elementByIdIn(document, targetId);
+  if (byId) {
+    scrollIntoViewOf(byId);
+    return;
+  }
+  const named = queryAllOf(docRoot(document), "a[name]").find((el) => attributeOf(el, "name") === targetId);
+  if (named) scrollIntoViewOf(named);
+}
+
 // リンクのクリック。生成物の中では、リンクによる移動を、すべて止める（スクリプトが起こした a.click() も）。
-// 利用者本人のクリック（isTrusted）だけを、http・https の絶対 URL に限って、親に伝える（親が、新しいタブで開く）。
+// 同一文書内の #アンカー はその場でスクロールし、http・https の絶対 URL だけを親に伝える（親が、新しいタブで開く）。
 function onLinkClick(event: MouseEvent): void {
+  const anchorId = clickedAnchorId(event.target);
+  if (anchorId !== null) {
+    event.preventDefault();
+    if (!event.isTrusted) return;
+    scrollToAnchor(anchorId);
+    return;
+  }
   const url = clickedLinkUrl(event.target, baseUriOf(document));
   if (url === null) return;
   event.preventDefault();
