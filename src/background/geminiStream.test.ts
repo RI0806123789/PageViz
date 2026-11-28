@@ -256,6 +256,89 @@ describe("generateArtifact（逐次）", () => {
   });
 });
 
+describe("generateArtifact（逐次）の受信の上限", () => {
+  // 上限は小さくして、すばやく確かめる（既定値は constants.ts）
+  const small = { pendingChars: 2_000, responseChars: 2_000 };
+
+  it("区切りの空行が届かないまま、大きなデータが続いたら、上限で中断する（二乗の時間になる前に）", async () => {
+    // 1 つのイベントが、終わらないまま 1 万字を超える（区切りの空行が来ない）
+    const endless = `data: {"candidates":[{"content":{"parts":[{"text":"${"あ".repeat(10_000)}`;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(endless, { headers: sseHeaders })));
+    const { onUnit } = collect();
+
+    const error = await rejection(generateArtifact({ ...options, onUnit, sizeLimits: small }));
+
+    expect(error).toMatchObject({ code: "API_ERROR" });
+    expect(error.message).toMatch(/大きすぎる/);
+  });
+
+  it("本文の累計が上限を超えたとき、単位がなければ、エラー（API_ERROR）", async () => {
+    const events = [event("<p>" + "あ".repeat(1_500) + "</p>"), event("い".repeat(1_500))];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse(events)));
+    const { onUnit } = collect();
+
+    const error = await rejection(generateArtifact({ ...options, onUnit, sizeLimits: { ...small, pendingChars: 1_000_000 } }));
+
+    expect(error).toMatchObject({ code: "API_ERROR" });
+    expect(error.message).toMatch(/大きすぎる/);
+  });
+
+  it("本文の累計が上限を超えたとき、単位を届けていれば、そこまでを表示して「打ち切り」にする", async () => {
+    // 完結した単位のあと、上限を超える続き（書きかけの <script> など）が来る
+    const events = [event(FIRST), event(`<section><p>${"い".repeat(2_500)}`)];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse(events)));
+    const { units, onUnit } = collect();
+
+    const result = streamedOf(await generateArtifact({ ...options, onUnit, sizeLimits: { ...small, pendingChars: 1_000_000 } }));
+
+    expect(units).toEqual([FIRST]);
+    expect(result.truncated).toBe(true);
+    expect(result.tail).toBe(""); // 書きかけの残りは、捨てる
+  });
+
+  it("SSE ではない応答（全体が 1 つの JSON）も、申告された大きさが上限を超えるなら、読まずに中断する", async () => {
+    const body = JSON.stringify(event("あ".repeat(100)));
+    const response = new Response(body, { headers: { "content-type": "application/json", "content-length": "5000" } });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    const readText = vi.spyOn(response, "text");
+    const { onUnit } = collect();
+
+    const error = await rejection(generateArtifact({ ...options, onUnit, sizeLimits: small }));
+
+    expect(error).toMatchObject({ code: "API_ERROR" });
+    expect(readText).not.toHaveBeenCalled();
+  });
+
+  it("SSE ではない応答が、申告なしに大きければ、読んだあとで、上限を超えたとして中断する", async () => {
+    const response = new Response(JSON.stringify(event("あ".repeat(3_000))), { headers: { "content-type": "application/json" } });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    const { onUnit } = collect();
+
+    const error = await rejection(generateArtifact({ ...options, onUnit, sizeLimits: small }));
+
+    expect(error).toMatchObject({ code: "API_ERROR" });
+    expect(error.message).toMatch(/大きすぎる/);
+  });
+
+  it("通常の大きさの応答は、既定の上限で、そのまま通る（上限が、ふつうの生成を妨げない）", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event(DOC, "STOP")])));
+    const { units, onUnit } = collect();
+
+    const result = streamedOf(await generateArtifact({ ...options, onUnit }));
+
+    expect(units).toEqual([FIRST, SECOND]);
+    expect(result.truncated).toBe(false);
+  });
+
+  it("単位を切り出した後は、全文をためない（一括の表示に戻す必要がないため）。ためるのは、切り出せていない間だけ", async () => {
+    // 単位が 1 つもないまま終わる応答は、一括の表示のために、全文を返す（従来どおり）
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event(DOC, "STOP")])));
+    const noUnit = await generateArtifact({ ...options });
+    expect(noUnit).toMatchObject({ streamed: false });
+    expect((noUnit as { html: string }).html).toContain("二つ目");
+  });
+});
+
 describe("generateArtifact（逐次）の待ち時間", () => {
   afterEach(() => {
     vi.useRealTimers();

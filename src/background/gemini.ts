@@ -3,6 +3,8 @@
 import {
   API_FIRST_RESPONSE_TIMEOUT_MS,
   API_IDLE_TIMEOUT_MS,
+  API_MAX_PENDING_CHARS,
+  API_MAX_RESPONSE_CHARS,
   API_TOTAL_TIMEOUT_MS,
   GEMINI_ENDPOINT,
 } from "../shared/constants";
@@ -121,11 +123,23 @@ function timeoutMessage(kind: TimeoutKind, limits: GenerateTimeouts): string {
   }
 }
 
+/** 受信する大きさの上限（文字数）。省略した値は、constants.ts の既定値。 */
+export interface ResponseLimits {
+  /** 未完結のイベント（区切りが届いていない部分）の上限 */
+  pendingChars: number;
+  /** 本文の累計の上限 */
+  responseChars: number;
+}
+
+// 本文の累計が、上限を超えた（forEachChunk を中断するための、内部の合図。GeminiError にはしない）。
+class ResponseTooLargeError extends Error {}
+
 export interface GenerateOptions {
   apiKey: string;
   model: string;
   page: ExtractedPage;
   timeouts?: Partial<GenerateTimeouts>;
+  sizeLimits?: Partial<ResponseLimits>;
   /** 利用者の「中止」で打ち切るための信号。打ち切られたら JobCancelledError を投げる。 */
   signal?: AbortSignal;
   /**
@@ -160,13 +174,18 @@ async function forEachChunk(
   response: Response,
   handle: (chunk: GeminiResponseBody) => Promise<void>,
   onData: () => void,
+  limits: ResponseLimits,
 ): Promise<void> {
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("text/event-stream")) {
     // SSE ではない応答。全体を JSON として読む（配列なら、チャンクの並び）。読み終わるまでは、途切れの待ちで見張る。
     // 通信中断・タイムアウトの例外は握りつぶさずそのまま呼び出し元へ伝え、不正 JSON は API_ERROR に分類する。
+    // 申告された大きさが、上限を超えるときは、読み込まない（通信量は、文字数の目安として、そのまま比べる）。
+    const declared = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > limits.responseChars) throw new ResponseTooLargeError();
     onData();
     const rawText = await response.text();
+    if (rawText.length > limits.responseChars) throw new ResponseTooLargeError();
     let parsed: unknown;
     try {
       parsed = JSON.parse(rawText);
@@ -197,6 +216,10 @@ async function forEachChunk(
     // 終わりでは、区切りのない最後のイベントも、完結したものとして扱う。
     const { events, rest } = takeSseEvents(done ? `${pending}\n\n` : pending);
     pending = rest;
+    // 区切りの空行が届かないまま、大きなデータが続くと、毎回、全体を走査し直すことになる（二乗の時間）。上限で止める。
+    if (pending.length > limits.pendingChars) {
+      throw new GeminiError("API_ERROR", "Gemini の応答の、1 つの区切りが大きすぎるため、中断しました。別のモデルをお試しください。");
+    }
     for (const data of events) {
       let chunk: GeminiResponseBody;
       try {
@@ -218,6 +241,11 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     totalMs: API_TOTAL_TIMEOUT_MS,
     ...options.timeouts,
   };
+  const sizeLimits: ResponseLimits = {
+    pendingChars: API_MAX_PENDING_CHARS,
+    responseChars: API_MAX_RESPONSE_CHARS,
+    ...options.sizeLimits,
+  };
   if (signal?.aborted) throw new JobCancelledError();
 
   // 待ち時間は 3 つ。全体の上限と、「最初の応答まで」→（データが届くたびに）「次のデータまで」に張り替える待ち。
@@ -231,7 +259,10 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
   };
 
   const splitter = onUnit ? new SectionSplitter() : null;
+  // 単位を 1 つも切り出せていない間だけ、ためる（一括の表示への、フォールバック用）。切り出し始めたら、ためない
+  // （以前は、全文を、重ねて持っていた）。受け取った本文の累計は、received で数える。
   let text = "";
+  let received = 0;
   let finishReason: string | undefined;
   let unitCount = 0;
   let sinkFailure: { error: unknown } | undefined; // onUnit が投げたエラー（API のエラーと取り違えないため）
@@ -267,7 +298,9 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
       }
       const delta = extractCandidateText(candidate?.content?.parts);
       if (!delta) return;
-      text += delta;
+      received += delta.length;
+      if (received > sizeLimits.responseChars) throw new ResponseTooLargeError();
+      if (!splitter || splitter.emitted === 0) text += delta;
 
       if (!splitter || !onUnit) return;
       for (const unit of splitter.push(delta)) {
@@ -278,7 +311,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
           throw error;
         }
       }
-    }, onData);
+    }, onData, sizeLimits);
 
     checkAbnormalFinishReason(finishReason);
     const truncated = finishReason === "MAX_TOKENS";
@@ -293,6 +326,11 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     // 中止が最優先（打ち切られた通信は、タイムアウトや接続エラーに見えるため）
     if (signal?.aborted) throw new JobCancelledError();
     if (sinkFailure) throw sinkFailure.error;
+    if (error instanceof ResponseTooLargeError) {
+      // 本文の累計が、上限を超えた。届いた単位があれば、MAX_TOKENS と同じく「打ち切り」として、そこまでを活かす。
+      if (splitter && splitter.emitted > 0) return { streamed: true, tail: splitter.finish(true), truncated: true };
+      throw new GeminiError("API_ERROR", "Gemini の応答が大きすぎるため、中断しました。ページを短くするか、別のモデルをお試しください。");
+    }
     if (error instanceof GeminiError) throw error;
     const { timedOut } = guard;
     if (timedOut === "total" && splitter && splitter.emitted > 0) {
@@ -301,7 +339,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
       return { streamed: true, tail: splitter.finish(true), truncated: true };
     }
     if (timedOut) throw new GeminiError("TIMEOUT", timeoutMessage(timedOut, limits));
-    if (text) {
+    if (received > 0) {
       throw new GeminiError("API_ERROR", "Gemini の応答が途中で途切れました。ネットワークを確認してください。");
     }
     throw new GeminiError("API_ERROR", "Gemini API に接続できませんでした。ネットワークを確認してください。");
