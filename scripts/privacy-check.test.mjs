@@ -4,7 +4,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { addedLinesFromLog, findIssues, loadTerms, mask, parseArgs, scanText, summarize } from "./privacy-check.mjs";
+import {
+  addedLinesFromLog,
+  findIssues,
+  isSkippedFile,
+  loadTerms,
+  mask,
+  namesFromNameStatus,
+  parseArgs,
+  scanText,
+  summarize,
+} from "./privacy-check.mjs";
 
 const win = (name) => ["C:", "\\Users\\", name, "\\Documents\\app"].join("");
 const unixHome = (name) => ["/home/", name, "/project"].join("");
@@ -97,9 +107,28 @@ describe("parseArgs", () => {
     expect(parseArgs(["--terms", "arg.txt"], { PRIVACY_TERMS_FILE: "env.txt" }).termsFile).toBe("arg.txt");
   });
 
-  it("値がない（末尾・次が別のオプション）ときは、未指定として扱い、別のオプションを値に取り違えない", () => {
-    expect(parseArgs(["--terms"])).toEqual({ termsFile: undefined, base: undefined });
-    expect(parseArgs(["--terms", "--base", "main"])).toEqual({ termsFile: undefined, base: "main" });
+  it("「--名前=値」の形も読む", () => {
+    expect(parseArgs(["--terms=terms.txt", "--base=origin/main"])).toEqual({ termsFile: "terms.txt", base: "origin/main" });
+    // 値に「=」を含んでもよい（最初の「=」で区切る）
+    expect(parseArgs(["--base=a=b"]).base).toBe("a=b");
+  });
+
+  it("値がない（末尾・次が別のオプション）・空の値は、エラー（黙って別の動作にしない。別のオプションを値に取り違えない）", () => {
+    expect(() => parseArgs(["--terms"])).toThrow(/--terms の値がありません/);
+    expect(() => parseArgs(["--base", "--terms", "x"])).toThrow(/--base の値がありません/);
+    expect(() => parseArgs(["--base="])).toThrow(/空/);
+    expect(() => parseArgs(["--base", ""])).toThrow(/空/);
+    expect(() => parseArgs(["--terms", "  "])).toThrow(/空/);
+  });
+
+  it("知らないオプションと、位置引数は、エラー", () => {
+    expect(() => parseArgs(["--verbose"])).toThrow(/知らないオプション/);
+    expect(() => parseArgs(["--terms", "a.txt", "extra"])).toThrow(/知らない引数/);
+    expect(() => parseArgs(["--basee=x"])).toThrow(/知らないオプション/);
+  });
+
+  it("空の環境変数 PRIVACY_TERMS_FILE は、未指定として扱う", () => {
+    expect(parseArgs([], { PRIVACY_TERMS_FILE: "" }).termsFile).toBeUndefined();
   });
 });
 
@@ -132,7 +161,10 @@ describe("addedLinesFromLog（履歴の、追加された行だけを取り出�
       "-消した行",
       "+足した行",
       "@@COMMIT def5678 件名その二",
+      "diff --git a/b.txt b/b.txt",
+      "--- /dev/null",
       "+++ b/b.txt",
+      "@@ -0,0 +1 @@",
       "+二つ目の commit で足した行",
       "",
     ].join("\n");
@@ -188,6 +220,140 @@ describe("loadTerms", () => {
       expect(loadTerms(undefined)).toEqual([]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("指定されたファイルが、存在しない・ディレクトリのときは、エラー（「語が 0 個」として素通りさせない）。先頭の BOM は除く", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-terms-"));
+    try {
+      expect(() => loadTerms(path.join(dir, "missing.txt"))).toThrow(/見つかりません/);
+      expect(() => loadTerms(dir)).toThrow(/ディレクトリ/);
+      const file = path.join(dir, "bom.txt");
+      fs.writeFileSync(file, "\uFEFF語その一\n");
+      expect(loadTerms(file)).toEqual(["語その一"]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("検出の抜け穴の修正", () => {
+  const winPath = (name) => ["C:\\Users\\", name, "\\Documents"].join("");
+
+  it("ドライブ・Users・home の大文字小文字を区別しない（小文字のドライブ名・大文字の HOME・全部大文字の USERS）", () => {
+    expect(cats(["c:\\users\\", "alice", "\\x"].join(""))).toEqual(["ユーザー名つきのパス"]);
+    expect(cats(["/HOME/", "bob", "/x"].join(""))).toEqual(["ユーザー名つきのパス"]);
+    expect(cats(["/USERS/", "carol", "/x"].join(""))).toEqual(["ユーザー名つきのパス"]);
+  });
+
+  it("空白を含む名前は、先頭の語だけでプレースホルダとみなさない（User Foo・Default Account）。記号で始まる印は、文章が続いても、プレースホルダ", () => {
+    expect(cats(winPath("User Foo"))).toEqual(["ユーザー名つきのパス"]);
+    expect(cats(winPath("Default Account"))).toEqual(["ユーザー名つきのパス"]);
+    expect(cats(["C:\\Users\\", "<USER>", " を使う"].join(""))).toEqual([]);
+    expect(cats(["/home/", "$USER", " の下"].join(""))).toEqual([]);
+    // 語のプレースホルダは、名前の全体がその語のときだけ
+    expect(cats(winPath("Public"))).toEqual([]);
+    expect(cats(winPath("user"))).toEqual([]);
+  });
+
+  it("ハイフン・アンダースコアを含む sk- 系のキーと、GitHub・AWS のトークンを検出する", () => {
+    const rest = "a1B2c3D4e5F6g7H8i9J0k1L2";
+    expect(cats(["sk", "-proj-", rest].join(""))).toEqual(["トークン類"]);
+    expect(cats(["sk", "-ant-api03_", rest].join(""))).toEqual(["トークン類"]);
+    for (const prefix of ["ghu", "ghs", "ghr"]) expect(cats([prefix, "_", rest].join(""))).toEqual(["トークン類"]);
+    expect(cats(["AK", "IA", "ABCDEFGHIJKLMNOP"].join(""))).toEqual(["トークン類"]);
+  });
+
+  it("暗号化された秘密鍵・PGP の秘密鍵・種類のない秘密鍵も検出する", () => {
+    expect(cats(["-----BEGIN ", "ENCRYPTED PRIVATE KEY-----"].join(""))).toEqual(["秘密鍵"]);
+    expect(cats(["-----BEGIN PGP ", "PRIVATE KEY BLOCK-----"].join(""))).toEqual(["秘密鍵"]);
+    expect(cats(["-----BEGIN ", "PRIVATE KEY-----"].join(""))).toEqual(["秘密鍵"]);
+    // 公開鍵は、秘密ではない
+    expect(cats(["-----BEGIN ", "PUBLIC KEY-----"].join(""))).toEqual([]);
+  });
+
+  it("個人の語は、大文字・小文字を区別しない（表記揺れを見逃さない）", () => {
+    expect(cats("宛先: Taro YAMADA", ["taro yamada"])).toEqual(["登録した個人の語"]);
+  });
+});
+
+describe("scanText: 改行まわり", () => {
+  it("CRLF でも、行番号がずれず、行末の \\r に邪魔されない", () => {
+    const secret = ["gh", "p_", "a".repeat(30)].join("");
+    const findings = scanText(`1 行目\r\n鍵 ${secret}\r\n3 行目\r\n`, "[x]");
+    expect(findings).toHaveLength(1);
+    expect(findings[0].where).toBe("[x]:2");
+  });
+
+  it("個人の語が、改行で折り返されていても、検出する（場所は「複数行」）。行内で見つかった語は、二重に数えない", () => {
+    expect(scanText("宛先は山田\r\n花子です", "[x]", ["山田花子"])).toMatchObject([{ where: "[x]:複数行", category: "登録した個人の語" }]);
+    expect(scanText("宛先は山田花子です\n二行目", "[x]", ["山田花子"])).toHaveLength(1);
+    // 無関係な 2 行は、誤検出しない
+    expect(scanText("山田\n鈴木花子", "[x]", ["山田花子"])).toEqual([]);
+  });
+});
+
+describe("addedLinesFromLog: ハンクの構造で、追加行とヘッダを区別する", () => {
+  it("内容が「++」で始まる追加行（差分では「+++…」）を、ヘッダと取り違えて飛ばさない", () => {
+    const log = [
+      "@@COMMIT abc1234 件名",
+      "diff --git a/a.js b/a.js",
+      "--- a/a.js",
+      "+++ b/a.js",
+      "@@ -1 +1,2 @@",
+      " 変わらない",
+      "+++counter;",
+      "+++" + "x".repeat(3),
+      "",
+    ].join("\n");
+    expect(addedLinesFromLog(log).map((l) => l.text)).toEqual(["++counter;", "++xxx"]);
+  });
+
+  it("マージ commit が、親ごとに出す差分（同じ形式）も、取り出す", () => {
+    const log = [
+      "@@COMMIT m000001 Merge",
+      "diff --git a/c.txt b/c.txt",
+      "index 111..222 100644",
+      "--- a/c.txt",
+      "+++ b/c.txt",
+      "@@ -1 +1,2 @@",
+      " 同じ",
+      "+コンフリクトの解消で入った行",
+      "@@COMMIT m000001 Merge",
+      "diff --git a/c.txt b/c.txt",
+      "--- a/c.txt",
+      "+++ b/c.txt",
+      "@@ -3 +3,2 @@",
+      " 同じ",
+      "+別の親から見た差分の行",
+    ].join("\n");
+    expect(addedLinesFromLog(log).map((l) => l.text)).toEqual(["コンフリクトの解消で入った行", "別の親から見た差分の行"]);
+  });
+
+  it("ヘッダ（--- と +++）・index・new file mode は、追加行に数えない", () => {
+    const log = ["@@COMMIT a 件名", "diff --git a/x b/x", "new file mode 100644", "--- /dev/null", "+++ b/x", "@@ -0,0 +1 @@", "+本文"].join("\n");
+    expect(addedLinesFromLog(log).map((l) => l.text)).toEqual(["本文"]);
+  });
+});
+
+describe("namesFromNameStatus（履歴に現れたファイル名）", () => {
+  it("追加・変更・削除の名前と、改名・コピーの前後の名前を、NUL 区切りのまま（非 ASCII も、そのまま）取り出す", () => {
+    const output = ["A", "src/新しい資料.ts", "M", "a.txt", "D", "old.txt", "R100", "旧 名前.md", "新 名前.md", "C75", "x.txt", "y.txt", ""].join("\0");
+    expect(namesFromNameStatus(output)).toEqual(["src/新しい資料.ts", "a.txt", "old.txt", "旧 名前.md", "新 名前.md", "x.txt", "y.txt"]);
+  });
+
+  it("空の出力は、空", () => {
+    expect(namesFromNameStatus("")).toEqual([]);
+  });
+});
+
+describe("isSkippedFile（中身を調べない追跡ファイル）", () => {
+  it("ロックファイルは、どの階層でも、バイナリは、拡張子で、飛ばす。ふつうのファイルは、飛ばさない", () => {
+    for (const file of ["package-lock.json", "web/package-lock.json", "yarn.lock", "a/b/pnpm-lock.yaml", "icons/icon-16.png", "x.WASM", "doc.pdf", "f.woff2"]) {
+      expect([file, isSkippedFile(file)]).toEqual([file, true]);
+    }
+    for (const file of ["src/a.ts", "README.md", "package.json", "e2e/helpers/suite.mjs", "lock.txt"]) {
+      expect([file, isSkippedFile(file)]).toEqual([file, false]);
     }
   });
 });
