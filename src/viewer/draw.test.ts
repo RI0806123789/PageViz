@@ -203,7 +203,7 @@ describe("startDrawing（一括）", () => {
 });
 
 describe("startDrawing（逐次）", () => {
-  function begin(initialHtml: string): { drawing: Drawing; append(html: string): void } {
+  function begin(initialHtml: string): { drawing: Drawing; append: (html: string) => void } {
     doc.body.innerHTML = initialHtml;
     const drawing = startDrawing(doc, { streaming: true })!;
     return { drawing, append: (html) => doc.body.insertAdjacentHTML("beforeend", html) };

@@ -61,7 +61,7 @@ function stripComments(source: string): string {
 function parseHex(hex: string): Rgb | null {
   const h = hex.slice(1);
   if (![3, 4, 6, 8].includes(h.length)) return null;
-  const full = h.length <= 4 ? [...h].map((c) => c + c).join("") : h;
+  const full = h.length <= 4 ? h.split("").map((c) => c + c).join("") : h; // 16 進数の文字だけなので、UTF-16 の単位でよい
   return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)) as Rgb;
 }
 

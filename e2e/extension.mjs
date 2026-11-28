@@ -34,7 +34,8 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
     self.__delay = 0; // 応答までの遅延（ミリ秒）。段階の遷移を観測するために使う
     self.__calls = [];
     self.fetch = async (url, init) => {
-      self.__calls.push({ url: String(url), headers: init.headers, body: init.body });
+      const requestUrl = typeof url === "string" ? url : "href" in url ? url.href : url.url;
+      self.__calls.push({ url: requestUrl, headers: init.headers, body: init.body });
       if (self.__delay) await new Promise((resolve) => setTimeout(resolve, self.__delay));
       if (self.__mode === "403") return new Response(JSON.stringify({ error: { message: "bad" } }), { status: 403 });
       return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "```html\n" + html + "\n```" }] }, finishReason: "STOP" }] }));

@@ -22,11 +22,12 @@ export interface RenderSessionDeps {
   onStarted(): void;
 }
 
+// 関数のプロパティとして定義する（メソッドにすると、onUnit: session.onUnit のように切り離して渡したとき、this が外れうるため）。
 export interface RenderSession {
   /** gemini.ts の onUnit に渡す。前の送信が失敗・中止していたら、ここで投げて、生成を打ち切る。 */
-  onUnit(html: string, index: number): void;
+  readonly onUnit: (html: string, index: number) => void;
   /** 残りを送って、文書を閉じさせ、すべての送信が終わるのを待つ。失敗していたら投げる。 */
-  end(html: string, truncated: boolean): Promise<void>;
+  readonly end: (html: string, truncated: boolean) => Promise<void>;
 }
 
 export function createRenderSession(deps: RenderSessionDeps): RenderSession {
@@ -54,13 +55,13 @@ export function createRenderSession(deps: RenderSessionDeps): RenderSession {
   };
 
   return {
-    onUnit(html, index) {
+    onUnit: (html, index) => {
       throwIfFailed();
       if (deps.isCancelled()) throw new JobCancelledError();
       deps.onStarted();
       enqueue(index === 0 ? { type: "RENDER_START", streamId, html } : { type: "RENDER_CHUNK", streamId, html });
     },
-    async end(html, truncated) {
+    end: async (html, truncated) => {
       throwIfFailed();
       enqueue({ type: "RENDER_END", streamId, html, truncated });
       await chain;
