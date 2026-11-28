@@ -5,6 +5,7 @@
 //
 // 開発ビルド（--dev / --watch）のときだけ、.env の GEMINI_API_KEY を background に埋め込む。
 // 配布用ビルドでは埋め込まず、成果物にキーが混入していたら失敗させる。
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
@@ -30,6 +31,10 @@ const envPrefix = [];
 // 配布用ビルドの混入検査では、OS 環境変数のキーも対象に含める。
 const keysToKeepOut = [devApiKey, (process.env.GEMINI_API_KEY ?? "").trim()].filter(Boolean);
 
+// 起動時に 1 回だけ dist/ を空にする。各 build() の emptyOutDir はすべて false にそろえ、
+// --watch（npm run dev）中に UI ファイルだけを編集したときも background.js 等が消えないようにする。
+rmSync(join(root, "dist"), { recursive: true, force: true });
+
 // 1. UI ページ（public/ の manifest.json と viewer.html もここでコピーされる）
 await build({
   root,
@@ -39,7 +44,7 @@ await build({
   plugins: [react()],
   build: {
     outDir: "dist",
-    emptyOutDir: true,
+    emptyOutDir: false,
     watch: watchOption,
     rollupOptions: {
       input: {

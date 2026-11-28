@@ -47,6 +47,13 @@ for (const scheme of ["light", "dark"]) {
   });
 
   try {
+    // 開発用ビルド（build:dev）の dist/ でも「未同意・キー未設定」から検証できるよう、初期状態を空にする。
+    await sw.evaluate(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+      await chrome.storage.local.clear();
+      await chrome.storage.session.clear();
+    });
+
     // 画像の最大の色みを求める（別ページの canvas で読む）
     const { maxChroma, pixelAt } = await createPixelReader(context);
 
