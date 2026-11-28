@@ -3,15 +3,22 @@
 // 解除はオーバーレイを取り除くだけなので、元の表示は必ず復元できる。
 // AI が生成した HTML/JS は、拡張機能のサンドボックスページ（viewer.html）の中で
 // 実行する。viewer はページとも拡張機能 API とも切り離され、ネットワークも使えない。
+//
+// viewer との接続は、使い捨てのトークン（iframe の URL のフラグメント）と MessageChannel で行う。
+// ホストページは、closed Shadow DOM の中の iframe の URL を読めず、ポートも見えないので、
+// window.postMessage で割り込んだり、やりとりを覗いたりできない（手順と理由は shared/messages.ts）。
 import { ARTIFACT_PALETTE, CONCEAL_MS, EASE_CURVE, REVEAL_MS } from "../shared/constants";
 import {
+  VIEWER_INIT,
   VIEWER_PLAY,
   VIEWER_RENDER,
   VIEWER_STREAM_CHUNK,
   VIEWER_STREAM_END,
   VIEWER_STREAM_START,
+  type ViewerInitMessage,
   type ViewerMessage,
   isViewerReady,
+  parseViewerOpenLink,
 } from "../shared/messages";
 
 const HOST_ID = "pageviz-root";
@@ -31,6 +38,8 @@ type Phase = "loading" | "revealing" | "shown" | "closing";
 interface OverlayState {
   host: HTMLElement;
   frame: HTMLIFrameElement;
+  /** viewer とのやりとりの、こちら側のポート（ホストページには、見えない） */
+  port: MessagePort;
   brush: HTMLElement;
   closeButton: HTMLButtonElement;
   previousOverflowValue: string;
@@ -72,6 +81,8 @@ function restoreDocumentOverflow(state: OverlayState): void {
 // オーバーレイを即座に取り除き、タイマー・リスナー・ページのスクロール固定を元に戻す。何度呼んでも安全。
 function removeOverlay(state: OverlayState): void {
   state.abortViewer.abort();
+  state.port.onmessage = null;
+  state.port.close();
   if (state.concealTimer !== null) {
     window.clearTimeout(state.concealTimer);
     state.concealTimer = null;
@@ -269,37 +280,74 @@ function applyShadowStyle(shadow: ShadowRoot): void {
   shadow.append(style);
 }
 
-function waitForViewer(frame: HTMLIFrameElement, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) {
-    return Promise.reject(new Error("表示用ページの読み込みが中断されました。"));
-  }
-  return new Promise((resolve, reject) => {
+// 使い捨てのトークン（推測できない値）。crypto.randomUUID() は、https・localhost の外（http のページ）では使えないので、
+// 乱数の列を 16 進数にする。
+function createToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// viewer の中でリンクが押されたとき、新しいタブで開く。viewer は、利用者本人のクリックだけを伝える（viewer/index.ts）が、
+// ここでも、直前に、利用者の操作（ユーザーアクティベーション）があったときだけに限る。noopener で、開いた先から、このページを操作させない。
+function openLinkFromViewer(url: string): void {
+  if (!navigator.userActivation?.isActive) return;
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+interface ViewerConnection {
+  port: MessagePort;
+  /** viewer が、ポートの上で、準備完了を返したとき解決する。タイムアウト・中断では、拒否される。 */
+  ready: Promise<void>;
+}
+
+// viewer へ接続する。iframe を、ページに追加する前に呼ぶこと（load を、取りこぼさないため）。
+// iframe の load の後、VIEWER_INIT（トークンとポート）を、1 回だけ送る。以後は、すべてポートの上。
+function connectViewer(frame: HTMLIFrameElement, token: string, signal: AbortSignal): ViewerConnection {
+  const channel = new MessageChannel();
+  const port = channel.port1;
+
+  const ready = new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error("表示用ページの読み込みが中断されました。"));
+      return;
+    }
     const cleanup = (): void => {
       window.clearTimeout(timer);
-      window.removeEventListener("message", onMessage);
       signal.removeEventListener("abort", onAbort);
     };
-
     const timer = window.setTimeout(() => {
       cleanup();
       reject(new Error("表示用ページの読み込みがタイムアウトしました。"));
     }, VIEWER_READY_TIMEOUT_MS);
-
     function onAbort(): void {
       cleanup();
       reject(new Error("表示用ページの読み込みが中断されました。"));
     }
+    signal.addEventListener("abort", onAbort, { once: true });
 
-    function onMessage(event: MessageEvent): void {
-      if (event.source !== frame.contentWindow) return;
+    // 準備完了の返事は、ポートの上だけで受ける。その後は、リンクの通知だけを受ける。
+    port.onmessage = (event: MessageEvent) => {
       if (!isViewerReady(event.data)) return;
       cleanup();
+      port.onmessage = (next: MessageEvent) => {
+        const link = parseViewerOpenLink(next.data);
+        if (link) openLinkFromViewer(link.url);
+      };
       resolve();
-    }
-
-    signal.addEventListener("abort", onAbort, { once: true });
-    window.addEventListener("message", onMessage);
+    };
   });
+
+  // サンドボックスページの origin は不透明なため、targetOrigin は "*" になる。トークンを知らない者の送った合図は、viewer が無視する。
+  frame.addEventListener(
+    "load",
+    () => {
+      const init: ViewerInitMessage = { type: VIEWER_INIT, token };
+      frame.contentWindow?.postMessage(init, "*", [channel.port2]);
+    },
+    { once: true },
+  );
+
+  return { port, ready };
 }
 
 // オーバーレイを作って重ね、表示用ページ（viewer）の準備ができるまで待つ。
@@ -317,9 +365,19 @@ async function mountOverlay(
   const shadow = host.attachShadow({ mode: "closed" });
   applyShadowStyle(shadow);
 
+  // viewer の URL のフラグメントに、接続のトークンを入れる（ホストページは、cross-origin の iframe の URL を読めない）。
+  // sandbox 属性: スクリプトだけを許す（allow-same-origin・allow-popups・allow-forms・allow-top-navigation は、与えない）。
+  // マニフェストの sandbox CSP と二重にしておくことで、viewer の中のページが、別の文書へ移動できたとしても、
+  // 移動先も、同じ制限を受ける。referrerPolicy: ページの URL を、送らない。
+  const token = createToken();
+  const abortViewer = new AbortController();
   const frame = document.createElement("iframe");
   frame.className = "frame";
-  frame.src = chrome.runtime.getURL("viewer.html");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.referrerPolicy = "no-referrer";
+  // 読み込むのは、殻（shell.html）。AI の生成物を表示する viewer.html は、殻の子フレームになる（理由は src/shell/index.ts）。
+  frame.src = `${chrome.runtime.getURL("shell.html")}#${token}`;
+  const connection = connectViewer(frame, token, abortViewer.signal);
 
   const brush = document.createElement("div");
   brush.className = "brush";
@@ -339,13 +397,14 @@ async function mountOverlay(
   const state: OverlayState = {
     host,
     frame,
+    port: connection.port,
     brush,
     closeButton,
     previousOverflowValue,
     previousOverflowPriority,
     phase: "loading",
     animations: [],
-    abortViewer: new AbortController(),
+    abortViewer,
     concealTimer: null,
     closedNotified: false,
     streamId,
@@ -365,7 +424,7 @@ async function mountOverlay(
   overlay = state;
 
   try {
-    await waitForViewer(frame, state.abortViewer.signal);
+    await connection.ready;
   } catch (error) {
     // ページの CSP が拡張機能のフレームを禁じている場合や、待機中に置き換えられた場合。
     // 後から作られた別のオーバーレイを消さないよう、自分自身の state だけを取り除く。
@@ -379,9 +438,9 @@ async function mountOverlay(
   return state;
 }
 
-// viewer へメッセージを送る。サンドボックスページの origin は不透明なため、targetOrigin は "*" になる。
+// viewer へメッセージを送る。接続のときに渡したポートの上で送るので、ホストページには、見えない。
 function postToViewer(state: OverlayState, message: ViewerMessage): void {
-  state.frame.contentWindow?.postMessage(message, "*");
+  state.port.postMessage(message);
 }
 
 // オーバーレイを重ね、viewer に最初のメッセージを送って、塗り替えを始める（一括・逐次で共通）。

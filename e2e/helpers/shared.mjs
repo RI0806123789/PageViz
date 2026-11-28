@@ -17,6 +17,13 @@ export const {
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// 生成物を表示する viewer.html のフレームか。拡張機能の ID には、依存しない
+// （web_accessible_resources の use_dynamic_url: true では、URL のホストが、ID ではなく、セッションごとの GUID になる）。
+export const isViewerFrame = (frame) => /^chrome-extension:\/\/[^/]+\/viewer\.html/.test(frame.url());
+
+/** ページの中の、viewer のフレーム（なければ undefined）。 */
+export const findViewerFrame = (page) => page.frames().find(isViewerFrame);
+
 /** 同意の保存値。version を渡すと、古い版（再同意が必要）などを作れる。 */
 export const consentValue = (version = CONSENT_VERSION) => ({ version, acceptedAt: 1 });
 

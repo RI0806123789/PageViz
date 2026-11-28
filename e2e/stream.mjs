@@ -2,7 +2,7 @@
 // 途中の表示・失敗・中止・利用者による解除・打ち切り（MAX_TOKENS）・「視覚効果を減らす」を検証する。
 // 事前に: npm run build && npx playwright install chromium
 //   元のページ = 橙（#ffe4b5）、結果の単位 = 青（#0b3d91）・赤（#b00020）・緑（#1b7f3b）の 200px の帯
-import { seedStorage, sendMessage, sleep, sseEvent as event, tabIdOf } from "./helpers/shared.mjs";
+import { findViewerFrame, seedStorage, sendMessage, sleep, sseEvent as event, tabIdOf } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
@@ -104,7 +104,7 @@ await runSuite("stream", { serve, launch: { viewport: { width: 1280, height: 800
     page.waitForFunction(() => !!document.getElementById("pageviz-root"), null, { timeout }).then(() => true, () => false);
   const viewerOf = async (page) => {
     for (let i = 0; i < 80; i++) {
-      const frame = page.frames().find((f) => f.url().startsWith(`chrome-extension://${id}/viewer.html`));
+      const frame = findViewerFrame(page);
       if (frame) return frame;
       await sleep(50);
     }
