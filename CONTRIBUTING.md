@@ -108,6 +108,9 @@ PageViz は、ページの内容を外部へ送り、AI が生成したコード
 - **API キーの扱い**: `storage.local` にだけ保存します（同期しない）。Gemini へはヘッダー `x-goog-api-key` で送り、URL に載せません。ログやエラーメッセージに出さないでください。
 - **生成物はサンドボックスで実行**: AI が生成した HTML / JavaScript は、`viewer.html`（マニフェストの `sandbox.pages`）の中で動かします。外部ネットワークにも拡張機能 API にも届かない CSP（`default-src 'none'`）を緩める変更は、しないでください。
 - **生成物を、ページの外へ移動させない・ホストページに割り込ませない**: `viewer.html` は、CSP（`frame-src 'self'`）を持つ殻（`shell.html`）の子フレームとして開き、`allow-popups`・`allow-forms`・`allow-top-navigation` は与えません。親との連携は、トークン（URL のフラグメント）と `MessageChannel` で行い、`window.postMessage(…, "*")` で準備完了などを出さないでください。この構成を変えたときは、`npm run e2e` の `security`（攻撃を実際に試す検査）が通ることを確かめてください。
+- **viewer は、DOM の組み込みを、直接使わない**: 生成物が、名前つきの要素（`<img name="write">`、`<form><input name="closest">` など）で、`document.write` やフォームの `closest`・`classList`・`style` を覆い隠せます（DOM Clobbering）。`src/viewer/` では、`natives.ts` の関数（生成物が書き込まれる前に、保持したもの）を使ってください。
+- **生成物から、外へ通信させない**: CSP（`default-src 'none'`）と `frame-src 'self'` を緩めないでください。`<link>`（`prerender`・`preconnect` が、外へ届く）と WebRTC は、`src/viewer/hints.ts` で塞いでいます。この仕組みを変えたときは、`npm run e2e` の `hints` が通ることを確かめてください。
+- **生成物の文書に、利用者向けの通知を書き込まない**: 生成物の CSS・スクリプトが、隠したり消したりできます。オーバーレイの Shadow DOM（`src/content/overlay.ts`）に出してください。
 - **メッセージは、送信元と形を検証する**: `chrome.runtime.onMessage` で受け取るものは、`src/shared/messageGuard.ts` を通します。送信元は、`sender.tab` の有無ではなく、拡張機能のオリジンで判定します。
 - **ページ本文は、信頼できないデータ**: プロンプトでは、ページ本文を `<page_content>` で囲み、指示ではなくデータとして扱います。データの区画から抜け出す文字列は無力化します（`neutralizeSectionTags`）。
 - **同意**: 同意の文面を変えたら、`src/shared/constants.ts` の `CONSENT_VERSION` を上げてください（再同意が必要になります）。

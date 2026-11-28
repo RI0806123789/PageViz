@@ -23,6 +23,17 @@ import { VIEWER_PLAY_WAIT_MS } from "../shared/constants";
 import { type CollectContext, type Step, collectChildren } from "./drawCollect";
 import { scheduleUnit, settleDeadlineMs } from "./drawPlan";
 import { STYLE, clearStep, markStep, startStep } from "./drawStyle";
+import {
+  addClass,
+  addListener,
+  createElementIn,
+  docBody,
+  docHead,
+  docRoot,
+  hasClass,
+  removeClasses,
+  removeListener,
+} from "./natives";
 
 interface Unit {
   index: number;
@@ -50,13 +61,16 @@ const MAX_STEPS = 4_000;
  * 失敗したら（例外・対象なし）、何も変えずに null を返す。
  */
 export function startDrawing(doc: Document, options: { streaming?: boolean } = {}): Drawing | null {
-  const maybeView = doc.defaultView;
-  const maybeBody = doc.body;
+  // doc.body などは、直接読まない。生成物が、名前つきの要素（<img name="body"> など）で、覆い隠せるため
+  // （DOM Clobbering。natives.ts）。doc.defaultView も同じなので、この文書の window を、直接使う
+  // （viewer では、doc は、この window の document）。
+  const maybeView = typeof window === "undefined" ? null : window;
+  const maybeBody = docBody(doc);
   if (!maybeView || !maybeBody) return null;
   // 非 null と確かめた後の値を取り直す（下の関数宣言の中でも、絞り込みが効くように）。
   const view = maybeView;
   const body = maybeBody;
-  const root = doc.documentElement;
+  const root = docRoot(doc);
 
   const streaming = options.streaming === true;
   const live = new Set<Element>(); // まだ隠した状態（クラスつき）の要素
@@ -104,23 +118,47 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
     if (live.size === 0 && ended) settle();
   }
 
+  // 隠した状態をすべて解いて、完成形にする。どの段が失敗しても、次の段に進む（途中で止まって、隠れたまま残さない）。
+  // 先に、全体の隠し（html.pv-armed）を外す。CSS の隠す指定は、すべて html.pv-armed の下にあるので、
+  // これだけで、要素ごとの印が残っていても、完成形が見える。
   function settle(): void {
     if (settled) return;
     settled = true;
-    view.clearTimeout(waitTimer);
-    view.clearTimeout(endTimer);
-    observer?.disconnect();
-    doc.removeEventListener("animationend", onAnimationEnd, true);
-    doc.removeEventListener("animationcancel", onAnimationEnd, true);
-    root.classList.remove("pv-armed");
-    live.forEach(clearStep);
+    attempt(() => removeClasses(root, ["pv-armed"]));
+    attempt(() => live.forEach(clearStep));
     live.clear();
-    styleEl?.remove();
+    attempt(() => view.clearTimeout(waitTimer));
+    attempt(() => view.clearTimeout(endTimer));
+    attempt(() => observer?.disconnect());
+    attempt(() => removeListener(doc, "animationend", onAnimationEnd, true));
+    attempt(() => removeListener(doc, "animationcancel", onAnimationEnd, true));
+    attempt(() => styleEl?.remove());
+  }
+
+  // 失敗しても、続ける（片付けの 1 段が、他の段を止めないように）。
+  function attempt(action: () => void): void {
+    try {
+      action();
+    } catch {
+      // 無視する
+    }
+  }
+
+  // 描画の途中（追記・合図・観測・タイマー）で例外が起きたら、アニメーションをやめて、完成形にする。
+  // 例外を外へ出さない（描画のせいで、表示の処理や、後続の追記が、止まらないように）。
+  function guarded(action: () => void): void {
+    try {
+      action();
+    } catch {
+      settle();
+    }
   }
 
   function onAnimationEnd(event: Event): void {
-    const target = event.target;
-    if (target instanceof Element && target.classList.contains("pv-on")) release(target);
+    guarded(() => {
+      const target = event.target;
+      if (target instanceof Element && hasClass(target, "pv-on")) release(target);
+    });
   }
 
   // ---------- 描画（合図の後） ----------
@@ -152,40 +190,49 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
       batch.forEach(startUnit);
       return;
     }
-    observer ??= new view.IntersectionObserver((entries) => {
-      entries
-        .filter((entry) => entry.isIntersecting)
-        .map((entry) => unitOfRoot.get(entry.target))
-        .filter((unit): unit is Unit => unit !== undefined)
-        .sort((a, b) => a.index - b.index) // 同時に入ったものは、文書の並び順に描く
-        .forEach((unit) => {
-          observer?.unobserve(unit.root);
-          startUnit(unit);
-        });
-    });
+    observer ??= new view.IntersectionObserver((entries) =>
+      guarded(() => {
+        entries
+          .filter((entry) => entry.isIntersecting)
+          .map((entry) => unitOfRoot.get(entry.target))
+          .filter((unit): unit is Unit => unit !== undefined)
+          .sort((a, b) => a.index - b.index) // 同時に入ったものは、文書の並び順に描く
+          .forEach((unit) => {
+            observer?.unobserve(unit.root);
+            startUnit(unit);
+          });
+      }),
+    );
     batch.forEach((unit) => observer?.observe(unit.root));
   }
 
+  // 以下の 3 つは、外（viewer/index.ts）から呼ばれる。途中で例外が起きても、外へ出さず、完成形にする。
   function play(): void {
-    if (played || settled) return;
-    played = true;
-    view.clearTimeout(waitTimer);
-    playStart = view.performance.now();
-    if (ended) armEndTimer();
-    observePending();
+    guarded(() => {
+      if (played || settled) return;
+      played = true;
+      view.clearTimeout(waitTimer);
+      playStart = view.performance.now();
+      if (ended) armEndTimer();
+      observePending();
+    });
   }
 
   function extend(): void {
-    if (settled) return;
-    collectChildren(body, context);
-    if (played) observePending(); // 合図の後に届いた単位は、すぐ観測する（合図の前なら、合図まで待つ）
+    guarded(() => {
+      if (settled) return;
+      collectChildren(body, context);
+      if (played) observePending(); // 合図の後に届いた単位は、すぐ観測する（合図の前なら、合図まで待つ）
+    });
   }
 
   function finish(): void {
-    if (settled || ended) return;
-    ended = true;
-    if (played) armEndTimer();
-    if (live.size === 0) settle();
+    guarded(() => {
+      if (settled || ended) return;
+      ended = true;
+      if (played) armEndTimer();
+      if (live.size === 0) settle();
+    });
   }
 
   // ---------- 準備 ----------
@@ -196,12 +243,12 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
       live.forEach(clearStep);
       return null;
     }
-    styleEl = doc.createElement("style");
+    styleEl = createElementIn(doc, "style") as HTMLStyleElement;
     styleEl.textContent = STYLE;
-    (doc.head ?? root).append(styleEl);
-    doc.addEventListener("animationend", onAnimationEnd, true);
-    doc.addEventListener("animationcancel", onAnimationEnd, true);
-    root.classList.add("pv-armed");
+    (docHead(doc) ?? root).append(styleEl);
+    addListener(doc, "animationend", onAnimationEnd, true);
+    addListener(doc, "animationcancel", onAnimationEnd, true);
+    addClass(root, "pv-armed");
     // 保険: 合図が来なければ（タブが裏にあるなど）、自分で完成形にする。
     waitTimer = view.setTimeout(settle, VIEWER_PLAY_WAIT_MS);
   } catch {

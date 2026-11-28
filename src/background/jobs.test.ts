@@ -8,7 +8,9 @@ import {
   isSupportedUrl,
   restoreJob,
   startJob,
+  toErrorState,
 } from "./jobs";
+import { GeminiError } from "./gemini";
 
 describe("isSupportedUrl", () => {
   it.each(["https://example.com/a", "http://localhost:3000/"])("%s は対象", (url) => {
@@ -29,6 +31,35 @@ describe("isSupportedUrl", () => {
     undefined,
   ])("%s は対象外", (url) => {
     expect(isSupportedUrl(url)).toBe(false);
+  });
+});
+
+describe("toErrorState（API キーの伏せ字）", () => {
+  // 偽のキー（8 文字以上。短い値は、ふつうの語を壊すので、伏せない）
+  const key = "dummy-api-key-12345";
+
+  it("予期しない例外のメッセージに、API キーが混ざっていても、状態（storage.session に保存・ポップアップに表示）には残さない", () => {
+    const state = toErrorState(new Error(`fetch failed: https://example.com/?key=${key}`), [key]);
+
+    expect(state).toMatchObject({ status: "error", code: "UNKNOWN" });
+    expect(JSON.stringify(state)).not.toContain(key);
+  });
+
+  it("API 由来のエラー（GeminiError）のメッセージも、二重に通す", () => {
+    const state = toErrorState(new GeminiError("API_ERROR", `HTTP 400: bad ${key}`), [key]);
+
+    expect(state).toMatchObject({ status: "error", code: "API_ERROR" });
+    expect(JSON.stringify(state)).not.toContain(key);
+  });
+
+  it("キーがなければ（前提確認の前に失敗したとき）、メッセージはそのまま", () => {
+    expect(toErrorState(new Error("boom"))).toMatchObject({ status: "error", code: "UNKNOWN" });
+    expect(JSON.stringify(toErrorState(new Error("boom")))).toContain("boom");
+  });
+
+  it("Error でない値が投げられても、落ちない", () => {
+    expect(toErrorState(`文字列 ${key}`, [key])).toMatchObject({ status: "error", code: "UNKNOWN" });
+    expect(JSON.stringify(toErrorState(`文字列 ${key}`, [key]))).not.toContain(key);
   });
 });
 
@@ -138,6 +169,80 @@ describe("ジョブ制御の非同期競合", () => {
     expect(await job1).toEqual({ status: "idle" });
     expect(await job2).toEqual({ status: "done" });
     expect(sessionData["job:10"]).toEqual({ status: "done" });
+  });
+
+  it("抽出結果の URL が対象のページでなければ、Gemini へ送らず UNSUPPORTED_PAGE にする（コンテンツスクリプトの応答も再検証する）", async () => {
+    const { sessionData } = setupChromeMock({
+      onSendMessage: async (_tabId, msg) => {
+        if ((msg as { type?: string }).type === "EXTRACT") {
+          return { ok: true, page: { title: "題", url: "javascript:alert(1)", text: "あ".repeat(150), truncated: false } };
+        }
+        return { ok: true };
+      },
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const state = await startJob(60);
+
+    expect(state).toMatchObject({ status: "error", code: "UNSUPPORTED_PAGE" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(sessionData["job:60"]).toMatchObject({ status: "error", code: "UNSUPPORTED_PAGE" });
+  });
+
+  it("Gemini へ送る本文に、URL の認証情報とフラグメントを含めない（コンテンツスクリプトが整えていなくても）", async () => {
+    setupChromeMock({
+      onSendMessage: async (_tabId, msg) => {
+        if ((msg as { type?: string }).type === "EXTRACT") {
+          return {
+            ok: true,
+            page: { title: "題", url: "https://user:pw-SECRET@example.com/a#access_token=TOKEN-SECRET", text: "あ".repeat(150), truncated: false },
+          };
+        }
+        return { ok: true };
+      },
+    });
+    // 送信の内容だけを見る（応答は返さない。中止されたら、実際の fetch と同じく、拒否する）
+    const fetchMock = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const job = startJob(61);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const sent = typeof init.body === "string" ? init.body : "";
+    expect(sent).not.toBe("");
+    expect(sent).toContain("https://example.com/a");
+    expect(sent).not.toContain("pw-SECRET");
+    expect(sent).not.toContain("TOKEN-SECRET");
+
+    await cancelJob(61);
+    await job;
+  });
+
+  it("処理の識別子（streamId）は、暗号論的な乱数（UUID）で、処理のたびに異なる", async () => {
+    const { sentMessages } = setupChromeMock();
+    const section = "<!doctype html><html><head></head><body><main><section><p>一</p></section></main></body></html>";
+    const sse = () =>
+      new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: section }] }, finishReason: "STOP" }] })}\n\n`, {
+        headers: { "content-type": "text/event-stream" },
+      });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(sse())));
+
+    await startJob(50);
+    await startJob(50);
+
+    const ids = sentMessages
+      .map((m) => m.msg as { type?: string; streamId?: string })
+      .filter((m) => m.type === "RENDER_START")
+      .map((m) => m.streamId);
+    expect(ids).toHaveLength(2);
+    for (const id of ids) expect(id).toMatch(/^50-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(ids[0]).not.toBe(ids[1]);
   });
 
   it("タブクローズ後に遅れてジョブが終了しても storage.session に孤立データを残さない", async () => {

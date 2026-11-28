@@ -2,6 +2,7 @@
 // 見出し・リスト・表の構造を簡易 Markdown 風のテキストとして残す。
 import { MAX_PAGE_CHARS } from "../shared/constants";
 import type { ExtractedPage } from "../shared/messages";
+import { sanitizeTitle, sanitizeUrl } from "../shared/pageMeta";
 
 // 本文として不要な要素。複製した DOM から取り除く。
 const NOISE_SELECTOR = [
@@ -56,6 +57,80 @@ function normalize(text: string): string {
 function isHiddenByInlineStyle(el: Element): boolean {
   const style = el.getAttribute("style");
   return style !== null && HIDDEN_STYLE_PATTERN.test(style);
+}
+
+// --- CSS（スタイルシート・継承を含む、計算済みのスタイル）で、利用者には見えない要素・文字 ---
+// インラインの style だけでは、<style>・外部のスタイルシートで隠された文字（プロンプトインジェクションの定番）を、取り除けない。
+// 計算済みのスタイルは、複製（文書に属さない）では取れないので、生きた DOM と複製を、同じ形のまま並べてたどる。
+// 元のページには、何も書き込まない（読むだけ）。
+
+// 計算済みのスタイル。文書が画面を持たない（DOMParser で作った文書など）ときは、null。
+function computedStyleOf(el: Element): CSSStyleDeclaration | null {
+  const view = el.ownerDocument.defaultView;
+  return view ? view.getComputedStyle(el) : null;
+}
+
+// 要素と、その子孫のすべてが、描かれない: 箱がない（display:none）・透明（opacity:0。子孫は上書きできない）・描画の省略。
+function hidesSubtree(style: CSSStyleDeclaration): boolean {
+  if (style.display === "none" || style.contentVisibility === "hidden") return true;
+  return style.opacity !== "" && Number(style.opacity) === 0;
+}
+
+// 要素の「直接の文字」が、描かれない: 見えない（visibility は継承するが、子孫が上書きできる）・文字の大きさが 0。
+// 子孫は、それぞれのスタイルで、別に判断する。
+function hidesOwnText(style: CSSStyleDeclaration): boolean {
+  if (style.visibility === "hidden" || style.visibility === "collapse") return true;
+  return style.fontSize !== "" && parseFloat(style.fontSize) === 0;
+}
+
+// 祖先を含めて、箱がない（display:none の中にある）か。ルートの判定に使う。
+function hasNoBox(el: Element): boolean {
+  for (let node: Element | null = el; node; node = node.parentElement) {
+    const style = computedStyleOf(node);
+    if (style && style.display === "none") return true;
+  }
+  return false;
+}
+
+// live（生きた DOM の要素）と clone（その複製）の、子を並べてたどり、見えないものを clone から取り除く。
+// 不要要素（NOISE_SELECTOR）の中は、後で、まとめて取り除くので、調べない（速度のため）。
+function pruneHidden(live: Element, clone: Element): void {
+  const liveNodes = Array.from(live.childNodes);
+  const cloneNodes = Array.from(clone.childNodes);
+  if (liveNodes.length !== cloneNodes.length) {
+    // 並びが合わない（カスタム要素のコンストラクタが、複製の子を変えた、など）。対応づけられないので、
+    // 見えない文字を残さないよう、この要素の中身は、捨てる。
+    clone.replaceChildren();
+    return;
+  }
+  const ownStyle = computedStyleOf(live);
+  const ownTextHidden = ownStyle !== null && hidesOwnText(ownStyle);
+
+  liveNodes.forEach((liveNode, index) => {
+    const cloneNode = cloneNodes[index];
+    if (!cloneNode) return;
+    if (liveNode.nodeType === Node.TEXT_NODE) {
+      if (ownTextHidden) cloneNode.parentNode?.removeChild(cloneNode);
+      return;
+    }
+    if (liveNode.nodeType !== Node.ELEMENT_NODE) return;
+
+    const el = liveNode as Element;
+    if (el.matches(NOISE_SELECTOR)) return;
+    const style = computedStyleOf(el);
+    if (style && hidesSubtree(style)) {
+      cloneNode.parentNode?.removeChild(cloneNode);
+      return;
+    }
+    pruneHidden(el, cloneNode as Element);
+  });
+}
+
+// この要素（のルート）が、利用者に見えるか。インラインの style（画面を持たない文書でも判断できる）と、計算済みのスタイル。
+function isRootHidden(el: Element): boolean {
+  if (isHiddenByInlineStyle(el) || hasNoBox(el)) return true;
+  const style = computedStyleOf(el);
+  return style !== null && hidesSubtree(style);
 }
 
 // 見出し・表セル・インライン要素の中を再帰的にたどり、<br> の空白化と <img alt> の抽出を行う。
@@ -210,10 +285,13 @@ function joinBlocks(blocks: string[]): string {
 
 // 要素の複製から不要要素・非表示要素を取り除く。ルート自身が非表示・不要要素なら null。
 function cleanClone(root: Element, insideArticle = false): Element | null {
-  if (root.matches(NOISE_SELECTOR) || isHiddenByInlineStyle(root)) return null;
+  if (root.matches(NOISE_SELECTOR) || isRootHidden(root)) return null;
   const clone = root.cloneNode(true) as Element;
 
+  // CSS で見えない要素・文字を、先に取り除く（生きた DOM と対応づけられる、複製したままの形のうちに）。
+  pruneHidden(root, clone);
   clone.querySelectorAll(NOISE_SELECTOR).forEach((el) => el.remove());
+  // 計算済みのスタイルが使えない文書（画面を持たない）や、インラインの指定の取りこぼしへの、備え。
   clone.querySelectorAll("[style]").forEach((el) => {
     if (isHiddenByInlineStyle(el)) el.remove();
   });
@@ -285,12 +363,13 @@ export function extractPage(doc: Document, maxChars: number = MAX_PAGE_CHARS): E
   const { text, truncated } = truncate(joinBlocks(blocks), maxChars);
 
   const firstH1 = doc.querySelector("h1");
-  const h1 = firstH1 && !firstH1.matches(NOISE_SELECTOR) && !isHiddenByInlineStyle(firstH1)
+  const h1 = firstH1 && !firstH1.matches(NOISE_SELECTOR) && !isRootHidden(firstH1)
     ? normalize(extractInline(firstH1))
     : "";
   return {
-    title: normalize(doc.title) || h1,
-    url: doc.location?.href ?? "",
+    // タイトルと URL は、そのまま Gemini へ送られる。ここで整形する（URL の認証情報・フラグメントを除く。長さの上限）。
+    title: sanitizeTitle(normalize(doc.title) || h1),
+    url: sanitizeUrl(doc.location?.href ?? ""),
     text,
     truncated,
   };

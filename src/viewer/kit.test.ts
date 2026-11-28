@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ARTIFACT_COLOR_ROLES, ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE } from "../shared/constants";
+import { ARTIFACT_COLOR_ROLES, ARTIFACT_PALETTE } from "../shared/constants";
 import { ICONS, ICON_NAMES, iconSvg } from "../shared/icons";
-import { KIT_CSS, KIT_STYLE_ID, TRUNCATED_NOTICE, prepareDocument } from "./kit";
+import { KIT_CSS, KIT_STYLE_ID, prepareDocument } from "./kit";
 
 // data: の URL（アイコンのマスク）を除いた CSS。色の検査は、この部分で行う。
 const cssWithoutData = KIT_CSS.replace(/url\("data:[^"]*"\)/g, "url()");
@@ -105,15 +105,9 @@ describe("部品集の CSS: 構造と文字の階層", () => {
   });
 });
 
-describe("打ち切りの通知（TRUNCATED_NOTICE）", () => {
-  it("部品集の .viz-notice を使い、インラインの style・パレット外の色・描画アニメーション用の pv- を持たない", () => {
-    expect(TRUNCATED_NOTICE).toContain('class="viz-notice"');
-    expect(TRUNCATED_NOTICE).not.toMatch(/style=|#[0-9a-f]{3,8}\b|pv-/i);
-    expect(KIT_CSS).toMatch(/\.viz-notice\{[^}]*var\(--surface\)[^}]*var\(--muted\)/);
-  });
-
-  it("本文と同じ最大幅（ARTIFACT_MAX_WIDTH）に合わせる", () => {
-    expect(KIT_CSS).toContain(`.viz-notice{max-width:${ARTIFACT_MAX_WIDTH}px`);
+describe("打ち切りの通知", () => {
+  it("生成物の文書（部品集）の中には、持たない。通知は、オーバーレイの Shadow DOM が出す（生成物の CSS・スクリプトで、隠せないように）", () => {
+    expect(KIT_CSS).not.toContain("viz-notice");
   });
 });
 
@@ -144,7 +138,14 @@ describe("アイコン", () => {
 });
 
 describe("prepareDocument（生成物の先頭に、部品集を入れる）", () => {
-  const injected = `<style id="${KIT_STYLE_ID}">`;
+  // 注入する先頭: DNS の先読みを止める meta（viewer/hints.ts）→ 部品集の <style>
+  const injected = `<meta http-equiv="x-dns-prefetch-control" content="off"><style id="${KIT_STYLE_ID}">`;
+
+  it("ページ内の DNS の先読みを止める meta を、部品集とともに入れる（効果は、実 Chromium では未検証）", () => {
+    const out = prepareDocument("<html><head></head></html>");
+    expect(out).toContain('<meta http-equiv="x-dns-prefetch-control" content="off">');
+    expect(out.indexOf("x-dns-prefetch-control")).toBeLessThan(out.indexOf(KIT_STYLE_ID));
+  });
 
   it("<base> は入れない（リンクは、利用者本人のクリックだけを、親が仲介して開く。生成物の <base> も、CSP の base-uri 'none' で無効）", () => {
     expect(prepareDocument("<html><head></head></html>")).not.toMatch(/<base\b/i);

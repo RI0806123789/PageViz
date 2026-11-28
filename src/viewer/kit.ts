@@ -82,8 +82,6 @@ ${eachTone((t) => `.viz-rating.viz-${t}{color:var(--${t})}`)}
 .viz-steps>li::before{content:counter(viz-step);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--primary);color:var(--bg);font-weight:800;line-height:32px;text-align:center}
 .viz-steps>li:not(:last-child)::after{content:"";position:absolute;left:15px;top:36px;bottom:4px;width:2px;background:var(--border)}
 .viz-steps>li>b{display:block;font-size:1.05rem}
-
-.viz-notice{max-width:${ARTIFACT_MAX_WIDTH}px;margin:32px auto;padding:12px 16px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--muted);font-size:.875rem;line-height:1.6;text-align:center}
 `;
 
 // アイコン。一覧にない名前は表示しない（マスクがないと、塗りつぶしの四角になるため）。
@@ -117,10 +115,6 @@ export const KIT_CSS = `${UNLAYERED}@layer viz-kit{${BASE}${COMPONENTS}${ICON_RU
 
 export const KIT_STYLE_ID = "viz-kit";
 
-// 応答が長すぎて、途中で打ち切られたときに、画面の最後に示す。見た目は、上の .viz-notice（色は限定パレットの変数）。
-// クラス名は、draw.ts が付け外しする pv- ではなく、部品集の viz- にする。
-export const TRUNCATED_NOTICE = `<p class="viz-notice" role="status">ここで打ち切られました（応答が長すぎるか、生成に時間がかかりすぎたため、続きは表示できません）。</p>`;
-
 // HTML コメント（<!-- ... -->）を飛ばして、対象の開始タグの終了位置を探す。
 function findTagEndOutsideComments(html: string, tagPattern: string): number | null {
   const token = new RegExp(`<!--[\\s\\S]*?-->|(${tagPattern})`, "gi");
@@ -136,7 +130,8 @@ function findTagEndOutsideComments(html: string, tagPattern: string): number | n
 export function prepareDocument(html: string): string {
   // <base target="_blank"> は、入れない（以前は、リンクを新しいタブで開くために入れていた）。ポップアップは、sandbox で許さず、
   // リンクは、利用者本人のクリックだけを、親が仲介して開く（viewer/index.ts）。base-uri 'none' で、生成物の <base> も無効。
-  const inject = `<style id="${KIT_STYLE_ID}">${KIT_CSS}</style>`;
+  // x-dns-prefetch-control: ページ内のリンクなどの、ホスト名の先読み（DNS の問い合わせ）を止める（viewer/hints.ts）。
+  const inject = `<meta http-equiv="x-dns-prefetch-control" content="off"><style id="${KIT_STYLE_ID}">${KIT_CSS}</style>`;
   const attr = `(?:\\s(?:[^>"']|"[^"]*"|'[^']*')*)?`;
   for (const pattern of [`<head${attr}>`, `<html${attr}>`, `<!doctype[^>]*>`]) {
     const offset = findTagEndOutsideComments(html, pattern);

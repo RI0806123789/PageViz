@@ -21,6 +21,8 @@ import {
   isExtractResponse,
   loadingState,
 } from "../shared/messages";
+import { redactSecrets } from "../shared/geminiError";
+import { sanitizePage } from "../shared/pageMeta";
 import { getApiKey, getJobState, getSettings, hasConsent, setJobState } from "../shared/storage";
 import { JobCancelledError } from "./cancel";
 import { GeminiError, generateArtifact } from "./gemini";
@@ -45,12 +47,14 @@ function errorState(code: ErrorCode, message: string): JobState {
   return { status: "error", code, message };
 }
 
-function toErrorState(error: unknown): JobState {
+// 利用者に見せる（storage.session に保存する）エラーの状態。メッセージには、API キーが混ざらないよう、すべて、伏せ字を通す
+// （予期しない例外のメッセージは、どこから来るか分からない。API 由来のメッセージも、二重に通す）。
+export function toErrorState(error: unknown, secrets: string[] = []): JobState {
   if (error instanceof JobError || error instanceof GeminiError) {
-    return errorState(error.code, error.message);
+    return errorState(error.code, redactSecrets(error.message, secrets));
   }
   const message = error instanceof Error ? error.message : String(error);
-  return errorState("UNKNOWN", `予期しないエラーが発生しました: ${message}`);
+  return errorState("UNKNOWN", redactSecrets(`予期しないエラーが発生しました: ${message}`, secrets));
 }
 
 // 「待機」の状態。呼び出し側が受け取って変更しても、ほかに影響しないよう、毎回新しい値を作る。
@@ -79,10 +83,16 @@ async function extractFromTab(tabId: number): Promise<ExtractedPage> {
   if (!isExtractResponse(response)) {
     throw new JobError("EXTRACT_FAILED", "ページの本文を取得できませんでした。");
   }
-  if (response.page.text.length < MIN_PAGE_CHARS) {
+  // コンテンツスクリプトの応答も、信用しきらない。送る前に、タイトル・URL・本文の大きさを整えて、URL が対象のページかを確かめる
+  // （認証情報・フラグメントの除去、長さの上限、http・https 以外や、Chrome ウェブストアの URL の拒否）。
+  const page = sanitizePage(response.page);
+  if (!isSupportedUrl(page.url)) {
+    throw new JobError("UNSUPPORTED_PAGE", "このページでは PageViz を実行できません。");
+  }
+  if (page.text.length < MIN_PAGE_CHARS) {
     throw new JobError("EMPTY_PAGE", "図解できるだけの本文が見つかりませんでした。");
   }
-  return response.page;
+  return page;
 }
 
 // 表示の依頼を送る。送れない・表示に失敗した場合は RENDER_FAILED。
@@ -99,8 +109,10 @@ async function sendRender(tabId: number, request: ContentRequest): Promise<{ clo
   return { closed: "closed" in response && response.closed === true };
 }
 
+// 1 回の処理の識別子。暗号論的な乱数（UUID）を使う（Math.random は、予測できる）。
+// 表示の取り除き（RESTORE）や、古い処理の送信の無視は、これが一致するかで決まる。
 function createStreamId(tabId: number): string {
-  return `${tabId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${tabId}-${crypto.randomUUID()}`;
 }
 
 // 重ねた表示をどう出したか。失敗・中止のとき、取り除く必要があるかの判断に使う。
@@ -354,6 +366,9 @@ async function runJob(
     },
   });
 
+  // 前提条件で確かめた API キー（エラーのメッセージから伏せるために、catch でも使う）
+  let apiKey: string | null = null;
+
   try {
     const current = await enqueueStateOp(tabId, () => getJobState(tabId));
     ensureActive();
@@ -370,6 +385,7 @@ async function runJob(
       onInitialized(prerequisites.state);
       return prerequisites.state;
     }
+    apiKey = prerequisites.apiKey;
 
     // 段階ごとに状態を更新する（ポップアップの円形プログレスバーが、これを購読して進み具合を示す）。
     const startedAt = Date.now();
@@ -426,7 +442,7 @@ async function runJob(
     }
     // 失敗しても、元のページを壊さない。生成の途中から重ねていた表示は、取り除く。
     await restore();
-    const state = toErrorState(error);
+    const state = toErrorState(error, apiKey ? [apiKey] : []);
     await writeStateIfCurrent(tabId, job, state);
     if (!isCurrentJob(tabId, job)) return idleState();
     onInitialized(state);

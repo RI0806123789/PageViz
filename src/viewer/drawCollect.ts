@@ -8,7 +8,16 @@
 //  - 画像などのメディア: それ自身
 //  - 文章のブロック: 子に別の単位になるもの（ブロック・図・表・画像）を持たない要素。背景・罫線のある入れ物は、先に現れる
 import { type BarDirection, type Box, type StepKind, findBars } from "./drawPlan";
-import { hasInlineStyle } from "./drawStyle";
+import {
+  childrenOf,
+  hasInlineStyle,
+  localNameOf,
+  nextElementOf,
+  parentElementOf,
+  queryAllOf,
+  setStyleProperty,
+  textOf,
+} from "./natives";
 
 export interface Step {
   el: Element;
@@ -40,8 +49,8 @@ const SVG_SHAPES = "path,line,polyline,polygon,circle,ellipse,rect,text,image";
 const ZERO_BOX: Box = { x: 0, y: 0, width: 0, height: 0 };
 
 function insideNonRender(el: Element, svg: Element): boolean {
-  for (let node = el.parentElement; node && node !== svg; node = node.parentElement) {
-    if (SVG_NON_RENDER.has(node.localName.toLowerCase())) return true;
+  for (let node = parentElementOf(el); node && node !== svg; node = parentElementOf(node)) {
+    if (SVG_NON_RENDER.has(localNameOf(node))) return true;
   }
   return false;
 }
@@ -65,13 +74,13 @@ function boxOf(el: Element): Box {
 }
 
 function svgSteps(svg: Element, ctx: CollectContext): Step[] {
-  const shapes = Array.from(svg.querySelectorAll(SVG_SHAPES)).filter((el) => !insideNonRender(el, svg));
-  const rects = shapes.filter((el) => el.localName === "rect");
+  const shapes = queryAllOf(svg, SVG_SHAPES).filter((el) => !insideNonRender(el, svg));
+  const rects = shapes.filter((el) => localNameOf(el) === "rect");
   const bars = new Map<Element, BarDirection | null>();
   findBars(rects.map(boxOf)).forEach((direction, i) => bars.set(rects[i] as Element, direction));
 
   return shapes.map((el): Step => {
-    const tag = el.localName;
+    const tag = localNameOf(el);
     if (tag === "rect") {
       const direction = bars.get(el);
       return { el, kind: direction === "up" ? "grow-y" : direction === "right" ? "grow-x" : "pop" };
@@ -85,7 +94,7 @@ function svgSteps(svg: Element, ctx: CollectContext): Step[] {
       try {
         const length = el.getTotalLength();
         if (Number.isFinite(length) && length > 0) {
-          el.style.setProperty("--pv-len", String(Math.ceil(length) + 1));
+          setStyleProperty(el, "--pv-len", String(Math.ceil(length) + 1));
           return { el, kind: "draw" };
         }
       } catch {
@@ -108,8 +117,8 @@ function hasBox(style: CSSStyleDeclaration): boolean {
 
 // 子として「別の単位になるもの」（ブロック・図・表・画像）を持つか。持たなければ、文章のブロック。
 function hasBlockChild(el: Element, ctx: CollectContext): boolean {
-  return Array.from(el.children).some((child) => {
-    const tag = child.localName.toLowerCase();
+  return childrenOf(el).some((child) => {
+    const tag = localNameOf(child);
     if (SKIP_TAGS.has(tag)) return false;
     if (tag === "svg" || tag === "table" || MEDIA_TAGS.has(tag)) return true;
     const display = ctx.computed(child).display;
@@ -119,16 +128,16 @@ function hasBlockChild(el: Element, ctx: CollectContext): boolean {
 
 /** parent の子を順に収集する。後ろに別の要素が続く子は、閉じた要素として覚える（ctx.complete）。 */
 export function collectChildren(parent: Element, ctx: CollectContext): void {
-  for (const child of Array.from(parent.children)) {
+  for (const child of childrenOf(parent)) {
     collect(child, ctx);
-    if (child.nextElementSibling !== null) ctx.complete.add(child);
+    if (nextElementOf(child) !== null) ctx.complete.add(child);
   }
 }
 
 /** el を、描画の単位として収集する。すでに対象にした単位・閉じた要素は、やり直さない。 */
 export function collect(el: Element, ctx: CollectContext): void {
   if (ctx.complete.has(el)) return;
-  const tag = el.localName.toLowerCase();
+  const tag = localNameOf(el);
   if (SKIP_TAGS.has(tag)) return;
   const already = ctx.known.has(el);
 
@@ -153,7 +162,7 @@ export function collect(el: Element, ctx: CollectContext): void {
 
   if (!hasBlockChild(el, ctx)) {
     // 文章のブロック（または、中身のない箱）。文字か、背景・罫線があるものだけを対象にする。
-    if (!already && ((el.textContent ?? "").trim() !== "" || hasBox(style))) ctx.addUnit(el, [{ el, kind: "pop" }]);
+    if (!already && (textOf(el).trim() !== "" || hasBox(style))) ctx.addUnit(el, [{ el, kind: "pop" }]);
     return;
   }
   // 背景・罫線のある入れ物（カードなど）は、先に現れ、その中身が続く。
