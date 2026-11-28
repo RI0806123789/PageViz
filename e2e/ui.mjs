@@ -1,31 +1,14 @@
 // E2E: ポップアップ（同意・API キー誘導）と設定画面（保存・削除・同意取り消し）の動作を検証する。
 // 事前に: npm run build && npx playwright install chromium
-import { chromium } from "playwright";
-import fs from "node:fs";
 import os from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { CONSENT_VERSION } from "./helpers/shared.mjs";
+import { runSuite } from "./helpers/suite.mjs";
 
-const EXT = fileURLToPath(new URL("../dist", import.meta.url));
-const OUT = os.tmpdir(); // スクリーンショットの出力先
-const work = fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-ui-"));
+const OUT = os.tmpdir(); // スクリーンショットの出力先（デバッグ用に残す。一時の作業用ディレクトリとは別）
 
-const context = await chromium.launchPersistentContext(path.join(work, "profile"), {
-  channel: "chromium",
-  headless: true,
-  viewport: { width: 360, height: 520 },
-  args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
-});
-let failed = 0;
-const ok = (name, cond, detail = "") => {
-  if (!cond) failed += 1;
-  console.log(`${cond ? "PASS" : "FAIL"}  ${name}${detail ? " — " + detail : ""}`);
-};
-
-try {
-  let [sw] = context.serviceWorkers();
-  if (!sw) sw = await context.waitForEvent("serviceworker");
-  const id = new URL(sw.url()).host;
+// このスイートは、設定画面・ポップアップだけを調べ、タブを URL で探して START を送ることがない。
+// そのため、マニフェストを書き換えず、本番どおりの権限（dist/ のまま）で読み込む。
+await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, height: 520 } } }, async ({ context, sw, id, check: ok }) => {
 
   // ---- ポップアップ（未同意・キー未設定の初期状態）----
   const popup = await context.newPage();
@@ -53,7 +36,7 @@ try {
   await popup.screenshot({ path: `${OUT}/popup-nokey.png` });
   ok("同意後、キー未設定なら設定への誘導が出る", true);
   const consent = await sw.evaluate(async () => (await chrome.storage.local.get("consent")).consent);
-  ok("同意がストレージに保存される", consent?.version === 1);
+  ok("同意がストレージに保存される", consent?.version === CONSENT_VERSION);
 
   // ---- 設定画面: 認証 → 使えるモデルのプルダウン ----
   // Google の models.list だけを差し替える。キーが "good-key" のときだけ成功し、それ以外は
@@ -193,7 +176,11 @@ try {
   ok("生成中: 時間とともに進み具合が増える", v2 > v1, `${v1} → ${v2}`);
   ok("生成中: 完了前に 100% にならない", v2 < 100);
   const fillOffset = await popup.locator(".ring-fill").getAttribute("stroke-dashoffset");
-  ok("生成中: 円弧が進み具合に対応する", Number(fillOffset) > 0 && Number(fillOffset) < 2 * Math.PI * 55);
+  // 円周は、画面の円の半径（r 属性。GenerationProgress.tsx の RADIUS）から求める（半径を、この検査に書き写さない）。
+  const ringRadius = Number(await popup.locator(".ring-fill").getAttribute("r"));
+  ok("生成中: 円の半径が読み取れる", Number.isFinite(ringRadius) && ringRadius > 0, `r=${ringRadius}`);
+  ok("生成中: 円弧が進み具合に対応する", Number(fillOffset) > 0 && Number(fillOffset) < 2 * Math.PI * ringRadius,
+    `dashoffset=${fillOffset} / 円周=${(2 * Math.PI * ringRadius).toFixed(1)}`);
 
   // ---- 「中止」ボタン ----
   const cancelButton = popup.getByRole("button", { name: "中止" });
@@ -217,8 +204,4 @@ try {
   await popup.evaluate((k) => chrome.storage.session.remove(k), `job:${popupTabId}`);
 
   ok("コンソール/ページエラーがない", errors.length === 0, errors.join(" | "));
-} finally {
-  await context.close();
-  console.log(failed ? `\n${failed} 件失敗` : "\nすべて成功");
-  if (failed > 0) process.exitCode = 1;
-}
+});

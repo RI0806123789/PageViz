@@ -3,7 +3,7 @@
 // 解除はオーバーレイを取り除くだけなので、元の表示は必ず復元できる。
 // AI が生成した HTML/JS は、拡張機能のサンドボックスページ（viewer.html）の中で
 // 実行する。viewer はページとも拡張機能 API とも切り離され、ネットワークも使えない。
-import { ARTIFACT_PALETTE, EASE_CURVE } from "../shared/constants";
+import { ARTIFACT_PALETTE, CONCEAL_MS, EASE_CURVE, REVEAL_MS } from "../shared/constants";
 import {
   VIEWER_PLAY,
   VIEWER_RENDER,
@@ -22,8 +22,6 @@ const VIEWER_READY_TIMEOUT_MS = 5_000;
 //       見せ（クリップ）、その縁に光る「筆」を走らせる。
 // 解除: その逆。結果を下から上へ引き戻し、元のページが下から現れる。
 // 緩急は「ぬるっと始まり、ぬるっと止まる」形にする（弾ませない）。
-const REVEAL_MS = 1400;
-const CONCEAL_MS = 1000;
 const BRUSH_HEIGHT_PX = 96;
 
 // loading: 結果の到着待ち（隠れている） / revealing: 表示アニメーション中
