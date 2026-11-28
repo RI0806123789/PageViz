@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ARTIFACT_PALETTE, consentValue, mockGemini, sendMessage, tabIdOf } from "./helpers/shared.mjs";
+import { ARTIFACT_PALETTE, consentValue, findViewerFrame, mockGemini, sendMessage, tabIdOf } from "./helpers/shared.mjs";
 import { createPixelReader, hexToRgb } from "./helpers/pixels.mjs";
 import { DIST, runSuite } from "./helpers/suite.mjs";
 
@@ -139,7 +139,7 @@ for (const scheme of ["light", "dark"]) {
     // 塗り替え（1.4 秒）と、その後の図表の描画の完了を待つ。描画中は、図表が描画前の状態（隠れた状態）に
     // なるため、描画の完了（viewer の pv-armed クラスが外れる）まで待ってから、描画された色を測る。
     await article.waitForTimeout(1600);
-    const viewerFrame = article.frames().find((f) => f.url().startsWith(`chrome-extension://${id}/viewer.html`));
+    const viewerFrame = findViewerFrame(article);
     await viewerFrame
       ?.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 15_000 })
       .catch(() => {});
