@@ -6,6 +6,7 @@
 // CSS だけで最初から隠さない（スクリプトが動かなくても、完成形が見えるように）。
 import { EASE_CURVE } from "../shared/constants";
 import { STEP_DURATIONS_MS, type StepKind } from "./drawPlan";
+import { addClass, removeClasses, removeStyleProperty, setStyleProperty } from "./natives";
 
 export const KIND_CLASS: Record<StepKind, string> = {
   pop: "pv-pop",
@@ -43,29 +44,35 @@ html.pv-armed .pv-draw:not(.pv-on) {
 .pv-on.pv-grow-x { transform-box: fill-box; transform-origin: 0 50%; animation: pv-grow-x ${GROW_X_MS}ms var(--pv-ease) var(--pv-d, 0ms) backwards; }
 `;
 
-/** style 属性を持つ要素（HTML・SVG とも）。 */
-export type Styled = Element & ElementCSSInlineStyle;
-
-export function hasInlineStyle(el: Element): el is Styled {
-  return "style" in el && typeof (el as Partial<ElementCSSInlineStyle>).style === "object";
-}
+// 要素の classList・style は、直接読まず、natives.ts の、保持した関数で操作する。
+// 生成物が、<form><input name="style"> のような名前つきの要素で、フォームの style・classList を覆い隠していても
+// （DOM Clobbering）、印の付け外しが、例外にならない（外せずに、隠れたまま残らない）。
 
 /** 出方の印を付ける（隠した状態にする）。 */
 export function markStep(el: Element, kind: StepKind): void {
-  el.classList.add(KIND_CLASS[kind]);
+  addClass(el, KIND_CLASS[kind]);
 }
 
 /** 描画を始める印（pv-on）と、開始の遅れ（--pv-d）を付ける。 */
 export function startStep(el: Element, delayMs: number): void {
-  if (hasInlineStyle(el)) el.style.setProperty("--pv-d", `${delayMs}ms`);
-  el.classList.add("pv-on");
+  setStyleProperty(el, "--pv-d", `${delayMs}ms`);
+  addClass(el, "pv-on");
 }
 
-/** 付けた印と変数をすべて外し、作者の指定どおりの見た目に戻す（点線が実線のまま残らない）。 */
+/**
+ * 付けた印と変数をすべて外し、作者の指定どおりの見た目に戻す（点線が実線のまま残らない）。
+ * 一部が失敗しても、残りは続ける（印のクラスを、先に外す。隠れた状態が、残らないように）。
+ */
 export function clearStep(el: Element): void {
-  el.classList.remove(...ALL_CLASSES);
-  if (hasInlineStyle(el)) {
-    el.style.removeProperty("--pv-len");
-    el.style.removeProperty("--pv-d");
+  try {
+    removeClasses(el, ALL_CLASSES);
+  } catch {
+    // 続ける
+  }
+  try {
+    removeStyleProperty(el, "--pv-len");
+    removeStyleProperty(el, "--pv-d");
+  } catch {
+    // 変数が残っても、隠す指定（クラス）は外れているので、見た目には影響しない
   }
 }
