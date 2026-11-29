@@ -4,16 +4,14 @@
 // 「書いてある色」を、こちらが「実際に描画された色」を保証する。
 // 事前に: npm run build && npx playwright install chromium
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { ARTIFACT_PALETTE, consentValue, findViewerFrame, mockGemini, sendMessage, tabIdOf } from "./helpers/shared.mjs";
 import { createPixelReader, hexToRgb } from "./helpers/pixels.mjs";
 import { overlayElement } from "./helpers/shadow.mjs";
 import { DIST, runSuite } from "./helpers/suite.mjs";
 
-// スクリーンショットの出力先（デバッグ用に残す。一時の作業用ディレクトリとは別）
-const OUT = path.join(os.tmpdir(), "pageviz-theme");
-fs.mkdirSync(OUT, { recursive: true });
+// スクリーンショットの出力先。runSuite の shots（PAGEVIZ_OUT_DIR を指定したときだけ残る。#23）。
+let OUT = "";
 
 // 画素の最大の「色み」（R, G, B の最大値 − 最小値）の許容値。
 // 文字のアンチエイリアスの端で生じる、わずかな誤差だけを許す。
@@ -36,7 +34,8 @@ const serve = (_q, r) => {
 };
 
 // ライト・ダークのそれぞれで、別の Chromium を起動する（colorScheme は、起動の設定）。
-await runSuite("theme", { serve, launch: false }, async ({ launch, check, url, origin }) => {
+await runSuite("theme", { serve, launch: false }, async ({ launch, check, url, origin, shots }) => {
+OUT = shots;
 for (const scheme of ["light", "dark"]) {
   const { context, sw, id } = await launch({
     colorScheme: scheme,
@@ -203,5 +202,4 @@ for (const scheme of ["light", "dark"]) {
     await context.close();
   }
 }
-console.log(`画像: ${OUT}`);
 });

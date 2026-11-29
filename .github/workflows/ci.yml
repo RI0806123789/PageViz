@@ -78,21 +78,19 @@ jobs:
       - name: Chromium の準備
         run: npx playwright install --with-deps --no-shell chromium
 
-      # 一時フォルダ（画面の画像・計測の結果の出力先）を、決まった場所にする（失敗時に、保存するため）。
+      # 残す出力（画面の画像・計測の結果）の置き場所を、PAGEVIZ_OUT_DIR で決める（失敗時に、保存するため）。
+      # 各スイート・計測は、その下に、名前の衝突しないフォルダ（pageviz-<名前>-<ランダム>）を作る
+      # （e2e/helpers/suite.mjs の createOutputDir。#23）。指定しないと、画像は残さない。
       - name: 計測スクリプトの確認（見本を流す。Gemini は呼ばない）
         env:
-          TMPDIR: ${{ runner.temp }}/pageviz
-        run: |
-          mkdir -p "$TMPDIR"
-          npm run measure -- --mock=e2e/fixtures/sample-artifact.html --check
+          PAGEVIZ_OUT_DIR: ${{ runner.temp }}/pageviz-out
+        run: npm run measure -- --mock=e2e/fixtures/sample-artifact.html --check
 
       # 再実行（--retry）は付けない。間欠的な失敗も、隠さずに失敗として出す。
       - name: E2E（全スイート）
         env:
-          TMPDIR: ${{ runner.temp }}/pageviz
-        run: |
-          mkdir -p "$TMPDIR"
-          npm run e2e
+          PAGEVIZ_OUT_DIR: ${{ runner.temp }}/pageviz-out
+        run: npm run e2e
 
       # 画面の画像は、検証用の固定の HTML だけを写す（個人情報・API キーを含まない）。
       - name: 失敗時の画面の画像と計測の結果を保存
@@ -100,9 +98,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: e2e-screenshots
-          path: |
-            ${{ runner.temp }}/pageviz/*.png
-            ${{ runner.temp }}/pageviz/pageviz-theme/
-            ${{ runner.temp }}/pageviz/pageviz-measure/
+          path: ${{ runner.temp }}/pageviz-out/
           if-no-files-found: ignore
           retention-days: 7
