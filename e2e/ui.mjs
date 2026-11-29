@@ -44,6 +44,30 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
   const consent = await sw.evaluate(async () => (await chrome.storage.local.get("consent")).consent);
   ok("同意がストレージに保存される", consent?.version === CONSENT_VERSION);
 
+  // 遅い環境（CI の runner など）でも、同意の直後に案内が出ること（#34 の CI の theme で見つかった競合）。
+  // 以前は、job.status を見る useEffect が、START の応答（NO_API_KEY）の後に遅れて走り、案内を消していた。
+  // ポップアップの CPU を 6 倍遅くすると、変更前のビルドでは、20 回中 20 回、案内が出なかった。
+  {
+    const TRIES = 3;
+    let shownCount = 0;
+    const slow = await context.newPage();
+    const cdp = await context.newCDPSession(slow);
+    for (let i = 0; i < TRIES; i += 1) {
+      await sw.evaluate(() => chrome.storage.local.remove("consent"));
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+      await slow.goto(`chrome-extension://${id}/popup.html`);
+      await slow.getByRole("button", { name: "ページを図解する" }).click();
+      await slow.getByRole("button", { name: "同意して実行" }).click();
+      const shown = await slow
+        .getByText("API キーが未設定です")
+        .waitFor({ timeout: 5000 })
+        .then(() => true, () => false);
+      if (shown) shownCount += 1;
+    }
+    await slow.close();
+    ok("CPU が遅くても、同意の直後に、キー未設定の案内が出る", shownCount === TRIES, `${shownCount}/${TRIES} 回`);
+  }
+
   // ---- 設定画面: 認証 → 使えるモデルのプルダウン ----
   // Google の models.list だけを差し替える。キーが "good-key" のときだけ成功し、それ以外は
   // 実際の Google の応答（ダミーのキーで確認したもの）と同じ形の 400 を返す。
