@@ -12,9 +12,11 @@
 //   node scripts/measure.mjs [--runs=1] [--model=<モデル>] [--scheme=light|dark] [--env-file=<パス>] <URL> [<URL> ...]
 //     実際の Gemini を呼ぶ。API キーは .env の GEMINI_API_KEY（scripts/build.mjs と同じく、.env のファイルだけを読む）。
 //     キーは表示しない。生成物（HTML）・画面の画像・結果（JSON）は、OS の一時フォルダの pageviz-measure に保存する。
-//   node scripts/measure.mjs --mock=<HTML ファイル> [<URL> ...]
+//   node scripts/measure.mjs --mock=<HTML ファイル> [--check] [<URL> ...]
 //     Gemini を呼ばず、そのファイルを SSE で少しずつ返す（このスクリプト自体と、見本の描画の確認用。キーは不要）。
 //     URL を省くと、検証用の記事のページを使う。
+//   --check: 計測の後、仕組みが壊れていないか（完了した・表示された・描き終えた・描画用の印が残っていない など。
+//     scripts/measureCheck.mjs）を調べ、問題があれば終了コード 1 にする（CI 用。図解の出来は調べない）。
 // 段階の前後を比べるには、比べたい版（main など）とこのブランチで、それぞれ npm run build してから実行する。
 import fs from "node:fs";
 import os from "node:os";
@@ -24,6 +26,7 @@ import { overlayElement } from "../e2e/helpers/shadow.mjs";
 import { DIST, createWorkspace, launchExtension, prepareExtension, startServer } from "../e2e/helpers/suite.mjs";
 import { readGeminiKey, resolveEnvPath } from "./env.mjs";
 import { loadTsModule } from "./loadTs.mjs";
+import { checkMeasureResults } from "./measureCheck.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -39,6 +42,7 @@ for (const arg of process.argv.slice(2)) {
 const runs = Math.max(1, Number(options.runs ?? 1) || 1);
 const scheme = options.scheme === "dark" ? "dark" : "light";
 const mockFile = options.mock ? path.resolve(options.mock) : null;
+const check = options.check !== undefined && options.check !== "false";
 
 if (!fs.existsSync(path.join(DIST, "manifest.json"))) {
   console.error("dist/ がありません。先に npm run build を実行してください。");
@@ -434,4 +438,9 @@ const ok = results.filter((r) => r.status === "done");
 if (ok.length) {
   const avg = (pick) => round(ok.reduce((s, r) => s + (pick(r) ?? 0), 0) / ok.length, 0);
   console.log(`完了 ${ok.length}/${results.length}、平均: 最初の表示 ${avg((r) => r.ms.firstDisplay)} ms・完了 ${avg((r) => r.ms.done)} ms・出力 ${avg((r) => r.outputChars)} 文字`);
+}
+if (check) {
+  const verdict = checkMeasureResults(results);
+  console.log(`\n${verdict.lines.join("\n")}`);
+  if (!verdict.ok) process.exitCode = 1;
 }
