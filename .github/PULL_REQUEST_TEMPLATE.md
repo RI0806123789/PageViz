@@ -25,9 +25,11 @@ API キー、個人情報、非公開のページの内容は、書かないで�
 <!-- 実行したものにチェックを入れ、結果（件数や、確かめた動作）を書いてください。実行していないものは、理由を書いてください。 -->
 
 - [ ] `npm run typecheck`
+- [ ] `npm run lint`
 - [ ] `npm test`
 - [ ] `npm run build`
 - [ ] `npm run e2e`（画面・処理の流れ・オーバーレイ・viewer に触れたとき。viewer の隔離・DOM の操作・外への通信を変えたときは、`security` と `hints` が通ること）
+- [ ] CI（GitHub Actions の `Verify & E2E`）が通った
 - [ ] 実際の Chrome に読み込んで、手で確かめた
 - [ ] 実際の Gemini で確かめた（`npm run measure` など。API キーが必要）
 
