@@ -30,12 +30,26 @@ export function createWorkspace(prefix) {
 }
 
 /**
+ * 残す出力（画面の画像・計測の結果）のフォルダを作る（#23）。名前の衝突しないフォルダ（mkdtemp。POSIX では、
+ * 本人だけが読み書きできる 0700）を、PAGEVIZ_OUT_DIR（CI が、失敗時に保存する）の下か、OS の一時フォルダに作る。
+ * 以前は、一時フォルダの直下に、固定の名前（popup-idle.png・pageviz-measure/ など）で書いていて、
+ * 2 つを同時に走らせると、上書きし合い、共有の一時フォルダでは、他の利用者に、先に作られえた。
+ */
+export function createOutputDir(prefix) {
+  const root = process.env.PAGEVIZ_OUT_DIR?.trim();
+  const base = root ? path.resolve(root) : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+  return fs.mkdtempSync(path.join(base, `pageviz-${prefix}-`));
+}
+
+/**
  * 読み込む拡張機能のフォルダを用意する。
- * patchManifest が true なら、dist/ を作業用にコピーして、全ホスト権限（<all_urls>）を足す
- * （activeTab の「ユーザー操作による付与」をテストでは再現できず、タブを URL で探して START を送るために必要。検証用のコピーだけ）。
+ * patchManifest が true なら、dist/ を作業用にコピーして、ホスト権限を足す（既定は、全ホスト <all_urls>。
+ * activeTab の「ユーザー操作による付与」をテストでは再現できず、タブを URL で探して START を送るために必要。検証用のコピーだけ）。
+ * hostPermissions で、足すマッチパターンを絞れる（計測は、計測するページのホストだけにする。#23）。
  * false なら、dist/ をそのまま読み込む（マニフェストを変えずに、本番どおりの権限で検査したいとき）。
  */
-export function prepareExtension(workDir, { patchManifest = true } = {}) {
+export function prepareExtension(workDir, { patchManifest = true, hostPermissions = ["<all_urls>"] } = {}) {
   if (!fs.existsSync(path.join(DIST, "manifest.json"))) {
     throw new Error("dist/ がありません。先に npm run build を実行してください。");
   }
@@ -44,18 +58,23 @@ export function prepareExtension(workDir, { patchManifest = true } = {}) {
   fs.cpSync(DIST, ext, { recursive: true });
   const manifestPath = path.join(ext, "manifest.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-  manifest.host_permissions = ["<all_urls>"];
+  manifest.host_permissions = [...new Set([...(manifest.host_permissions ?? []), ...hostPermissions])];
   fs.writeFileSync(manifestPath, JSON.stringify(manifest));
   return ext;
 }
 
-/** 拡張機能を読み込んだ Chromium を起動し、サービスワーカーと拡張機能の ID を返す。 */
-export async function launchExtension({ extPath, profileDir, viewport, colorScheme, args = [] }) {
+/**
+ * 拡張機能を読み込んだ Chromium を起動し、サービスワーカーと拡張機能の ID を返す。
+ * handleSignals を false にすると、Playwright の、シグナル（Ctrl+C など）の処理を使わない。Playwright は、既定で、
+ * ブラウザを閉じて、その場で process.exit する。呼び出し側の後片付け（プロファイルの削除など）が、走らなくなる（#23）。
+ */
+export async function launchExtension({ extPath, profileDir, viewport, colorScheme, args = [], handleSignals = true }) {
   const context = await chromium.launchPersistentContext(profileDir, {
     channel: "chromium",
     headless: true,
     ...(viewport ? { viewport } : {}),
     ...(colorScheme ? { colorScheme } : {}),
+    ...(handleSignals ? {} : { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }),
     args: [`--disable-extensions-except=${extPath}`, `--load-extension=${extPath}`, ...args],
   });
   let [sw] = context.serviceWorkers();
@@ -118,8 +137,10 @@ export function createReporter() {
  *   patchManifest: dist/ のコピーに <all_urls> を足すか（既定 true。false なら dist/ をそのまま読み込む）
  *   launch: 起動の設定 { viewport, colorScheme, args }。false なら、自動では起動しない（body が launch() で起動する）
  * @param {(ctx: object) => Promise<void>} body
- *   ctx: { context, sw, id, check, work, extPath, launch, origin, url }
+ *   ctx: { context, sw, id, check, work, shots, extPath, launch, origin, url }
  *   launch(options) は、追加で Chromium を起動する（終了時に自動で閉じる。ライト/ダークを切り替える検査などで使う）。
+ *   shots は、画面の画像（デバッグ用）の保存先。PAGEVIZ_OUT_DIR を指定したときだけ、その下に残す（createOutputDir）。
+ *   指定しなければ、作業用ディレクトリの中（終わりに消える）。
  */
 export async function runSuite(name, options, body) {
   const { serve, patchManifest = true, launch = {} } = options;
@@ -128,6 +149,10 @@ export async function runSuite(name, options, body) {
   const launched = [];
   let server = null;
   try {
+    const keepShots = !!process.env.PAGEVIZ_OUT_DIR?.trim();
+    const shots = keepShots ? createOutputDir(name) : path.join(workspace.dir, "shots");
+    fs.mkdirSync(shots, { recursive: true });
+    if (keepShots) console.log(`画面の画像の保存先: ${shots}`);
     server = serve ? await startServer(serve) : null;
     const extPath = prepareExtension(workspace.dir, { patchManifest });
     const launchOne = async (launchOptions = {}) => {
@@ -144,6 +169,7 @@ export async function runSuite(name, options, body) {
       ...main,
       check: reporter.check,
       work: workspace.dir,
+      shots,
       extPath,
       launch: launchOne,
       origin: server?.origin,

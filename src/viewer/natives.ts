@@ -1,31 +1,39 @@
-// DOM Clobbering（名前つきの要素による、組み込みのプロパティの覆い隠し）への備え。
+// 生成物による、組み込みの覆い隠し・差し替えへの備え。
 //
 // viewer は、信頼できない生成物（HTML）を、自分の文書へ書き込み、その文書を、同じスクリプトで操作する。
-// 生成物が、名前（name・id）をつけた要素を置くと、document やフォームの組み込みのプロパティを、覆い隠せる:
-//   <img name="write">                       … document.write が、<img> になる（呼ぶと TypeError）
-//   <img name="body">                        … document.body が、<img> になる
-//   <form><input name="style"></form>        … form.style・form.classList・form.children などが、<input> になる
-//   <form><input name="closest"></form>      … form.closest が、<input> になる
-// （Document と HTMLFormElement は、名前つきの要素が、組み込みより優先される [LegacyOverrideBuiltIns]）。
-// 覆い隠されると、描画アニメーション（draw*.ts）やリンクの検査（guard.ts）が、例外で止まり、
-// 図解が、隠れたまま残ったり、リンクの移動の阻止が、効かなくなったりする。
+// 生成物は、次の 2 つの方法で、viewer が使う組み込みを、変えられる:
+//   1. DOM Clobbering（#22）: 名前（name・id）をつけた要素で、document やフォームの組み込みのプロパティを、覆い隠す:
+//        <img name="write">                       … document.write が、<img> になる（呼ぶと TypeError）
+//        <img name="body">                        … document.body が、<img> になる
+//        <form><input name="style"></form>        … form.style・form.classList・form.children などが、<input> になる
+//        <form><input name="closest"></form>      … form.closest が、<input> になる
+//      （Document と HTMLFormElement は、名前つきの要素が、組み込みより優先される [LegacyOverrideBuiltIns]）。
+//   2. 組み込みの差し替え（#37・#4）: 生成物のスクリプトは、同じ Realm で動き、プロトタイプを差し替えられる:
+//        MessageEvent.prototype の data の getter … viewer が event.data を読むと、this（イベント）から、ポートを奪う
+//        MessagePort.prototype.postMessage        … viewer がリンクを伝えると、this として、ポートを受け取る
+//        Function.prototype.call                  … viewer が保持した関数を call で呼ぶと、その関数（取り除きを通らない
+//                                                   document.write など）を、this として受け取る
+//      ポートを奪うと、利用者が図解のどこかを 1 回押すだけで、任意の URL を、新しいタブで開かせられた（#37）。
 //
 // 対策: このモジュールは、生成物が書き込まれる前（viewer の読み込み時）に評価される。ここで、必要な関数と
-// アクセサを、プロトタイプから取り出して保持する。以後は、保持したものを、対象を明示して呼ぶ（call）。
+// アクセサを、プロトタイプから取り出して保持し、プロパティを引かない形（uncurryThis）で、対象を明示して呼ぶ。
 // 対象の要素・文書の上のプロパティは、読まない（覆い隠されうるため）。
+// あわせて、ビルドを strict にし（scripts/build.mjs）、Error.prepareStackTrace を固定する（lockStackTraces）。
+// 非 strict の関数の caller・arguments や、スタックの getThis() から、呼び出し中の引数（ポートのイベント）を、辿れたため。
 //
 // ここにない操作（Element.prototype.querySelectorAll など）は、フォームなど、覆い隠せる要素に対して使わないこと。
 
-// このファイルでは、プロトタイプのメソッドを、取り出して保持し、call・apply で、対象を明示して呼ぶ（それが目的）。
+// このファイルでは、プロトタイプのメソッドを、取り出して保持する（それが目的）。
 // 「this を失う」ことへの警告（unbound-method）は、当てはまらない。
 /* oxlint-disable typescript/unbound-method */
+
+import { getterOf, reflectApply, uncurryThis } from "./primordials";
 
 type Getter = (target: object) => unknown;
 
 // プロトタイプのアクセサを取り出す。なければ（この環境にない）、対象のプロパティを、直接読む。
 function accessor(proto: object, key: string): Getter {
-  const get = Object.getOwnPropertyDescriptor(proto, key)?.get;
-  return get ? (target) => get.call(target) : (target) => (target as Record<string, unknown>)[key];
+  return getterOf(proto, key) ?? ((target) => (target as Record<string, unknown>)[key]);
 }
 
 // ---------- 文書 ----------
@@ -36,11 +44,15 @@ const getRoot = accessor(Document.prototype, "documentElement");
 const getBaseUri = accessor(Node.prototype, "baseURI");
 
 // open は、引数の違う 2 つの形がある。引数なしの形（文書を開き直す）だけを使う。
-const nativeOpen = Document.prototype.open as (this: Document) => Document;
-const nativeWrite = Document.prototype.write;
-const nativeClose = Document.prototype.close;
-const nativeAddListener = EventTarget.prototype.addEventListener;
-const nativeRemoveListener = EventTarget.prototype.removeEventListener;
+const nativeOpen = uncurryThis(Document.prototype.open as (this: Document) => Document);
+const nativeWrite = uncurryThis(Document.prototype.write as (this: Document, html: string) => void);
+const nativeClose = uncurryThis(Document.prototype.close);
+const nativeAddListener = uncurryThis(
+  EventTarget.prototype.addEventListener as (this: EventTarget, type: string, listener: EventListener, capture: boolean) => void,
+);
+const nativeRemoveListener = uncurryThis(
+  EventTarget.prototype.removeEventListener as (this: EventTarget, type: string, listener: EventListener, capture: boolean) => void,
+);
 
 export const docBody = (doc: Document): HTMLElement | null => getBody(doc) as HTMLElement | null;
 export const docHead = (doc: Document): HTMLHeadElement | null => getHead(doc) as HTMLHeadElement | null;
@@ -48,26 +60,58 @@ export const docRoot = (doc: Document): HTMLElement => getRoot(doc) as HTMLEleme
 export const baseUriOf = (node: Node): string => getBaseUri(node) as string;
 
 export function docOpen(doc: Document): void {
-  nativeOpen.call(doc);
+  nativeOpen(doc);
 }
+/** 置き換える前の document.write（hints.ts の取り除きを通らない）。渡す前に、filterWrite を通すこと。 */
 export function docWrite(doc: Document, html: string): void {
-  nativeWrite.call(doc, html);
+  nativeWrite(doc, html);
 }
 export function docClose(doc: Document): void {
-  nativeClose.call(doc);
+  nativeClose(doc);
 }
 
-const nativeCreateElement = Document.prototype.createElement as (this: Document, tag: string) => HTMLElement;
-const nativeGetElementById = Document.prototype.getElementById;
-export const createElementIn = (doc: Document, tag: string): HTMLElement => nativeCreateElement.call(doc, tag);
-export const elementByIdIn = (doc: Document, id: string): HTMLElement | null =>
-  nativeGetElementById.call(doc, id) as HTMLElement | null;
+const nativeCreateElement = uncurryThis(Document.prototype.createElement as (this: Document, tag: string) => HTMLElement);
+const nativeGetElementById = uncurryThis(Document.prototype.getElementById);
+export const createElementIn = (doc: Document, tag: string): HTMLElement => nativeCreateElement(doc, tag);
+export const elementByIdIn = (doc: Document, id: string): HTMLElement | null => nativeGetElementById(doc, id);
 
 export function addListener(target: EventTarget, type: string, listener: EventListener, capture = false): void {
-  nativeAddListener.call(target, type, listener, capture);
+  nativeAddListener(target, type, listener, capture);
 }
 export function removeListener(target: EventTarget, type: string, listener: EventListener, capture = false): void {
-  nativeRemoveListener.call(target, type, listener, capture);
+  nativeRemoveListener(target, type, listener, capture);
+}
+
+// ---------- イベントと、親とのポート（#37） ----------
+
+const getMessageData = accessor(MessageEvent.prototype, "data");
+const getEventTarget = accessor(Event.prototype, "target");
+const nativePreventDefault = uncurryThis(Event.prototype.preventDefault);
+const nativePostMessage = uncurryThis(MessagePort.prototype.postMessage as (this: MessagePort, message: unknown) => void);
+
+/** 届いたメッセージの中身（event.data）。 */
+export const messageDataOf = (event: MessageEvent): unknown => getMessageData(event);
+/** イベントの対象（event.target）。 */
+export const eventTargetOf = (event: Event): EventTarget | null => getEventTarget(event) as EventTarget | null;
+/** 既定の動作（リンクの移動など）を、取り消す。 */
+export function preventDefaultOf(event: Event): void {
+  nativePreventDefault(event);
+}
+/** 親とのポートへ送る。 */
+export function postToPort(port: MessagePort, message: unknown): void {
+  nativePostMessage(port, message);
+}
+
+/**
+ * V8 のスタックの API（Error.prepareStackTrace の CallSite。getThis()・getFunction() で、呼び出し中の関数と this を辿れる）を、
+ * 生成物に使わせない（undefined のまま、変更不可にする）。生成物が書き込まれる前に呼ぶ。
+ */
+export function lockStackTraces(view: Window & typeof globalThis): void {
+  try {
+    Object.defineProperty(view.Error, "prepareStackTrace", { value: undefined, writable: false, configurable: false });
+  } catch {
+    // すでに変更不可の場合など。そのままにする
+  }
 }
 
 // ---------- 要素 ----------
@@ -82,15 +126,15 @@ const getClassList = accessor(Element.prototype, "classList");
 const getHtmlStyle = accessor(HTMLElement.prototype, "style");
 const getSvgStyle = accessor(SVGElement.prototype, "style");
 
-const nativeClosest = Element.prototype.closest;
-const nativeGetAttribute = Element.prototype.getAttribute;
-const nativeQueryAll = Element.prototype.querySelectorAll;
-const nativeScrollIntoView = Element.prototype.scrollIntoView;
-const tokenAdd = DOMTokenList.prototype.add;
+const nativeClosest = uncurryThis(Element.prototype.closest as (this: Element, selector: string) => Element | null);
+const nativeGetAttribute = uncurryThis(Element.prototype.getAttribute);
+const nativeQueryAll = uncurryThis(Element.prototype.querySelectorAll as (this: Element, selector: string) => NodeListOf<Element>);
+const nativeScrollIntoView = uncurryThis(Element.prototype.scrollIntoView as (this: Element) => void);
+const tokenAdd = uncurryThis(DOMTokenList.prototype.add as (this: DOMTokenList, token: string) => void);
 const tokenRemove = DOMTokenList.prototype.remove;
-const tokenContains = DOMTokenList.prototype.contains;
-const styleSet = CSSStyleDeclaration.prototype.setProperty;
-const styleRemove = CSSStyleDeclaration.prototype.removeProperty;
+const tokenContains = uncurryThis(DOMTokenList.prototype.contains);
+const styleSet = uncurryThis(CSSStyleDeclaration.prototype.setProperty as (this: CSSStyleDeclaration, name: string, value: string) => void);
+const styleRemove = uncurryThis(CSSStyleDeclaration.prototype.removeProperty);
 
 export const childrenOf = (el: Element): Element[] => Array.from(getChildren(el) as HTMLCollection);
 export const localNameOf = (el: Element): string => String(getLocalName(el)).toLowerCase();
@@ -98,22 +142,21 @@ export const nextElementOf = (el: Element): Element | null => getNextElement(el)
 export const parentElementOf = (node: Node): Element | null => getParentElement(node) as Element | null;
 export const textOf = (node: Node): string => (getTextContent(node) as string | null) ?? "";
 
-export const closestOf = (el: Element, selector: string): Element | null =>
-  nativeClosest.call(el, selector) as Element | null;
-export const attributeOf = (el: Element, name: string): string | null => nativeGetAttribute.call(el, name);
-export const queryAllOf = (el: Element, selector: string): Element[] => Array.from(nativeQueryAll.call(el, selector));
+export const closestOf = (el: Element, selector: string): Element | null => nativeClosest(el, selector);
+export const attributeOf = (el: Element, name: string): string | null => nativeGetAttribute(el, name);
+export const queryAllOf = (el: Element, selector: string): Element[] => Array.from(nativeQueryAll(el, selector));
 export function scrollIntoViewOf(el: Element): void {
-  nativeScrollIntoView.call(el);
+  nativeScrollIntoView(el);
 }
 
 export function addClass(el: Element, name: string): void {
-  tokenAdd.call(getClassList(el) as DOMTokenList, name);
+  tokenAdd(getClassList(el) as DOMTokenList, name);
 }
 export function removeClasses(el: Element, names: string[]): void {
-  tokenRemove.apply(getClassList(el) as DOMTokenList, names);
+  reflectApply(tokenRemove, getClassList(el) as DOMTokenList, names);
 }
 export function hasClass(el: Element, name: string): boolean {
-  return tokenContains.call(getClassList(el) as DOMTokenList, name);
+  return tokenContains(getClassList(el) as DOMTokenList, name);
 }
 
 // style 属性を持つ要素（HTML・SVG）の、インラインのスタイル。持たない（MathML など）なら null。
@@ -125,12 +168,12 @@ function inlineStyleOf(el: Element): CSSStyleDeclaration | null {
 /** インラインのスタイルに、プロパティ（カスタムプロパティを含む）を設定する。スタイルを持たない要素なら、何もしない。 */
 export function setStyleProperty(el: Element, name: string, value: string): void {
   const style = inlineStyleOf(el);
-  if (style) styleSet.call(style, name, value);
+  if (style) styleSet(style, name, value);
 }
 /** インラインのスタイルから、プロパティを外す。スタイルを持たない要素なら、何もしない。 */
 export function removeStyleProperty(el: Element, name: string): void {
   const style = inlineStyleOf(el);
-  if (style) styleRemove.call(style, name);
+  if (style) styleRemove(style, name);
 }
 /** インラインのスタイルを持てる要素か。 */
 export const hasInlineStyle = (el: Element): boolean => inlineStyleOf(el) !== null;

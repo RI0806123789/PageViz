@@ -252,6 +252,81 @@ try {
       const r = await trial(artifact("", script));
       check("H: スクリプトが作った <link>（preconnect・prefetch・prerender・modulepreload・dns-prefetch）で、外のサーバーに、接続も要求も届かない", r.status === "done" && r.shown && r.connections === 0 && r.requests.length === 0, JSON.stringify(r));
     }
+
+    // 取り除いた後に、つながってできる <link>（#40）。生成物の HTML の経路。prerender は、1 つの文書で、最初の 1 件しか
+    // 出ないので、1 つずつ試す。
+    for (const [name, head] of Object.entries({
+      "<<link>link …>": `<<link>link rel="prerender" href="${PROBE}/p40-lt?d=secret">`,
+      "<l<link>ink …>": `<l<link>ink rel="prerender" href="${PROBE}/p40-l?d=secret">`,
+      "<<link rel=a>link …>": `<<link rel=a>link rel="prerender" href="${PROBE}/p40-attr?d=secret">`,
+    })) {
+      const r = await trial(artifact(head));
+      check(`H: 取り除いた後に、つながってできる <link>（#40。生成物の HTML の ${name}）で、外のサーバーに、要求が届かない`, r.status === "done" && r.shown && r.requests.length === 0, JSON.stringify(r));
+    }
+
+    // 守りの処理（hints.ts）そのものの迂回（#4・#40）。生成物は、viewer と同じ Realm で動き、組み込みを差し替えられる。
+    // 変更前のビルドでは、どれも、外のサーバーに、prerender の要求が届いた（経路ごとに、別の文書で試して確かめた）。
+    // ここでは、1 つの文書で、すべてを試す。prerender は、最初の 1 件しか出ないので、通信に加えて、経路ごとに、
+    // 文書に入った <link> の数を数える（経路の後で、差し替えた組み込みは、元に戻す）。
+    {
+      const BYPASS = `
+        const U = (name) => ${JSON.stringify(PROBE)} + "/bypass-" + name + "?d=secret";
+        const tag = (name) => '<' + 'link rel="prerender" href="' + U(name) + '">';
+        const NS = "http://www.w3.org/1999/xhtml";
+        const count = () => document.querySelectorAll("link").length;
+        const result = {};
+        const attempt = (name, run) => {
+          const before = count();
+          try { run(); result[name] = "ok"; } catch (e) { result[name] = e.name; }
+          if (count() > before) result[name] = "LINK";
+        };
+        const swap = (proto, key, value, run) => { const saved = proto[key]; proto[key] = value; try { return run(); } finally { proto[key] = saved; } };
+        attempt("Function.prototype.call で元の setter を盗む", () => {
+          const apply = Reflect.apply; let grabbed = null;
+          const d = document.createElement("div");
+          swap(Function.prototype, "call", function (t, ...a) { if (!grabbed && t === d) grabbed = this; return apply(this, t, a); }, () => { d.innerHTML = "<b>x</b>"; });
+          if (grabbed) apply(grabbed, d, [tag("call")]);
+          document.body.append(d);
+        });
+        attempt("String.prototype.toLowerCase", () => { const l = swap(String.prototype, "toLowerCase", () => "nope", () => document.createElement("link")); l.setAttribute("rel", "prerender"); l.setAttribute("href", U("lower")); document.head.append(l); });
+        attempt("String.prototype.indexOf", () => { const d = document.createElement("div"); swap(String.prototype, "indexOf", () => -1, () => { d.innerHTML = tag("indexof"); }); document.body.append(d); });
+        attempt("RegExp.prototype.test", () => { const d = document.createElement("div"); swap(RegExp.prototype, "test", () => true, () => { d.innerHTML = tag("test"); }); document.body.append(d); });
+        attempt("createElement の二度読み", () => { let n = 0; const l = document.createElement({ toString() { return n++ ? "link" : "span"; } }); l.setAttribute("rel", "prerender"); l.setAttribute("href", U("twice")); document.head.append(l); });
+        attempt("createElementNS の二度読み", () => { let n = 0; const l = document.createElementNS({ toString() { return n++ ? "x" : NS; } }, "link"); l.setAttribute("rel", "prerender"); l.setAttribute("href", U("twicens")); document.head.append(l); });
+        attempt("customElements.define の二度読み", () => { let n = 0; customElements.define("x-twice", class extends HTMLLinkElement {}, { get extends() { return n++ ? "link" : "span"; } }); const C = customElements.get("x-twice"); const l = new C(); l.rel = "prerender"; l.href = U("define"); document.head.append(l); });
+        attempt("DOMParser（XML・接頭辞）", () => { const x = new DOMParser().parseFromString('<r xmlns:h="' + NS + '"><h:link rel="prerender" href="' + U("xmlprefix") + '"/></r>', "application/xml"); document.head.append(document.importNode(x.documentElement.firstChild, true)); });
+        attempt("DOMParser（XML・実体参照）", () => { const x = new DOMParser().parseFromString('<!DOCTYPE r [<!ENTITY e "&#60;link xmlns=\\'' + NS + '\\' rel=\\'prerender\\' href=\\'' + U("entity") + '\\'/>">]><r>&e;</r>', "application/xml"); document.head.append(document.importNode(x.documentElement.firstChild, true)); });
+        attempt("createDocument(XHTML, link)", () => { const l = document.implementation.createDocument(NS, "link").documentElement; l.setAttribute("rel", "prerender"); l.setAttribute("href", U("createdoc")); document.head.append(document.adoptNode(l)); });
+        attempt("XML の要素の innerHTML（接頭辞）", () => { const x = document.implementation.createDocument(null, "r"); x.documentElement.innerHTML = '<h:link xmlns:h="' + NS + '" rel="prerender" href="' + U("xmlinner") + '"/>'; document.head.append(document.adoptNode(x.documentElement.firstChild)); });
+        attempt("appendHTMLUnsafe", () => { document.head.appendHTMLUnsafe(tag("append")); });
+        attempt("beforeHTMLUnsafe", () => { document.getElementById("real").beforeHTMLUnsafe(tag("before")); });
+        attempt("streamAppendHTMLUnsafe", () => { const w = document.head.streamAppendHTMLUnsafe().getWriter(); void w.write(tag("stream")); void w.close(); });
+        attempt("innerHTML で、取り除いた後に連結（#40）", () => { const d = document.createElement("div"); d.innerHTML = '<<' + 'link>link rel="prerender" href="' + U("p40inner") + '">'; document.body.append(d); });
+        attempt("document.write を 2 回に分けて、取り除いた後に連結（#40）", () => { document.write("<"); document.write('<' + 'link>link rel="prerender" href="' + U("p40write") + '">'); });
+        setTimeout(() => { document.title = "R:" + JSON.stringify({ result, links: count() }); }, 800);`;
+      reset();
+      await mockGemini(sw, artifact("", BYPASS));
+      const page = await context.newPage();
+      await page.goto(url("/"));
+      await page.bringToFront();
+      const tabId = await tabIdOf(sw, `${origin}/*`);
+      await send({ type: "START", tabId });
+      await sleep(4000);
+      const viewer = findViewerFrame(page);
+      const report = viewer ? await viewer.evaluate(() => document.title) : "（viewer なし）";
+      console.log(`INFO  守りの処理の迂回の経路ごとの結果: ${report}`);
+      let parsed = null;
+      try {
+        parsed = JSON.parse(report.replace(/^R:/, ""));
+      } catch {
+        // 下の check で、失敗として出る
+      }
+      const through = parsed ? Object.entries(parsed.result).filter(([, v]) => v === "LINK").map(([k]) => k) : ["（結果なし）"];
+      check("H: 守りの処理の迂回（組み込みの差し替え・値の二度読み・XML・appendHTMLUnsafe などの新しい API・#40 の連結）で、文書に <link> が入らない", !!parsed && through.length === 0 && parsed.links === 0, JSON.stringify({ through, links: parsed?.links }));
+      check("H: 守りの処理の迂回で、外のサーバーに、prerender の要求も接続も届かない", probe.requests.length === 0 && probe.connections === 0, JSON.stringify({ connections: probe.connections, requests: probe.requests }));
+      await send({ type: "RESTORE", tabId });
+      await page.close();
+    }
   });
 } finally {
   probeServer.closeAllConnections?.();
