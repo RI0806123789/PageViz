@@ -9,7 +9,7 @@
     "typescript/no-misused-promises": "error",
     "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
     "eqeqeq": ["error", "always", { "null": "ignore" }],
-    "react/set-state-in-effect": "warn"
+    "react/set-state-in-effect": "error"
   },
   "overrides": [
     {

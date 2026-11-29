@@ -38,6 +38,18 @@ export function App() {
     };
   }, []);
 
+  // 処理状態を反映する。生成が始まったら前回の「API キー未設定」を消し、非 idle（loading / done / error）に
+  // 遷移したら、古い「生成を中止しました」が後の解除時に再出現しないようリセットする。
+  // 以前は、この 2 つのリセットを job.status を見る useEffect で行っていた。effect は描画の後に遅れて走るため、
+  // loading の描画とその effect の間に START の応答（NO_API_KEY）が届くと、応答が立てた needsApiKey を
+  // effect が消し、同意の直後に「API キーが未設定です」が出なかった（遅い環境で再現する。#34 の CI で見つかった）。
+  // 状態を反映するその場で、同期して行う。
+  const applyJob = useCallback((next: JobState) => {
+    if (next.status === "loading") setNeedsApiKey(false);
+    if (next.status !== "idle") setCancelled(false);
+    setJob(next);
+  }, []);
+
   // 操作対象のタブと、その現在の処理状態を取得する。
   useEffect(() => {
     void (async () => {
@@ -47,21 +59,14 @@ export function App() {
         setTabId(tab.id);
         const initial = await send({ type: "GET_STATE", tabId: tab.id });
         if (!mountedRef.current || hasLiveUpdateRef.current) return;
-        setJob(initial);
+        applyJob(initial);
       } catch {
         // サービスワーカー未応答時は IDLE のまま操作可能にする
       } finally {
         if (mountedRef.current) setReady(true);
       }
     })();
-  }, []);
-
-  // 生成が始まったら前回の「API キー未設定」を消し、非 idle（loading / done / error）に遷移したら
-  // 古い「生成を中止しました」が後の解除時に再出現しないようリセットする。
-  useEffect(() => {
-    if (job.status === "loading") setNeedsApiKey(false);
-    if (job.status !== "idle") setCancelled(false);
-  }, [job.status]);
+  }, [applyJob]);
 
   // サービスワーカーが更新する処理状態を購読する（ポップアップを開き直しても追従できる）。
   useEffect(() => {
@@ -70,13 +75,11 @@ export function App() {
     const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area !== "session" || !(key in changes)) return;
       hasLiveUpdateRef.current = true;
-      const next = (changes[key]?.newValue as JobState | undefined) ?? IDLE;
-      if (next.status !== "idle") setCancelled(false);
-      setJob(next);
+      applyJob((changes[key]?.newValue as JobState | undefined) ?? IDLE);
     };
     chrome.storage.onChanged.addListener(listener);
     return () => chrome.storage.onChanged.removeListener(listener);
-  }, [tabId]);
+  }, [tabId, applyJob]);
 
   const start = useCallback(async () => {
     if (tabId === null || busyRef.current) return;
@@ -98,11 +101,11 @@ export function App() {
         setJob(IDLE);
         setNeedsApiKey(true);
       } else {
-        setJob(result);
+        applyJob(result);
       }
     } catch {
       if (!mountedRef.current || opSeqRef.current !== seq) return;
-      setJob({
+      applyJob({
         status: "error",
         code: "UNKNOWN",
         message: "拡張機能のバックグラウンド処理と通信できませんでした。もう一度お試しください。",
@@ -110,7 +113,7 @@ export function App() {
     } finally {
       if (opSeqRef.current === seq) busyRef.current = false;
     }
-  }, [tabId]);
+  }, [tabId, applyJob]);
 
   const restore = useCallback(async () => {
     if (tabId === null || busyRef.current) return;
@@ -123,10 +126,10 @@ export function App() {
     try {
       const result = await send({ type: "RESTORE", tabId });
       if (!mountedRef.current || opSeqRef.current !== seq) return;
-      setJob(result);
+      applyJob(result);
     } catch {
       if (!mountedRef.current || opSeqRef.current !== seq) return;
-      setJob({
+      applyJob({
         status: "error",
         code: "UNKNOWN",
         message: "元の表示に戻せませんでした。ページを再読み込みしてください。",
@@ -135,7 +138,7 @@ export function App() {
       if (opSeqRef.current === seq) busyRef.current = false;
       if (mountedRef.current) setSubmitting(false);
     }
-  }, [tabId]);
+  }, [tabId, applyJob]);
 
   // 「中止」: Gemini への通信を打ち切り、待機に戻す。元のページには何もしない。
   const cancel = useCallback(async () => {
@@ -148,11 +151,11 @@ export function App() {
     try {
       const result = await send({ type: "CANCEL", tabId });
       if (!mountedRef.current || opSeqRef.current !== seq) return;
-      setJob(result);
+      applyJob(result);
     } catch {
       // 画面はすでに IDLE に戻している
     }
-  }, [tabId]);
+  }, [tabId, applyJob]);
 
   const accept = useCallback(async () => {
     if (acceptingRef.current || busyRef.current) return;
@@ -163,7 +166,7 @@ export function App() {
     } catch {
       if (mountedRef.current) {
         setShowConsent(false);
-        setJob({
+        applyJob({
           status: "error",
           code: "UNKNOWN",
           message: "同意状態の保存に失敗しました。もう一度お試しください。",
@@ -178,7 +181,7 @@ export function App() {
     setAccepting(false);
     setShowConsent(false);
     await start();
-  }, [start]);
+  }, [start, applyJob]);
 
   if (showConsent) {
     return (
