@@ -2,7 +2,6 @@
 // 事前に: npm run build && npx playwright install chromium
 // 実時間に頼らず、CDP の Animation ドメインで時刻を固定してから、画面のピクセルの色を調べる。
 //   元のページ = 橙（#ffe4b5）、AI の結果 = 濃い青（#0b3d91）
-import os from "node:os";
 import path from "node:path";
 import { CONCEAL_MS, REVEAL_MS, mockGemini, seedStorage, sendMessage, tabIdOf } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
@@ -21,7 +20,7 @@ const serve = (_req, res) => {
   res.end(ARTICLE);
 };
 
-await runSuite("anim", { serve, launch: { viewport: { width: 1280, height: 800 } } }, async ({ context, sw, id, check, url, origin }) => {
+await runSuite("anim", { serve, launch: { viewport: { width: 1280, height: 800 } } }, async ({ context, sw, id, check, url, origin, shots }) => {
   await seedStorage(sw);
   await mockGemini(sw, MOCK_HTML);
 
@@ -72,7 +71,7 @@ await runSuite("anim", { serve, launch: { viewport: { width: 1280, height: 800 }
     const midBottom = await bottom(page);
     check("途中: 上は結果、下はまだ元のページ（上から下へ塗り替わっている）",
       near(midTop, ARTIFACT) && near(midBottom, ORIGINAL), `上=${midTop} 下=${midBottom}`);
-    await page.screenshot({ path: path.join(os.tmpdir(), "pageviz-anim-mid.png") });
+    await page.screenshot({ path: path.join(shots, "anim-mid.png") });
 
     await at(REVEAL_MS * 0.25);
     const earlyMid = await pixel(page, 640, 400);
@@ -100,7 +99,7 @@ await runSuite("anim", { serve, launch: { viewport: { width: 1280, height: 800 }
     const closeBottom = await bottom(page);
     check("解除の途中: 上はまだ結果、下は元のページが現れている（下から上へ引き戻される）",
       near(closeTop, ARTIFACT) && near(closeBottom, ORIGINAL), `上=${closeTop} 下=${closeBottom}`);
-    await page.screenshot({ path: path.join(os.tmpdir(), "pageviz-anim-conceal-mid.png") });
+    await page.screenshot({ path: path.join(shots, "anim-conceal-mid.png") });
 
     await at(CONCEAL_MS * 0.25);
     const closeEarly = await pixel(page, 640, 400);

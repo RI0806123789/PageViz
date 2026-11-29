@@ -84,7 +84,10 @@ describe("stripLinkTags", () => {
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 
-  it("乱択の入力でも、出力を HTML として解釈して、<link> ができない（一括・分割のどちらでも）", () => {
+  // jsdom の解釈は遅いので、link を含まない出力（<link> になりえない）は、解釈を省く。全体の実行の負荷でも、
+  // 時間切れにならないよう、上限を長めにする。
+  const linksInIfAny = (html: string): number => (/link/i.test(html) ? linksIn(html) : 0);
+  it("乱択の入力でも、出力を HTML として解釈して、<link> ができない（一括・分割のどちらでも）", { timeout: 30_000 }, () => {
     const alphabet = ["<", "<", "l", "i", "n", "k", "L", "K", ">", " ", "/", ":", "h", '"', "'", "=", "r", "a", "<link", "link>", "<l"];
     let seed = 12345;
     const random = (n: number): number => {
@@ -96,12 +99,12 @@ describe("stripLinkTags", () => {
       let text = "";
       for (let i = 0; i < length; i += 1) text += alphabet[random(alphabet.length)];
       const whole = stripLinkTags(text);
-      expect([text, linksIn(whole)]).toEqual([text, 0]);
+      expect([text, linksInIfAny(whole)]).toEqual([text, 0]);
       // 分割: 任意の位置で 2 つに分けて渡し、つないだ出力（ブラウザに書き込まれる文字列）を調べる
       const split = random(text.length + 1);
       const filter = createLinkFilter();
       const piecewise = filter.push(text.slice(0, split)) + filter.push(text.slice(split));
-      expect([text, split, linksIn(piecewise)]).toEqual([text, split, 0]);
+      expect([text, split, linksInIfAny(piecewise)]).toEqual([text, split, 0]);
     }
   });
 

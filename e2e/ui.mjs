@@ -1,14 +1,12 @@
 // E2E: ポップアップ（同意・API キー誘導）と設定画面（保存・削除・同意取り消し）の動作を検証する。
 // 事前に: npm run build && npx playwright install chromium
-import os from "node:os";
+// 画面の画像は、shots（runSuite。PAGEVIZ_OUT_DIR を指定したときだけ残る）に書く。
 import { CONSENT_VERSION } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
-const OUT = os.tmpdir(); // スクリーンショットの出力先（デバッグ用に残す。一時の作業用ディレクトリとは別）
-
 // このスイートは、設定画面・ポップアップだけを調べ、タブを URL で探して START を送ることがない。
 // そのため、マニフェストを書き換えず、本番どおりの権限（dist/ のまま）で読み込む。
-await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, height: 520 } } }, async ({ context, sw, id, check: ok }) => {
+await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, height: 520 } } }, async ({ context, sw, id, check: ok, shots }) => {
   // 開発用ビルド（build:dev）の dist/ でも「未同意・キー未設定」から検証できるよう、onInstalled の初期化後にストレージを空にする。
   await sw.evaluate(async () => {
     await new Promise((r) => setTimeout(r, 50));
@@ -23,12 +21,12 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
   popup.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await popup.goto(`chrome-extension://${id}/popup.html`);
   await popup.getByRole("button", { name: "ページを図解する" }).waitFor();
-  await popup.screenshot({ path: `${OUT}/popup-idle.png` });
+  await popup.screenshot({ path: `${shots}/popup-idle.png` });
   ok("ポップアップが描画される", true);
 
   await popup.getByRole("button", { name: "ページを図解する" }).click();
   await popup.getByRole("button", { name: "同意して実行" }).waitFor();
-  await popup.screenshot({ path: `${OUT}/popup-consent.png` });
+  await popup.screenshot({ path: `${shots}/popup-consent.png` });
   ok("未同意なら同意画面が出る", true);
 
   await popup.getByRole("button", { name: "キャンセル" }).click();
@@ -39,7 +37,7 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
   await popup.getByRole("button", { name: "ページを図解する" }).click();
   await popup.getByRole("button", { name: "同意して実行" }).click();
   await popup.getByText("API キーが未設定です").waitFor();
-  await popup.screenshot({ path: `${OUT}/popup-nokey.png` });
+  await popup.screenshot({ path: `${shots}/popup-nokey.png` });
   ok("同意後、キー未設定なら設定への誘導が出る", true);
   const consent = await sw.evaluate(async () => (await chrome.storage.local.get("consent")).consent);
   ok("同意がストレージに保存される", consent?.version === CONSENT_VERSION);
@@ -143,7 +141,7 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
   await modelSelect.selectOption("gemini-3.1-flash-lite");
   await options.getByRole("button", { name: "保存", exact: true }).click();
   await options.getByText("保存しました。").waitFor();
-  await options.screenshot({ path: `${OUT}/options.png` });
+  await options.screenshot({ path: `${shots}/options.png` });
   ok("選んだモデルが storage.local に保存される", (await stored()).settings?.model === "gemini-3.1-flash-lite");
   const syncKeys = await sw.evaluate(() => chrome.storage.sync.get(null));
   ok("API キーは storage.sync に入らない", Object.keys(syncKeys).length === 0);
@@ -200,7 +198,7 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
   ok("生成中: 完了した段階にチェック（準備・本文の抽出）", (await popup.locator(".step.done").count()) === 2);
   ok("生成中: 経過秒数が表示される", Number(await popup.locator(".ring-seconds").innerText()) >= 5);
   ok("生成中: 目安である旨が表示される", await popup.getByText("進み具合は目安です").isVisible());
-  await popup.screenshot({ path: `${OUT}/popup-progress.png` });
+  await popup.screenshot({ path: `${shots}/popup-progress.png` });
   await popup.waitForTimeout(1600);
   const v2 = Number(await bar.getAttribute("aria-valuenow"));
   ok("生成中: 時間とともに進み具合が増える", v2 > v1, `${v1} → ${v2}`);
