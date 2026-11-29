@@ -15,7 +15,7 @@ PageViz は、閲覧中のウェブページを Gemini API で図・表中心の
   - すでに同じブランチの PR があれば、新しく作らず、その URL を報告する（`gh pr list --head <ブランチ>` で確かめる）。
 - **プライバシーチェック**（宣言を受けたら、push の前に必ず行う。個人情報の確認と、プレースホルダへの変換）:
   1. **範囲は、push される内容すべて**: 追跡ファイル、**履歴の全差分**（ファイルから消しても、履歴には残る）、commit の作者・コミッター・メッセージ、ブランチ名、リモートの URL、未追跡のファイル名。
-  2. `npm run privacy`（`scripts/privacy-check.mjs`）で、汎用の検出（ユーザー名つきのパス、メールアドレス、電話番号、API キー・トークン、秘密鍵）を行う。**個人の語**（氏名・住所・学籍番号・家族の情報・アカウント名など）は、ユーザーの設定（`~/.claude/CLAUDE.md`、メモリ、このセッションの発言など）から一覧を作り、**リポジトリの外**（一時フォルダ）のファイルに置いて、`npm run privacy -- --terms <ファイル>` で渡す。この一覧を、リポジトリや commit に入れない。**一覧の元が見つからない環境では、個人の語の検査をしていないことを、報告に明記する**（「0 件」だけで済ませない）。それでも、汎用の検出が 0 件なら、push と PR は進めてよい（止めて確認を求めない）。
+  2. `npm run privacy`（`scripts/privacy-check.mjs`）で、汎用の検出（ユーザー名つきのパス、メールアドレス、電話番号、API キー・トークン、秘密鍵）を行う。**個人の語**（氏名・住所・学籍番号・家族の情報・アカウント名など）は、ユーザーの設定（`~/.claude/CLAUDE.md`、メモリ、このセッションの発言など）から一覧を作り、**リポジトリの外**（一時フォルダ）のファイルに置いて、`npm run privacy -- --terms <ファイル>` で渡す。この一覧を、リポジトリや commit に入れない。**一覧の元が見つからない環境では、個人の語の検査をしていないことを、報告に明記する**（「0 件」だけで済ませない）。それでも、汎用の検出が 0 件なら、push と PR は進めてよい（止めて確認を求めない）。CI（下の「CI（GitHub Actions）」）も汎用の検出を行うが、push の**後**に走る（公開を止められない）ので、この手順を省かない。
   3. 見つけた値は、報告でもそのまま書かず、伏せる（場所・分類・件数だけを示す）。
   4. **変換**: ユーザー名つきのパス → `<USER>`（例: `C:\Users\<USER>\...`）、メール → `user@example.com`、氏名 → `<NAME>`、電話番号 → `<PHONE>`、住所 → `<ADDRESS>`。API キー・トークンは、削除し、無効化（再発行）を促す。
   5. **履歴に残っている場合は、ファイルを直すだけでは消えない。** push 前なら、ローカルの未 push の履歴を書き換えて消す。ただし、commit のハッシュが変わり、作業用の複数のチェックアウトにも影響するため、**書き換えの前に、ユーザーに確認する**。
@@ -45,7 +45,7 @@ npm run e2e          # 実 Chromium で、全 9 スイートを完走して結�
 node e2e/run-all.mjs draw stream --retry=1   # 一部のスイートだけ。--retry=<回数> で失敗を再実行、--timeout=<秒>、--list
 npm run privacy      # プライバシーチェック（読み取り専用。個人情報・秘密情報の検出。詳しくは「作業ルール」）
 npm run measure -- <URL>   # 実際の Gemini で図解を生成し、出力を計測（要: npm run build と .env のキー。下の「図解の計測」）
-npm run measure -- --mock=e2e/fixtures/sample-artifact.html   # キーなしで、見本を SSE で流して計測（スクリプト自体の確認）
+npm run measure -- --mock=e2e/fixtures/sample-artifact.html --check   # キーなしで、見本を SSE で流して計測。--check で、仕組みの異常を終了コード 1 にする（CI と同じ）
 npm run icons        # assets/icon.svg から public/icons/icon-*.png を作り直す（要: npx playwright install chromium）
 ```
 
@@ -67,6 +67,20 @@ lint は **oxlint**（`.oxlintrc.json`、`npm run lint` は `oxlint --type-aware
 - `e2e/theme.mjs` は、ライト/ダークの両テーマで、ポップアップ（初期・同意・キー未設定・生成中・完了・エラー）・設定画面・アイコンの**描画された画素**に色がないことを確かめる（`src/ui/theme.test.ts` が「書いてある色」、こちらが「描画された色」）。Chromium に `--disable-lcd-text` を渡している。Windows のサブピクセル描画（ClearType）は、文字の縁に赤・青の色のにじみを出す（要素の色は灰色でも起きる）が、これは OS の文字描画でありデザインの配色ではないため。
 - Vitest は既定で CSS ファイルを空文字で読み込む。`theme.test.ts` が `ui.css` を `?raw` で読むため、`vitest.config.ts` の `test.css.include` で CSS を実際の内容で読ませている。このテストには「全ファイルが空でなく読めている」確認があり、空の検査で素通りしないようにしてある。
 - **注意（DPR）**: Playwright の `deviceScaleFactor`（エミュレーション）は、別プロセスの iframe である `viewer.html` に二重にかかり、図解が `1/DPR` に縮んで映る（`viewer` の `innerWidth` が半分になる）。**実機では起きない**。確認済み: Chromium に `--force-device-scale-factor=<n>`（本物の DPR）と `viewport: null` を渡すと、DPR 1 / 1.5 / 2 のいずれでも `viewer` の内側の大きさがウィンドウと一致する。ページ上のオーバーレイを高解像度で撮る・検証するときは、エミュレーションではなくこのフラグを使うこと。
+
+## CI（GitHub Actions）
+
+`.github/workflows/ci.yml`（#34）。`main` 向けの PR（作成・更新）、`main` への push、手動実行（`workflow_dispatch`）で、1 つのジョブ（`Verify & E2E`、`ubuntu-24.04`、Node.js 24）が、軽いものから順に走り、失敗したら、そこで止まる: プライバシーチェック → `npm ci` → `typecheck` → `lint` → `test` → 配布用ビルド（混入検査つき）→ Chromium の準備 → `measure --mock=e2e/fixtures/sample-artifact.html --check` → E2E（全 9 スイート、`--retry` なし）。失敗したときだけ、画面の画像と計測の結果を、成果物（`e2e-screenshots`、7 日）として残す。同じ PR に続けて push すると、古い実行は取り消す（`main` の実行は、取り消さない）。守ること:
+- **権限・シークレットを渡さない**: `permissions: contents: read`。`pull_request_target` は使わない（フォークの PR のコードに、権限とシークレットが渡る）。Gemini の API キーなどのシークレットは参照しない（E2E と `measure --mock` は、応答を差し替えて動く）。Action は公式の `actions/checkout`・`actions/setup-node`・`actions/upload-artifact`（v7）だけ。checkout は `persist-credentials: false`。
+- **プライバシーチェック**: `fetch-depth: 0` で全履歴を取る（既定の 1 では、PR の途中の commit＝追加して、後の commit で消したものを調べられない）。PR の HEAD は、GitHub が作る仮のマージ commit なので、`--base <PR の base.sha>` で PR の全 commit を、`main` への push は `--base <push の前の位置>` を調べる。手動実行と、全 0 の SHA（初回の push）は、既定（`origin/main` との分岐点から）。存在しない SHA は、範囲を黙って縮めず、失敗する（手元で 4 通りを確かめた）。**個人の語（`--terms`）は渡さない**（一覧を、リポジトリにもシークレットにも置かないため）。CI は push の後に走るので、`main` への取り込みは止められるが、公開は止められない。
+- **Chromium のサンドボックス**: Playwright（1.65）は、`chromiumSandbox` を指定しないと、どの OS でも `--no-sandbox` を付けて起動する（`playwright-core` の `options.chromiumSandbox !== true` で付与。手元の Windows の E2E も同じ）。そのため、Ubuntu 24.04 の AppArmor（`kernel.apparmor_restrict_unprivileged_userns=1`）による「No usable sandbox」は起きず、`sysctl` は変えていない（#34 の案にはあったが、前提が当てはまらなかった）。E2E が確かめる隔離（CSP・iframe の `sandbox` 属性・不透明 origin・別プロセスの iframe・`frame-src`）は、OS のサンドボックスではなく、ブラウザの仕組みなので、`--no-sandbox` でも検査は有効。OS のサンドボックスも有効にして走らせるなら、`launchExtension` に `chromiumSandbox: true` を足し、CI に `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` を足す（手元の実行にも影響するので、していない）。
+- **ブラウザとフォント**: `npx playwright install --with-deps --no-shell chromium`。E2E と計測は `channel: "chromium"`（新しいヘッドレス）で、完全版の Chromium を使うので、ヘッドレス専用の版（headless shell）は取らない。`--with-deps` は、Ubuntu 24.04 で、日本語の `fonts-ipafont-gothic`（と `fonts-wqy-zenhei`）を含む依存関係を必ず入れる（`installDeps` が `tools` の群を常に足す）ので、`fonts-noto-cjk` などは足していない。
+- **一時フォルダ**: 計測と E2E の手順だけ、`TMPDIR` を `${{ runner.temp }}/pageviz` にして、画面の画像（`popup-*.png`・`options.png`・`pageviz-anim-*.png`・`pageviz-draw-*.png`・`pageviz-theme/`）と計測の結果（`pageviz-measure/`）の場所を決めている。出力先を変えたら、成果物の `path` も直すこと。
+- **`measure --check`**（`scripts/measureCheck.mjs`。`measureCheck.test.mjs` が確かめる）: 以前は、計測が失敗しても、終了コードが 0 のままで、CI に入れても、例外で止まらないことしか分からなかった。`--check` は、完了した（`done`）・表示された・応答の形・描画の完了（`pv-armed` が外れる）・部品集が入った・描画用のクラスと隠れた要素が残らない、を調べ、問題があれば終了コード 1。図解の出来（図表の数・色）と表示の方式（逐次か一括か）は、調べない（モデルしだい・`<section>` のない HTML なら一括が正しい）。`opacity: 0` の段落を残す見本で、不合格になることを確かめてある。
+- **版の選び方**: Node.js は 24（手元の開発環境と同じ。#34 の案は 22）。runner は `ubuntu-24.04` に固定（`ubuntu-latest` が新しい版に移って、依存関係が急に変わらないように）。Actions は v7（#34 の案は v4 だった）。
+- **所要時間**: 手元（Windows）で、E2E が約 3.3 分、ほかの検査は合わせて約 40 秒。リポジトリは private なので、Actions の分数の枠を使う。シャード・OS の行列・ブラウザのキャッシュは、していない（#34 の「検討した他の方法」）。
+- **必須のステータスチェック**: GitHub で動作を確かめた後、Ruleset で `Verify & E2E` を、`main` へのマージに必須にする（リポジトリの設定なので、利用者が行う。1 度も走っていないチェックは、選べない）。トリガーに `paths`・`paths-ignore`（文書だけの変更では走らせない、など）を足さないこと: 必須にしたチェックが走らなかった PR は、チェックが「待機中」のまま残り、マージできなくなる。
+- **未検証**: GitHub の上での実行（作成した時点では、1 度も走らせていない）。Linux での単体テスト・E2E（手元に Linux の環境がなかった。代わりに、Linux と同じ LF の改行のコピーで、`npm ci` から E2E までを流し、ファイル名の大文字小文字の食い違いがないことを確かめた）。runner（private のリポジトリは 2 コア）での E2E の時間と安定性。PR の仮のマージ commit の作者（GitHub のマージ commit は `users.noreply.github.com` と `noreply@github.com` で、検出には引っかからない）。
 
 ## ビルドの仕組み
 
@@ -201,7 +215,7 @@ PageViz の目的は、文章を読まなくても図と表で理解できるこ
 ### 図解の計測（`scripts/measure.mjs`）
 
 実際の Gemini の出力は、プロンプトどおりになるとは限らない（#15・#16 の未検証の多くがこれ）。`npm run measure -- [--runs=N] [--model=<モデル>] [--scheme=light|dark] <URL>...` は、`dist/` を実 Chromium に読み込み（検証用コピーに `<all_urls>` を足す、E2E と同じ方式）、ページで `START` を送り、次を JSON で出す: 最初の表示（`RENDER_START` / `RENDER`）と完了までの時間、表示の方式（逐次か一括か）と単位数、SSE の形（`data:` 行の JSON が `candidates[0].content.parts[].text` を持つか）・`finishReason`・出力の文字数、`<svg>` の数と要素数・`viewBox` の幅・文字の表示上の大きさ、`<table>` の数と行数、限定パレットの変数・tone のクラスを使った回数と、パレットにない色の値、生成物の `<style>` の文字数（`styleChars`）、部品集の使い方（`artifact.kit`: 部品ごとの使用数・一覧にないアイコン名・`viz-fig` のない SVG の数）、描画後に隠れた要素や描画用のクラスが残っていないか。生成物（HTML）・画面の画像・結果は、OS の一時フォルダの `pageviz-measure` に保存する（リポジトリには入れない）。
-- API キーは `.env` の `GEMINI_API_KEY` だけを読み（`build.mjs` と同じ。`--env-file=<パス>` で変更）、表示しない。`--mock=<HTML>` なら Gemini を呼ばず、そのファイルを SSE で少しずつ流す（キー不要。スクリプト自体と見本の確認用。URL を省くと、空きポートで起動した検証用の記事を使う）。
+- API キーは `.env` の `GEMINI_API_KEY` だけを読み（`build.mjs` と同じ。`--env-file=<パス>` で変更）、表示しない。`--mock=<HTML>` なら Gemini を呼ばず、そのファイルを SSE で少しずつ流す（キー不要。スクリプト自体と見本の確認用。URL を省くと、空きポートで起動した検証用の記事を使う）。`--check` を付けると、計測の仕組みの異常（完了しない・描き終わらない・描画用の印が残る など）を、終了コード 1 にする（CI が使う。上の「CI（GitHub Actions）」）。
 - サービスワーカーの `fetch` を包んでストリーム通過時に同期記録し（`tee()` による `AbortError` 欠落を避け、思考パートも除いて SSE・非 SSE JSON の両方に対応）、`chrome.tabs.sendMessage` を包んで `RENDER*` の時刻を記録する（拡張機能の本体は変えない）。色リテラルの検査はスタイル文脈（`<style>`・`style` 属性・SVG/HTML の色属性）に絞り、保存ファイル名は URL 連番を付けて衝突を防ぐ。
 - **#16 の時点で、実際の Gemini では一度も実行していない**（このリポジトリの環境に `.env` がなかったため）。`--mock` での動作だけを確かめた。
 
@@ -256,6 +270,7 @@ PageViz 自身の UI とは別に、**図解の配色もプロンプトで指示
 - 逐次の表示を、実際の Gemini の SSE 応答で動かしたときの挙動（上の「逐次の表示」の未検証）。
 - 性能目標（約 10 秒）。モデルと本文量に依存する。#16 で図表を増やした後は、実機で 60 秒を超えた例がある（2026-11-27）。図表の量・出力の目安と、生成時間のつり合いは、`npm run measure` で測って決めること。
 - `activeTab` の付与を伴うポップアップからの実行（実機で確認すること）。
+- CI（`.github/workflows/ci.yml`）の、GitHub の上での実行と、Linux での E2E（上の「CI（GitHub Actions）」の未検証）。
 
 ## 未実装・未決定
 
