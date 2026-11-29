@@ -62,12 +62,19 @@ for (const name of ["background", "content", "viewer", "shell"]) {
     configFile: false,
     envPrefix,
     publicDir: false,
-    // 開発ビルドのときだけ、キーを埋め込む（配布用は空文字）
-    define: { __DEV_API_KEY__: JSON.stringify(dev ? devApiKey : "") },
+    // 開発ビルドのときだけ、キーを埋め込む（配布用は空文字）。渡すのは background だけ（#23）。
+    // content.js は一般のページに注入され、viewer.js・shell.js は web_accessible_resources で公開される。
+    // 共有のモジュールの import の形が変わっても、開発者のキーが、これらに混ざらないようにする。
+    define: { __DEV_API_KEY__: JSON.stringify(dev && name === "background" ? devApiKey : "") },
     build: {
       outDir: "dist",
       emptyOutDir: false,
       watch: watchOption,
+      // "use strict" を出力の先頭に付ける。ソースは ES モジュール（strict）として書いているが、IIFE にまとめると、
+      // 既定（'auto'）では付かず、非 strict で動いていた。viewer では、生成物のスクリプトが、非 strict の関数の
+      // caller・arguments や、Error.prepareStackTrace の getThis() から、呼び出し中の引数（ポートのイベントなど）を
+      // 辿れた（#37）。strict の関数は、これらを見せない。
+      rolldownOptions: { output: { strict: true } },
       lib: {
         entry: fileURLToPath(new URL(`../src/${name}/index.ts`, import.meta.url)),
         name: `PageViz_${name}`,

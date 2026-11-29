@@ -4,7 +4,6 @@
 // Web Animations API（document.getAnimations()）で時刻を固定し、画面の画素の色を調べる。
 //   元のページ = 橙（#ffe4b5）、AI の結果の地 = 白、図表 = 濃い青（#0b3d91）
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, findViewerFrame, seedStorage, sendMessage, tabIdOf } from "./helpers/shared.mjs";
@@ -49,7 +48,7 @@ const serve = (_req, res) => {
   res.end(ARTICLE);
 };
 
-await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 } } }, async ({ context, sw, id, check, url, origin }) => {
+await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 } } }, async ({ context, sw, id, check, url, origin, shots }) => {
   await seedStorage(sw);
   const setResult = (html) =>
     sw.evaluate((h) => {
@@ -142,7 +141,7 @@ await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 }
     check("A: 塗り替えの直後: 線・棒はまだ見えず、全面が白いキャンバス", early.every((p) => near(p, WHITE)), JSON.stringify(early));
     const card = await pixel(page, 930, 520); // 背景つきの入れ物（カード）の、文字のない所
     check("A: 塗り替えの直後: 背景つきのカードも、描画前は見えない（白いキャンバスのまま）", near(card, WHITE, 3), `カード=${card}`);
-    await page.screenshot({ path: path.join(os.tmpdir(), "pageviz-draw-canvas.png") });
+    await page.screenshot({ path: path.join(shots, "draw-canvas.png") });
 
     // 合図が届く（塗り替えが終わる）と、描画が始まる。
     await wipe.resume();
@@ -161,7 +160,7 @@ await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 }
     const barTop = await pixel(page, 150, 160);
     check("A: 描画の途中: 棒が基線（下）から途中まで伸びている", near(barBottom, BLUE) && near(barTop, WHITE),
       `下=${barBottom} 上=${barTop}`);
-    await page.screenshot({ path: path.join(os.tmpdir(), "pageviz-draw-mid.png") });
+    await page.screenshot({ path: path.join(shots, "draw-mid.png") });
 
     // 完成形
     await finishDraw(viewer);

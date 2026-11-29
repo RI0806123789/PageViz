@@ -11,38 +11,49 @@
 // 使い方:
 //   node scripts/measure.mjs [--runs=1] [--model=<モデル>] [--scheme=light|dark] [--env-file=<パス>] <URL> [<URL> ...]
 //     実際の Gemini を呼ぶ。API キーは .env の GEMINI_API_KEY（scripts/build.mjs と同じく、.env のファイルだけを読む）。
-//     キーは表示しない。生成物（HTML）・画面の画像・結果（JSON）は、OS の一時フォルダの pageviz-measure に保存する。
+//     キーは表示しない（結果に混ざったら、伏せる）。生成物（HTML）・画面の画像・結果（JSON）は、名前の衝突しない
+//     フォルダ（OS の一時フォルダ、または PAGEVIZ_OUT_DIR の下の pageviz-measure-<ランダム>）に保存する。
 //   node scripts/measure.mjs --mock=<HTML ファイル> [--check] [<URL> ...]
 //     Gemini を呼ばず、そのファイルを SSE で少しずつ返す（このスクリプト自体と、見本の描画の確認用。キーは不要）。
 //     URL を省くと、検証用の記事のページを使う。
 //   --check: 計測の後、仕組みが壊れていないか（完了した・表示された・描き終えた・描画用の印が残っていない など。
 //     scripts/measureCheck.mjs）を調べ、問題があれば終了コード 1 にする（CI 用。図解の出来は調べない）。
+// 引数は、厳格に解釈する（知らないオプション・値の欠け・http・https 以外の URL は、エラー。scripts/measureArgs.mjs）。
 // 段階の前後を比べるには、比べたい版（main など）とこのブランチで、それぞれ npm run build してから実行する。
+//
+// 安全のための決まり（#23）:
+//   - 拡張機能の検証用コピーに与えるホスト権限は、計測するページのホストと Gemini だけ（<all_urls> は与えない）。
+//     ページが、リダイレクトや、読み込みの後のスクリプトで、別のホスト（ローカルの開発サーバー・社内の管理画面など）へ
+//     移っても、拡張機能は、そのページを読めず、本文は Gemini へ送られない。リダイレクトで、別のオリジンに移ったときは、
+//     START を送らない。
+//   - 作業用のコピーとプロファイル（API キーを保存する）は、終わり・例外・中断（Ctrl+C・SIGTERM）のどれでも消す。
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { overlayElement } from "../e2e/helpers/shadow.mjs";
-import { DIST, createWorkspace, launchExtension, prepareExtension, startServer } from "../e2e/helpers/suite.mjs";
+import { DIST, createOutputDir, createWorkspace, launchExtension, prepareExtension, startServer } from "../e2e/helpers/suite.mjs";
 import { readGeminiKey, resolveEnvPath } from "./env.mjs";
 import { loadTsModule } from "./loadTs.mjs";
 import { checkMeasureResults } from "./measureCheck.mjs";
+import { hostPatternOf, isSameOrigin, parseMeasureArgs } from "./measureArgs.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 // ---- 引数 ----
-const options = {};
-/** @type {string[]} */
-const urls = [];
-for (const arg of process.argv.slice(2)) {
-  const m = arg.match(/^--([^=]+)(?:=(.*))?$/);
-  if (m) options[m[1]] = m[2] ?? "true";
-  else urls.push(arg);
+let args;
+try {
+  args = parseMeasureArgs(process.argv.slice(2));
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
 }
-const runs = Math.max(1, Number(options.runs ?? 1) || 1);
-const scheme = options.scheme === "dark" ? "dark" : "light";
-const mockFile = options.mock ? path.resolve(options.mock) : null;
-const check = options.check !== undefined && options.check !== "false";
+const { runs, scheme, check } = args;
+const urls = [...args.urls];
+const mockFile = args.mock ? path.resolve(args.mock) : null;
+if (mockFile && !fs.existsSync(mockFile)) {
+  console.error(`--mock のファイルが見つかりません: ${mockFile}`);
+  process.exit(1);
+}
 
 if (!fs.existsSync(path.join(DIST, "manifest.json"))) {
   console.error("dist/ がありません。先に npm run build を実行してください。");
@@ -52,13 +63,14 @@ if (!fs.existsSync(path.join(DIST, "manifest.json"))) {
 // ---- API キー（実際の Gemini を呼ぶときだけ。値は表示しない。読み込みは scripts/env.mjs）----
 let apiKey = "k";
 if (!mockFile) {
-  // --env-file は、--env-file=<パス> の形だけ。空・存在しない指定は、エラー（キーなしとして、素通りさせない）。
-  if (options["env-file"] === "" || options["env-file"] === "true") {
-    console.error("--env-file は、--env-file=<パス> の形で指定してください。");
+  // 明示した --env-file が存在しないときは、エラー（キーなしとして、素通りさせない）。
+  const envPath = resolveEnvPath(root, args.envFile ?? undefined);
+  try {
+    apiKey = readGeminiKey(envPath, { required: args.envFile !== null });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
   }
-  const envPath = resolveEnvPath(root, options["env-file"]);
-  apiKey = readGeminiKey(envPath, { required: options["env-file"] !== undefined });
   if (!apiKey) {
     console.error(`API キーがありません（${path.basename(envPath)} の GEMINI_API_KEY）。--mock=<HTML> なら、キーなしで動作を確かめられます。`);
     process.exit(1);
@@ -69,6 +81,11 @@ if (!mockFile) {
   }
 }
 const mockText = mockFile ? fs.readFileSync(mockFile, "utf8") : null;
+
+// 出力（画面・ログ・保存するファイル）に、API キーが混ざっていたら、伏せる（エラーの文言など）。
+// 8 文字未満の値は、ふつうの語を壊すので、伏せない（src/shared/geminiError.ts の redactSecrets と同じ考え方）。
+const secretForms = mockFile || apiKey.length < 8 ? [] : [apiKey, encodeURIComponent(apiKey)];
+const redact = (text) => secretForms.reduce((out, secret) => out.split(secret).join("<API_KEY>"), text);
 
 // ---- src/ の実装（定数・SSE の解釈）。本物のモジュールを読み込む（正規表現での読み取りや、書き写しをしない）----
 const {
@@ -86,20 +103,61 @@ const paletteValues = new Set(
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>優先度スケジューリング</title></head><body><main>
 <h1>優先度スケジューリング</h1><p>${"優先度の高いプロセスから CPU を割り当てる方式の説明です。".repeat(20)}</p></main></body></html>`;
 let server = null;
-if (urls.length === 0) {
-  server = await startServer((_q, r) => {
-    r.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    r.end(ARTICLE);
+/** @type {Promise<{ context: import("playwright").BrowserContext, sw: any, id: string }> | null} */
+let launching = null;
+let workspace = null;
+let EXT;
+let OUT;
+const results = [];
+let cleaning = null;
+// 後片付け（何度呼んでも、1 回だけ）。ブラウザ・サーバー・作業用のコピーとプロファイル（API キーを含む）を消す。
+// 計測の結果（OUT）は、消さない。起動の途中なら、起動が終わるのを待ってから閉じる（Windows では、動いている
+// Chromium が、プロファイルのファイルを掴んだままで、消せない）。
+const cleanup = () => {
+  cleaning ??= (async () => {
+    const launched = await launching?.catch(() => null);
+    await launched?.context.close().catch(() => {});
+    await server?.close().catch(() => {});
+    workspace?.cleanup();
+  })();
+  return cleaning;
+};
+// 中断（Ctrl+C・SIGTERM・コンソールを閉じる）でも、後片付けをしてから終わる（finally は、シグナルでは走らない）。
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+  process.once(signal, () => {
+    console.error(`\n中断しました（${signal}）。作業用のプロファイルを消して、終了します。`);
+    void cleanup().finally(() => {
+      // 終えた分の結果は、残す
+      if (OUT && results.length > 0) {
+        try {
+          fs.writeFileSync(path.join(OUT, "results.json"), redact(JSON.stringify(results, null, 2)));
+          console.error(`終えた ${results.length} 回分の結果を保存しました: ${OUT}`);
+        } catch {
+          // 保存できなくても、終了する
+        }
+      }
+      process.exit(code);
+    });
   });
-  urls.push(server.url("/"));
 }
 
-// ---- 拡張機能の検証用コピー（activeTab の付与を再現できないため、全ホスト権限を足す。e2e/helpers/suite.mjs と共通）----
-const workspace = createWorkspace("measure");
-const EXT = prepareExtension(workspace.dir);
-
-const OUT = path.join(os.tmpdir(), "pageviz-measure", new Date().toISOString().replace(/[:.]/g, "-"));
-fs.mkdirSync(OUT, { recursive: true });
+try {
+  if (urls.length === 0) {
+    server = await startServer((_q, r) => {
+      r.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      r.end(ARTICLE);
+    });
+    urls.push(server.url("/"));
+  }
+  // ---- 拡張機能の検証用コピー（activeTab の付与を再現できないため、ホスト権限を足す。e2e/helpers/suite.mjs と共通）----
+  // 足すのは、計測するページのホストだけ（<all_urls> は与えない。#23）。
+  workspace = createWorkspace("measure-work");
+  EXT = prepareExtension(workspace.dir, { hostPermissions: [...new Set(urls.map(hostPatternOf))] });
+  OUT = createOutputDir("measure");
+} catch (error) {
+  await cleanup();
+  throw error;
+}
 
 // 応答の本文（SSE または単一/配列 JSON）から、思考パート（thought: true）を除いたテキスト・finishReason・形の検査結果を取り出す。
 // イベントの切り出しは、拡張機能本体（src/background/sse.ts）と同じ実装を使う。
@@ -185,16 +243,17 @@ const median = (values) => {
 };
 const round = (v, d = 1) => (v == null ? null : Math.round(v * 10 ** d) / 10 ** d);
 
-const { context, sw, id } = await launchExtension({
-  extPath: EXT,
-  profileDir: path.join(workspace.dir, "profile"),
-  colorScheme: scheme,
-  viewport: { width: 1280, height: 800 },
-});
-
-const results = [];
 try {
-  const settings = options.model ? { settings: { model: options.model } } : {};
+  // Playwright のシグナルの処理は、使わない（ブラウザを閉じて、すぐ終了してしまい、プロファイルが残る。上の cleanup が行う）。
+  launching = launchExtension({
+    extPath: EXT,
+    profileDir: path.join(workspace.dir, "profile"),
+    colorScheme: scheme,
+    viewport: { width: 1280, height: 800 },
+    handleSignals: false,
+  });
+  const { context, sw, id } = await launching;
+  const settings = args.model ? { settings: { model: args.model } } : {};
   await sw.evaluate(
     (values) => chrome.storage.local.set(values),
     { apiKey, consent: { version: consentVersion, acceptedAt: Date.now() }, ...settings },
@@ -300,6 +359,14 @@ try {
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto(url, { waitUntil: "load" });
       await page.bringToFront();
+      // リダイレクトで、別のオリジンへ移ったら、計測しない（START を送らない。#23）。
+      if (!isSameOrigin(url, page.url())) {
+        const skipped = { url, run, scheme, status: "skipped", reason: `リダイレクトで、別のオリジン（${new URL(page.url()).origin}）へ移ったため、計測しませんでした。移った先を計測するなら、その URL を指定してください。` };
+        results.push(skipped);
+        console.log(redact(JSON.stringify(skipped, null, 2)));
+        await page.close();
+        continue;
+      }
       const tabId = await sw.evaluate(async (u) => {
         const tabs = await chrome.tabs.query({});
         return tabs.filter((t) => t.url === u || t.url?.startsWith(u)).pop()?.id;
@@ -344,7 +411,7 @@ try {
         styleChars: styleChars(sse.text),
         colors: colorUsage(sse.text),
       };
-      fs.writeFileSync(path.join(OUT, `${filePrefix}-${run}.html`), sse.text);
+      fs.writeFileSync(path.join(OUT, `${filePrefix}-${run}.html`), redact(sse.text));
 
       // 図解の中身（viewer の中の DOM）。画面の外の図も描かれるよう、ウィンドウを文書の高さまで広げてから待つ。
       const viewer = page.frames().find((f) => f.url().startsWith(`chrome-extension://${id}/viewer.html`));
@@ -422,17 +489,15 @@ try {
         await page.screenshot({ path: path.join(OUT, `${filePrefix}-${run}-${scheme}.png`) });
       }
       results.push(result);
-      console.log(JSON.stringify(result, null, 2));
+      console.log(redact(JSON.stringify(result, null, 2)));
       await page.close();
     }
   }
 } finally {
-  await context.close().catch(() => {});
-  await server?.close();
-  workspace.cleanup(); // 作業用のコピーとプロファイルを消す（計測の結果（OUT）は、消さない）
+  await cleanup(); // 作業用のコピーとプロファイルを消す（計測の結果（OUT）は、消さない）
 }
 
-fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 2));
+fs.writeFileSync(path.join(OUT, "results.json"), redact(JSON.stringify(results, null, 2)));
 console.log(`\n${results.length} 回の計測（保存先: ${OUT}）`);
 const ok = results.filter((r) => r.status === "done");
 if (ok.length) {
