@@ -68,6 +68,7 @@ npm run build
 | `npm run e2e` | 実際の Chromium に拡張機能を読み込んで、全スイートを検証（Playwright）。失敗しても最後まで走り、結果の表を出す |
 | `npm run privacy` | 個人情報・秘密情報の検出（読み取り専用） |
 | `npm run measure -- <URL>` | 実際の Gemini で図解を生成し、出力を計測（API キーが必要） |
+| `npm run measure -- --mock=e2e/fixtures/sample-artifact.html --check` | キーなしで、見本を流して計測の仕組みを確かめる（異常があれば失敗。CI でも実行） |
 | `npm run icons` | `assets/icon.svg` から PNG のアイコンを作り直す |
 
 `npm run lint` は、型情報つきの [oxlint](https://oxc.rs/docs/guide/usage/linter) です（`.oxlintrc.json`）。待たない Promise（`no-floating-promises`）や、実行コンテキストに合わないグローバル（サービスワーカーでの `window`、viewer での `chrome`）を検出します。
@@ -97,6 +98,18 @@ npm run e2e        # 画面・処理の流れ・オーバーレイ・viewer に�
 
 `npm run e2e` は、途中で失敗しても最後まで走り、結果の表を出します。失敗したスイートがあれば、単独で再実行して（例: `node e2e/ui.mjs`、または `node e2e/run-all.mjs ui --retry=1`）、変更が原因で再現するかを確かめてください。
 
+### CI（GitHub Actions）
+
+`main` 向けのプルリクエストを作る・更新すると、GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）が、`Verify & E2E` のジョブで、次を順に自動で実行します（Ubuntu・Node.js 24）。失敗した段階で止まります。
+
+1. `npm run privacy`（プルリクエストの全コミットの、汎用の検出。個人の語の一覧は渡しません）
+2. `npm run typecheck`・`npm run lint`・`npm test`
+3. `npm run build`（配布用。成果物に秘密情報が含まれていないかも調べます）
+4. `npm run measure -- --mock=e2e/fixtures/sample-artifact.html --check`
+5. `npm run e2e`（全スイート。失敗したスイートを再実行しません）
+
+API キーなどのシークレットは使いません。E2E が失敗したときは、ジョブのログと、Artifacts の `e2e-screenshots`（画面の画像と計測の結果。7 日で消えます）を見て、原因を調べてください。CI が通っても、上の手元での確認は省かないでください。
+
 実際の Gemini の応答に依存する変更（プロンプトなど）は、モックのテストでは確かめられません。API キーがあれば、`npm run measure -- <URL>` で出力を計測し、結果をプルリクエストに書いてください。できなかったときは、「未検証」と書いてください。
 
 ## 守ってほしい設計上の約束
@@ -116,6 +129,7 @@ PageViz は、ページの内容を外部へ送り、AI が生成したコード
 - **同意**: 同意の文面を変えたら、`src/shared/constants.ts` の `CONSENT_VERSION` を上げてください（再同意が必要になります）。
 - **PageViz 自身の画面の色は、無彩色（グレースケール）だけ**: 状態は、色ではなく、アイコン・罫線・文言で区別します。動きは「ぬるっと」させ、弾ませません。`prefers-reduced-motion` では動きを止めます。新しい UI のファイルを足したら、`src/ui/theme.test.ts` の対象に加えてください。
 - **処理の流れを変えたら、図も更新**: 分岐・エラーコード・メッセージを変えたときは、`PageViz-flow.drawio` も直してください。
+- **CI に、権限とシークレットを渡さない**: `.github/workflows/ci.yml` は、`permissions: contents: read` で動き、シークレット（API キーなど）を参照しません。`pull_request_target` を使わないでください（フォークのプルリクエストのコードに、権限とシークレットが渡ります）。使う Action は、GitHub 公式のものだけにしてください。
 
 ## ブランチ・コミット・プルリクエスト
 
@@ -123,7 +137,7 @@ PageViz は、ページの内容を外部へ送り、AI が生成したコード
 - **ブランチ名**: `<種類>/<内容>` にします。種類は `feat`・`fix`・`docs`・`refactor`・`security` など。issue があれば番号も入れます（例: `fix/issue-2-cancel-on-navigation`、`docs/readme-directory-structure`）。
 - **コミット**: メッセージは日本語で、1 行目に、何を変えたか（必要なら理由も）を簡潔に書きます。関係する issue があれば、末尾に番号を付けます（例: `図解の部品集を viewer に入れ、モデルはクラスとアイコン名を書くだけにする（#16 段階 2）`）。1 つのコミットには、1 つの目的だけを入れてください。
 - **プルリクエスト**: `main` 向けに作ります。テンプレートに沿って、変更の要点、検証の結果、未検証の事項を書いてください。対応する issue があれば、本文に `Closes #<番号>` を入れます。変更は小さく保つと、レビューが早く進みます。
-- **push の前に、プライバシーチェック**: `npm run privacy` を実行して、検出が 0 件であることを確かめてください。ユーザー名つきのパス、メールアドレス、電話番号、API キー・トークン、秘密鍵を検出します。個人の氏名・住所なども調べたいときは、語の一覧を**リポジトリの外**のファイルに置いて、`npm run privacy -- --terms <ファイル>` で渡します（一覧を、リポジトリやコミットに入れないでください）。見つかったものは、ファイルを直すだけでは履歴に残ります。履歴からも消してください。
+- **push の前に、プライバシーチェック**: `npm run privacy` を実行して、検出が 0 件であることを確かめてください。ユーザー名つきのパス、メールアドレス、電話番号、API キー・トークン、秘密鍵を検出します。個人の氏名・住所なども調べたいときは、語の一覧を**リポジトリの外**のファイルに置いて、`npm run privacy -- --terms <ファイル>` で渡します（一覧を、リポジトリやコミットに入れないでください）。見つかったものは、ファイルを直すだけでは履歴に残ります。履歴からも消してください。CI も同じ汎用の検出を行いますが、push の**後**に走るので、push する前の確認の代わりにはなりません。
 - 個人を特定する情報は、プレースホルダにします（例: `C:\Users\<USER>\...`、`user@example.com`）。
 
 ## ドキュメントを直すとき

@@ -1,0 +1,108 @@
+# PR・main 向けの自動回帰テスト（#34）。
+#
+# 手元で行う検査（CONTRIBUTING.md の「テスト」）を、軽いものから順に走らせ、失敗したら、そこで止める
+# （重い Chromium の取得と E2E の前に、プライバシーチェック・型・lint・単体テスト・ビルドで落とす）。
+# Gemini API キーなどのシークレットは、参照しない（E2E と measure --mock は、Gemini の応答を差し替えて動く）。
+# 構成の理由と、検証の範囲は、CLAUDE.md の「CI（GitHub Actions）」。
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# GITHUB_TOKEN は、読み取りだけ（このワークフローは、何も書き込まない）。
+permissions:
+  contents: read
+
+# 同じ PR に続けて push したら、古い実行を取り消す。main への push の実行は、取り消さない。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Verify & E2E
+    # 版を固定する（ubuntu-latest が新しい版に移っても、急に依存関係が変わらないように）。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      # 履歴をすべて取る（fetch-depth: 0）。既定の 1 では、privacy が PR の途中の commit
+      # （追加して、後の commit で消したもの）を調べられない。認証情報は、後の手順で使わないので、残さない。
+      - name: チェックアウト
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Node.js の準備
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      # 依存関係を使わない（node の組み込みだけ）ので、npm ci より先に走らせる。
+      # PR の HEAD は、GitHub が作る仮のマージ commit なので、PR の基点（base.sha）からの全 commit を調べる。
+      # main への push は、push の前の位置（before）から。手動実行（before がない）は、既定（origin/main との分岐点から）。
+      # 個人の語（--terms）は、リポジトリにもシークレットにも置かないため、CI では渡さない（汎用の検出だけ）。
+      - name: プライバシーチェック（汎用の検出）
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            npm run privacy -- --base "$BASE_SHA"
+          else
+            npm run privacy
+          fi
+
+      - name: 依存関係のインストール
+        run: npm ci
+
+      - name: 型の検査
+        run: npm run typecheck
+
+      - name: 静的解析（oxlint）
+        run: npm run lint
+
+      - name: 単体テスト
+        run: npm test
+
+      - name: 配布用ビルド（成果物の秘密情報の混入検査を含む）
+        run: npm run build
+
+      # E2E は channel: "chromium"（新しいヘッドレス。完全版の Chromium）で起動するので、
+      # ヘッドレス専用の別のバイナリ（headless shell）は取らない。--with-deps は、日本語のフォント
+      # （fonts-ipafont-gothic など）も入れる。
+      - name: Chromium の準備
+        run: npx playwright install --with-deps --no-shell chromium
+
+      # 一時フォルダ（画面の画像・計測の結果の出力先）を、決まった場所にする（失敗時に、保存するため）。
+      - name: 計測スクリプトの確認（見本を流す。Gemini は呼ばない）
+        env:
+          TMPDIR: ${{ runner.temp }}/pageviz
+        run: |
+          mkdir -p "$TMPDIR"
+          npm run measure -- --mock=e2e/fixtures/sample-artifact.html --check
+
+      # 再実行（--retry）は付けない。間欠的な失敗も、隠さずに失敗として出す。
+      - name: E2E（全スイート）
+        env:
+          TMPDIR: ${{ runner.temp }}/pageviz
+        run: |
+          mkdir -p "$TMPDIR"
+          npm run e2e
+
+      # 画面の画像は、検証用の固定の HTML だけを写す（個人情報・API キーを含まない）。
+      - name: 失敗時の画面の画像と計測の結果を保存
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-screenshots
+          path: |
+            ${{ runner.temp }}/pageviz/*.png
+            ${{ runner.temp }}/pageviz/pageviz-theme/
+            ${{ runner.temp }}/pageviz/pageviz-measure/
+          if-no-files-found: ignore
+          retention-days: 7
