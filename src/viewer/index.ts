@@ -46,6 +46,11 @@ import {
   docRoot,
   docWrite,
   elementByIdIn,
+  eventTargetOf,
+  lockStackTraces,
+  messageDataOf,
+  postToPort,
+  preventDefaultOf,
   queryAllOf,
   scrollIntoViewOf,
 } from "./natives";
@@ -65,6 +70,8 @@ function discardDrawing(): void {
 
 // 文書（document）の操作は、すべて、natives.ts の、保持した関数で行う（document.write・document.baseURI などを、
 // 直接呼ばない）。生成物が、名前つきの要素（<img name="write"> など）で、覆い隠せるため（DOM Clobbering）。
+// ポートとイベント（event.data・event.target・preventDefault・port.postMessage）も、同じ（#37。生成物が、
+// プロトタイプを差し替えて、this からポートを奪えたため）。
 
 // 同一文書内の #アンカー リンクで対象要素へスクロールする（空タブを開かず、location も変えない）。
 function scrollToAnchor(targetId: string): void {
@@ -83,23 +90,27 @@ function scrollToAnchor(targetId: string): void {
 
 // リンクのクリック。生成物の中では、リンクによる移動を、すべて止める（スクリプトが起こした a.click() も）。
 // 同一文書内の #アンカー はその場でスクロールし、http・https の絶対 URL だけを親に伝える（親が、新しいタブで開く）。
+// isTrusted は、イベントごとの、変更できないプロパティ（[LegacyUnforgeable]）なので、そのまま読んでよい。
 function onLinkClick(event: MouseEvent): void {
-  const anchorId = clickedAnchorId(event.target);
+  const target = eventTargetOf(event);
+  const anchorId = clickedAnchorId(target);
   if (anchorId !== null) {
-    event.preventDefault();
+    preventDefaultOf(event);
     if (!event.isTrusted) return;
     scrollToAnchor(anchorId);
     return;
   }
-  const url = clickedLinkUrl(event.target, baseUriOf(document));
+  const url = clickedLinkUrl(target, baseUriOf(document));
   if (url === null) return;
-  event.preventDefault();
+  preventDefaultOf(event);
   if (!event.isTrusted) return;
   const message = parseViewerOpenLink({ type: VIEWER_OPEN_LINK, url });
-  if (message) port?.postMessage(message);
+  if (message && port) postToPort(port, message);
 }
 
 // 文書を開いて、書き始める。先頭に、図解の部品集（kit.ts）を入れる。
+// <link> の取り除き（filterWrite）は、部品集を入れた後の、書き込む直前の文字列にかける。前の表示の生成物が、
+// String.prototype を差し替えていると、部品集を入れる処理（文字列の加工）の結果に、<link> を混ぜられるため。
 // document.open() は、文書のイベントリスナーを消す。書き込む前に、リンクのリスナーを付け直す
 // （生成物のスクリプトより、先に登録されるので、生成物は、これを外せない）。
 function openDocument(html: string): void {
@@ -107,13 +118,13 @@ function openDocument(html: string): void {
   docOpen(document);
   addListener(document, "click", onLinkClick as EventListener, true);
   addListener(document, "auxclick", (event) => {
-    if (clickedLinkUrl(event.target, baseUriOf(document)) !== null) event.preventDefault();
+    if (clickedLinkUrl(eventTargetOf(event), baseUriOf(document)) !== null) preventDefaultOf(event);
   }, true);
-  docWrite(document, prepareDocument(filterWrite(html)));
+  docWrite(document, filterWrite(prepareDocument(html)));
 }
 
 function onPortMessage(event: MessageEvent): void {
-  const message = parseViewerMessage(event.data);
+  const message = parseViewerMessage(messageDataOf(event));
   if (!message) return;
 
   switch (message.type) {
@@ -171,11 +182,13 @@ function onInit(event: MessageEvent): void {
   } catch {
     // 無視する
   }
-  port.postMessage({ type: VIEWER_READY } satisfies ViewerReadyMessage);
+  postToPort(port, { type: VIEWER_READY } satisfies ViewerReadyMessage);
 }
 
 // 生成物が書き込まれる前に、リソースヒント・WebRTC による、外への通信の備えを入れる（hints.ts）。
+// スタックの API も、使わせない（natives.ts。呼び出し中の this・関数から、ポートを辿れたため。#37）。
 guardLinkSinks(window);
 disableWebRtc(window);
+lockStackTraces(window);
 
 window.addEventListener("message", onInit);
