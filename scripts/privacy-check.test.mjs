@@ -1,17 +1,25 @@
 // プライバシーチェックの検出器のテスト。
 // 検査用の値は、リポジトリ自体の検査に引っかからないよう、文字列を分けて組み立てる。
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  addedBlocks,
   addedLinesFromLog,
+  decodeText,
   findIssues,
+  historyRange,
+  isBinaryFile,
+  isNullBlob,
   isSkippedFile,
   loadTerms,
   mask,
   namesFromNameStatus,
   parseArgs,
+  parseHistoryLog,
+  redact,
   scanText,
   summarize,
 } from "./privacy-check.mjs";
@@ -99,16 +107,16 @@ describe("mask", () => {
 
 describe("parseArgs", () => {
   it("--terms と --base を読む", () => {
-    expect(parseArgs(["--terms", "terms.txt", "--base", "origin/main"])).toEqual({ termsFile: "terms.txt", base: "origin/main" });
+    expect(parseArgs(["--terms", "terms.txt", "--base", "origin/main"])).toEqual({ termsFile: "terms.txt", base: "origin/main", all: false });
   });
 
   it("--terms がなければ、環境変数 PRIVACY_TERMS_FILE を使う。--terms があれば、そちらが優先", () => {
-    expect(parseArgs([], { PRIVACY_TERMS_FILE: "env.txt" })).toEqual({ termsFile: "env.txt", base: undefined });
+    expect(parseArgs([], { PRIVACY_TERMS_FILE: "env.txt" })).toEqual({ termsFile: "env.txt", base: undefined, all: false });
     expect(parseArgs(["--terms", "arg.txt"], { PRIVACY_TERMS_FILE: "env.txt" }).termsFile).toBe("arg.txt");
   });
 
   it("「--名前=値」の形も読む", () => {
-    expect(parseArgs(["--terms=terms.txt", "--base=origin/main"])).toEqual({ termsFile: "terms.txt", base: "origin/main" });
+    expect(parseArgs(["--terms=terms.txt", "--base=origin/main"])).toEqual({ termsFile: "terms.txt", base: "origin/main", all: false });
     // 値に「=」を含んでもよい（最初の「=」で区切る）
     expect(parseArgs(["--base=a=b"]).base).toBe("a=b");
   });
@@ -150,7 +158,7 @@ describe("scanText", () => {
 });
 
 describe("addedLinesFromLog（履歴の、追加された行だけを取り出す）", () => {
-  it("追加された行（+）だけを、commit の表示つきで返す。削除・文脈・ファイルの見出し（+++）は除く", () => {
+  it("追加された行（+）だけを、commit のハッシュの表示つきで返す（件名は、場所に出さない）。削除・文脈・ファイルの見出し（+++）は除く", () => {
     const log = [
       "@@COMMIT abc1234 件名その一",
       "diff --git a/a.txt b/a.txt",
@@ -170,8 +178,8 @@ describe("addedLinesFromLog（履歴の、追加された行だけを取り出�
     ].join("\n");
 
     expect(addedLinesFromLog(log)).toEqual([
-      { where: "[履歴 abc1234 件名その一]", text: "足した行" },
-      { where: "[履歴 def5678 件名その二]", text: "二つ目の commit で足した行" },
+      { where: "[履歴 abc1234]", text: "足した行" },
+      { where: "[履歴 def5678]", text: "二つ目の commit で足した行" },
     ]);
   });
 
@@ -306,7 +314,7 @@ describe("addedLinesFromLog: ハンクの構造で、追加行とヘッダを区
       "+++" + "x".repeat(3),
       "",
     ].join("\n");
-    expect(addedLinesFromLog(log).map((l) => l.text)).toEqual(["++counter;", "++xxx"]);
+    expect(addedLinesFromLog(log).map((l) => l.text)).toEqual(["++counter;\n++xxx"]);
   });
 
   it("マージ commit が、親ごとに出す差分（同じ形式）も、取り出す", () => {
@@ -354,6 +362,264 @@ describe("isSkippedFile（中身を調べない追跡ファイル）", () => {
     }
     for (const file of ["src/a.ts", "README.md", "package.json", "e2e/helpers/suite.mjs", "lock.txt"]) {
       expect([file, isSkippedFile(file)]).toEqual([file, false]);
+    }
+  });
+});
+
+// ---- #48 の抜け穴の修正 ----
+
+const utf16le = (text) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]);
+const utf16be = (text) => {
+  const le = Buffer.from(text, "utf16le");
+  const be = Buffer.alloc(le.length);
+  for (let i = 0; i < le.length; i += 2) {
+    be[i] = le[i + 1];
+    be[i + 1] = le[i];
+  }
+  return Buffer.concat([Buffer.from([0xfe, 0xff]), be]);
+};
+// 検査用の値（文字列を分けて組み立てる）
+const fakeName = () => ["架空", "太郎"].join("");
+const fakeToken = () => ["gh", "p_", "b".repeat(30)].join("");
+const fakeGoogleKey = () => ["AI", "zaSy", "C".repeat(33)].join("");
+
+describe("decodeText（文字コードを BOM で判断して読む）", () => {
+  it("BOM つき UTF-16LE の中の、パス・API キー・日本語の個人の語を、検出できる形で読む（README.md の形）", () => {
+    const text = `${win("alice")}\nキー ${fakeGoogleKey()}\n宛先は ${fakeName()} です\n`;
+    const decoded = decodeText(utf16le(text));
+    expect(decoded).toBe(text);
+    expect(scanText(decoded, "[ファイル] README.md", [fakeName()]).map((f) => [f.where, f.category])).toEqual([
+      ["[ファイル] README.md:1", "ユーザー名つきのパス"],
+      ["[ファイル] README.md:2", "Google API キー"],
+      ["[ファイル] README.md:3", "登録した個人の語"],
+    ]);
+  });
+
+  it("UTF-16BE・BOM つき UTF-8・BOM なし UTF-8 も読む（先頭の BOM は、文字列に残さない）", () => {
+    expect(decodeText(utf16be("宛先 abc"))).toBe("宛先 abc");
+    expect(decodeText(Buffer.from("﻿宛先", "utf8"))).toBe("宛先");
+    expect(decodeText(Buffer.from("宛先", "utf8"))).toBe("宛先");
+    expect(decodeText(Buffer.alloc(0))).toBe("");
+  });
+
+  it("読めないもの（不正な UTF-8・BOM のない UTF-16・奇数長の UTF-16）は、化けた文字列を返さず、投げる", () => {
+    expect(() => decodeText(Buffer.from([0x41, 0xff, 0x42]))).toThrow(/utf-8 として読めません/);
+    expect(() => decodeText(Buffer.from("abc", "utf16le"))).toThrow(/NUL/);
+    expect(() => decodeText(Buffer.from([0xff, 0xfe, 0x41]))).toThrow(/utf-16le として読めません/);
+    expect(() => decodeText(Buffer.from([0xfe, 0xff, 0x00]))).toThrow(/utf-16be として読めません/);
+  });
+
+  it("個人の語のファイルが UTF-16LE（Windows PowerShell 5 の > の出力）でも読む", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-terms-"));
+    try {
+      const file = path.join(dir, "terms.txt");
+      fs.writeFileSync(file, utf16le("# 説明\r\n語その一\r\n語その二\r\n"));
+      expect(loadTerms(file)).toEqual(["語その一", "語その二"]);
+      fs.writeFileSync(file, Buffer.from([0x41, 0xff]));
+      expect(() => loadTerms(file)).toThrow(/読めません/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("ユーザー名つきのパス: WSL・Cygwin・macOS の外付け・\\\\wsl$", () => {
+  const join = (...parts) => parts.join("");
+  it("途中に英字の前置きがあるパスも、検出する", () => {
+    expect(cats(join("/mnt/c/", "Users/", "alice", "/x"))).toEqual(["ユーザー名つきのパス"]);
+    expect(cats(join("/cygdrive/d/", "Users/", "alice", "/x"))).toEqual(["ユーザー名つきのパス"]);
+    expect(cats(join("/Volumes/Macintosh HD/", "Users/", "alice", "/x"))).toEqual(["ユーザー名つきのパス"]);
+    expect(cats(join("\\\\wsl$\\Ubuntu\\", "home\\", "alice", "\\x"))).toEqual(["ユーザー名つきのパス"]);
+    expect(cats(join("\\\\wsl.localhost\\Ubuntu\\", "home\\", "alice", "\\x"))).toEqual(["ユーザー名つきのパス"]);
+    expect(cats(join("cd ", "/mnt/c/", "users/", "alice"))).toEqual(["ユーザー名つきのパス"]);
+  });
+
+  it("プレースホルダの名前・ふつうの相対パスは、検出しない", () => {
+    expect(cats(join("/mnt/c/", "Users/", "<USER>", "/x"))).toEqual([]);
+    expect(cats(join("/Volumes/<DISK>/", "Users/", "<USER>", "/x"))).toEqual([]);
+    expect(cats("src/mnt/c/users/list.ts と app/Volumes/x/home/index.html")).toEqual([]);
+  });
+});
+
+describe("redact（場所の表示の中の、検出対象を伏せる）", () => {
+  it("パス・トークン・個人の語を伏せ、残りの文字はそのまま", () => {
+    const where = `[ファイル] docs/${fakeName()}/${fakeToken()}.md`;
+    const out = redact(where, [fakeName()]);
+    expect(out).not.toContain(fakeName());
+    expect(out).not.toContain(fakeToken());
+    expect(out.startsWith("[ファイル] docs/")).toBe(true);
+    expect(redact("[ファイル] src/a.ts")).toBe("[ファイル] src/a.ts");
+  });
+
+  it("長い一致から伏せる（個人の語を含むユーザー名のパスで、語だけ伏せて、残りを出さない）", () => {
+    const userPath = ["/home/", "taro", " smith"].join("");
+    const out = redact(`[ファイル] ${userPath}/a`, ["taro"]);
+    expect(out).not.toContain("smith");
+    expect(out).not.toContain("taro");
+  });
+});
+
+describe("parseHistoryLog（履歴の追加行のまとまりと、バイナリの変更）", () => {
+  it("同じハンクの中で続く追加行を、改行でつないで返し、改行をまたぐ個人の語を見つけられる", () => {
+    const log = [
+      "@@COMMIT abc1234",
+      "diff --git a/a.txt b/a.txt",
+      "--- a/a.txt",
+      "+++ b/a.txt",
+      "@@ -1 +1,3 @@",
+      " 文脈",
+      "+宛先は架空",
+      "+太郎です",
+      "-消した行",
+      "+別のまとまり",
+    ].join("\n");
+    const { added } = parseHistoryLog(log);
+    expect(added).toEqual([
+      { where: "[履歴 abc1234]", text: "宛先は架空\n太郎です" },
+      { where: "[履歴 abc1234]", text: "別のまとまり" },
+    ]);
+    expect(scanText(added[0].text, added[0].where, [fakeName()])).toMatchObject([{ where: "[履歴 abc1234]:複数行", category: "登録した個人の語" }]);
+  });
+
+  it("件名つきの見出しでも、場所はハッシュだけ（件名の中の値を、出力に出さない）", () => {
+    const log = [`@@COMMIT abc1234 件名 ${fakeToken()}`, "diff --git a/a b/a", "--- a/a", "+++ b/a", "@@ -0,0 +1 @@", "+x"].join("\n");
+    expect(parseHistoryLog(log).added).toEqual([{ where: "[履歴 abc1234]", text: "x" }]);
+  });
+
+  it("git がバイナリとみなした変更（UTF-16 の README.md など）を、変更前後の blob とパスつきで返す", () => {
+    const a = "1".repeat(40);
+    const b = "2".repeat(40);
+    const log = [
+      "@@COMMIT abc1234",
+      "diff --git a/README.md b/README.md",
+      `index ${a}..${b} 100644`,
+      "Binary files a/README.md and b/README.md differ",
+      "diff --git a/new doc.md b/new doc.md",
+      "new file mode 100644",
+      `index ${"0".repeat(40)}..${a}`,
+      "Binary files /dev/null and b/new doc.md differ",
+    ].join("\n");
+    expect(parseHistoryLog(log)).toEqual({
+      added: [],
+      binaries: [
+        { where: "[履歴 abc1234]", path: "README.md", oldBlob: a, newBlob: b },
+        { where: "[履歴 abc1234]", path: "new doc.md", oldBlob: "0".repeat(40), newBlob: a },
+      ],
+    });
+    expect(isNullBlob("0".repeat(40))).toBe(true);
+    expect(isNullBlob(a)).toBe(false);
+  });
+});
+
+describe("addedBlocks（UTF-16 のファイルの、履歴の追加行の代わり）", () => {
+  it("変更前になかった行を、続いている行ごとにまとめる", () => {
+    expect(addedBlocks("a\nb\nc", "a\n新1\n新2\nb\nc\n新3")).toEqual(["新1\n新2", "新3"]);
+  });
+
+  it("新しいファイル（変更前が空）は、全体が追加。同じ行の重複は、変更前にあった回数だけ、変わらない行とみなす", () => {
+    expect(addedBlocks("", "x\ny")).toEqual(["x\ny"]);
+    expect(addedBlocks("x", "x\nx")).toEqual(["x"]);
+    expect(addedBlocks("a\r\nb", "a\nb")).toEqual([]);
+  });
+});
+
+describe("historyRange（調べる履歴の範囲）", () => {
+  const head = "h".repeat(40);
+  it("分岐点が HEAD 自身・分岐点がないときは、0 件にせず、HEAD の全履歴（main の上・初回の push・手動実行）", () => {
+    expect(historyRange({ mergeBase: head, head })).toEqual(["HEAD"]);
+    expect(historyRange({ mergeBase: null, head })).toEqual(["HEAD"]);
+  });
+
+  it("分岐点が HEAD より前なら、そこから。--base は、そのまま。--all は、全履歴", () => {
+    expect(historyRange({ mergeBase: "m1", head })).toEqual(["m1..HEAD"]);
+    expect(historyRange({ base: "b1", mergeBase: "m1", head })).toEqual(["b1..HEAD"]);
+    expect(historyRange({ all: true, mergeBase: "m1", head })).toEqual(["HEAD"]);
+  });
+
+  it("parseArgs: --all は値を取らず、--base とは一緒に使えない", () => {
+    expect(parseArgs(["--all"])).toEqual({ termsFile: undefined, base: undefined, all: true });
+    expect(parseArgs(["--all", "--terms", "t.txt"])).toEqual({ termsFile: "t.txt", base: undefined, all: true });
+    expect(() => parseArgs(["--all", "--base", "x"])).toThrow(/一緒に使えません/);
+    expect(() => parseArgs(["--all=yes"])).toThrow(/値を取りません/);
+  });
+});
+
+describe("isBinaryFile", () => {
+  it("拡張子から、バイナリと分かるものだけ（ロックファイルは含めない）", () => {
+    expect(isBinaryFile("icons/a.png")).toBe(true);
+    expect(isBinaryFile("package-lock.json")).toBe(false);
+    expect(isBinaryFile(".env")).toBe(false);
+  });
+});
+
+describe("コマンド全体（使い捨ての git リポジトリで実行する）", () => {
+  // コミットの件名・ファイル名・UTF-16 の README.md・改行をまたぐ語を、履歴に入れて、実際に実行する。
+  it("UTF-16 の README.md の履歴と、改行をまたぐ語を検出し、件名・ファイル名の中の値を、標準出力に出さない", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-privacy-repo-"));
+    try {
+      const gitConfig = path.join(dir, "..", `${path.basename(dir)}.gitconfig`);
+      fs.writeFileSync(gitConfig, "");
+      const env = {
+        ...process.env,
+        GIT_CONFIG_GLOBAL: gitConfig,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+        PRIVACY_TERMS_FILE: "",
+      };
+      const git = (...args) => execFileSync("git", ["-C", dir, ...args], { env, encoding: "utf8" }).trim();
+      const write = (name, content) => {
+        fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+        fs.writeFileSync(path.join(dir, name), content);
+      };
+      git("init", "-q");
+      // 1. ファイル名と件名に、個人の語とトークン
+      // 中身にも検出があるので、場所の表示（[ファイル] <パス>）に、ファイル名の中の語が載る
+      write(`notes/${fakeName()}.txt`, `連絡 ${fakeToken()}\n`);
+      git("add", "-A");
+      git("commit", "-q", "-m", `追加 ${fakeName()} ${fakeToken()}`);
+      // 2. UTF-16LE の README.md に、改行をまたぐ語。3 で消す（履歴にだけ残る）
+      write("README.md", utf16le("# 題\n宛先は架空\n太郎 です\n"));
+      git("add", "-A");
+      git("commit", "-q", "-m", "README");
+      const readmeCommit = git("rev-parse", "--short", "HEAD");
+      write("README.md", utf16le("# 題\n"));
+      // 3. UTF-8 のファイルにも、改行をまたぐ語。4 で消す
+      write("a.txt", "宛先は架空\n太郎です\n");
+      git("add", "-A");
+      git("commit", "-q", "-m", "a");
+      const aCommit = git("rev-parse", "--short", "HEAD");
+      fs.rmSync(path.join(dir, "a.txt"));
+      git("add", "-A");
+      git("commit", "-q", "-m", "b");
+
+      const termsFile = path.join(dir, "..", `${path.basename(dir)}.terms.txt`);
+      fs.writeFileSync(termsFile, `${fakeName()}\n`);
+      fs.mkdirSync(path.join(dir, "scripts"));
+      fs.copyFileSync(path.join(process.cwd(), "scripts", "privacy-check.mjs"), path.join(dir, "scripts", "privacy-check.mjs"));
+      const result = spawnSync(process.execPath, [path.join(dir, "scripts", "privacy-check.mjs"), "--terms", termsFile], { env, encoding: "utf8" });
+      fs.rmSync(termsFile, { force: true });
+      fs.rmSync(gitConfig, { force: true });
+
+      const out = result.stdout;
+      expect(result.status, result.stderr).toBe(1);
+      // origin/main がない → HEAD の全履歴（4 件）
+      expect(out).toContain("HEAD の全履歴（commit 4 件）");
+      // 生の値（個人の語・トークン・件名）を出さない
+      expect(out).not.toContain(fakeName());
+      expect(out).not.toContain(fakeToken());
+      expect(out).not.toContain("追加");
+      // UTF-16 の README.md の履歴（改行をまたぐ語）と、UTF-8 の改行をまたぐ語
+      expect(out).toMatch(new RegExp(`^\\[履歴 ${readmeCommit}\\]:複数行  登録した個人の語`, "m"));
+      expect(out).toMatch(new RegExp(`^\\[履歴 ${aCommit}\\]:複数行  登録した個人の語`, "m"));
+      // ファイル名・件名に含まれる値も、検出はする（伏せて）
+      expect(out).toMatch(/^\[ファイル名\]:1 {2}登録した個人の語/m);
+      expect(out).toMatch(/^\[コミットメッセージ\]:\d+ {2}トークン類/m);
+      expect(out).toMatch(/^\[ファイル\] notes\/\S+\.txt:1 {2}トークン類/m);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

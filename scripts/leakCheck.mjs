@@ -1,26 +1,42 @@
 // 配布用ビルド（dist/）への、秘密情報の混入検査（scripts/build.mjs が使う）。
 //
-// 開発者の API キー（.env）が、成果物に入っていないことを、次の 2 通りで確かめる:
+// 開発者の API キー（.env）が、成果物に入っていないことを、次の 3 通りで確かめる:
 //   1. .env・環境変数の GEMINI_API_KEY の値そのものが、含まれていない
 //   2. 値が分からなくても、秘密情報の形（Google API キー・各種トークン・秘密鍵）が、含まれていない
 //      （ソースに、別のキーが、書き込まれていた場合も、検出する）
-// テキストのファイルだけを読む（画像などのバイナリを、UTF-8 として読むと、偶然の一致や、読み誤りが起きるため）。
+//   3. 秘密情報を置くファイルの名前（.env・.pem・.key・id_rsa など）が、成果物にない
+//      （Vite は public/ の中身を、拡張子によらず dist/ へ写すため）
+// 中身は、拡張子から画像・フォントなどのバイナリと分かるファイルを除き、すべて読む（#48。以前は、拡張子の
+// 許可リストで読むファイルを決めていて、.env・.pem・拡張子のないファイルなどを、素通りさせていた）。
+// 文字コードは、BOM で判断する（privacy-check.mjs の decodeText）。テキストとして読めないファイルは、
+// Latin-1 として読む（API キーなどの ASCII の秘密情報は、バイナリの中でも、そのまま見つかるため）。
 // 見つけた値は、返さない（ファイルと、種類だけ）。
 import fs from "node:fs";
 import path from "node:path";
-import { findIssues } from "./privacy-check.mjs";
+import { decodeText, findIssues, isBinaryFile } from "./privacy-check.mjs";
 
 // これより短い値は、キーの値としては、使わない。短いダミー（"k" など）は、コードの識別子や、
 // 文字列（"apiKey" など）に、偶然、一致して、ビルドを、誤って失敗させるため。
 const MIN_KEY_CHARS = 8;
 
-const TEXT_FILE = /\.(?:js|mjs|cjs|css|html|json|svg|txt|map|webmanifest)$/i;
 // 秘密情報の形として、成果物で検出する分類（privacy-check.mjs の findIssues と同じ定義を使う）
 const SECRET_SHAPES = new Set(["Google API キー", "トークン類", "秘密鍵"]);
+// 秘密情報を置くファイルの名前（成果物に、あってはならない）。公開鍵（id_rsa.pub など）は含めない。
+const SECRET_FILE_NAME = /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|id_(?:rsa|dsa|ecdsa|ed25519)|[^\\/]+\.(?:pem|key|p12|pfx|jks|keystore|ppk))$/i;
 
-/** 内容を読んで調べるファイルか。 */
-export function isTextAsset(file) {
-  return TEXT_FILE.test(file);
+/** 秘密情報を置くファイルの名前か（.env・.env.local・.pem・.key・id_rsa など）。 */
+export function isSecretFileName(file) {
+  return SECRET_FILE_NAME.test(file);
+}
+
+/** ファイルの中身を、文字列として読む（BOM で文字コードを判断。読めなければ Latin-1）。 */
+export function readAsText(file) {
+  const bytes = fs.readFileSync(file);
+  try {
+    return decodeText(bytes);
+  } catch {
+    return bytes.toString("latin1");
+  }
 }
 
 /**
@@ -51,9 +67,10 @@ function listFiles(dir) {
 export function scanBuildOutput(dir, keys) {
   const leaks = [];
   for (const file of listFiles(dir)) {
-    if (!isTextAsset(file)) continue;
-    const kinds = leakKindsOf(fs.readFileSync(file, "utf8"), keys);
-    if (kinds.length > 0) leaks.push({ file: path.relative(dir, file), kinds });
+    const relative = path.relative(dir, file);
+    const kinds = isSecretFileName(relative) ? ["秘密情報のファイル名"] : [];
+    if (!isBinaryFile(file)) kinds.push(...leakKindsOf(readAsText(file), keys));
+    if (kinds.length > 0) leaks.push({ file: relative, kinds });
   }
   return leaks;
 }
