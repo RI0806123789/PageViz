@@ -30,6 +30,9 @@ export function App() {
   // START / RESTORE の多重送信を防ぐ同期ロック（CANCEL はロックに妨げられない）
   const busyRef = useRef(false);
   const acceptingRef = useRef(false);
+  // 「中止」を送って、応答を待っている間。中止の前にサービスワーカーが書いた状態（loading など）が遅れて届いても、
+  // 画面を「処理中」に戻したり、「生成を中止しました」の案内を消したりしない（#50）。
+  const cancellingRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -74,8 +77,10 @@ export function App() {
     const key = jobStorageKey(tabId);
     const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area !== "session" || !(key in changes)) return;
+      const next = (changes[key]?.newValue as JobState | undefined) ?? IDLE;
+      if (cancellingRef.current && next.status !== "idle") return;
       hasLiveUpdateRef.current = true;
-      applyJob((changes[key]?.newValue as JobState | undefined) ?? IDLE);
+      applyJob(next);
     };
     chrome.storage.onChanged.addListener(listener);
     return () => chrome.storage.onChanged.removeListener(listener);
@@ -85,6 +90,7 @@ export function App() {
     if (tabId === null || busyRef.current) return;
     busyRef.current = true;
     hasLiveUpdateRef.current = true;
+    cancellingRef.current = false; // 新しい処理の状態は、受け取る
     const seq = ++opSeqRef.current;
 
     setNeedsApiKey(false);
@@ -146,6 +152,7 @@ export function App() {
     busyRef.current = false; // 直後の再実行（START）を妨げない
     hasLiveUpdateRef.current = true;
     const seq = ++opSeqRef.current;
+    cancellingRef.current = true;
     setCancelled(true);
     setJob(IDLE); // すぐに画面を戻す（サービスワーカーの応答を待たない）
     try {
@@ -154,6 +161,8 @@ export function App() {
       applyJob(result);
     } catch {
       // 画面はすでに IDLE に戻している
+    } finally {
+      if (opSeqRef.current === seq) cancellingRef.current = false;
     }
   }, [tabId, applyJob]);
 

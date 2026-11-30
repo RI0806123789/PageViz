@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { analyzeStructure } from "../background/structure";
 import { extractPage } from "./extract";
 
 function parse(html: string): Document {
@@ -303,5 +304,42 @@ describe("extractPage（CSS で見えない文字）", () => {
     document.head.innerHTML = `<title>${"あ".repeat(5_000)}</title>`;
     document.body.innerHTML = "<p>本文</p>";
     expect(extractPage(document).title.length).toBeLessThanOrEqual(300);
+  });
+});
+
+describe("#50: 表・リストの境界と、非表示・h1", () => {
+  const counts = (html: string) => {
+    const { tableCount, listCount } = analyzeStructure(extractPage(new DOMParser().parseFromString(html, "text/html")).text);
+    return { tableCount, listCount };
+  };
+
+  it("連続する 2 つの表・<ul> と <ol> は、融合せず、別々に数える", () => {
+    expect(counts("<body><table><tr><td>a</td></tr></table><table><tr><td>b</td></tr></table></body>")).toEqual({ tableCount: 2, listCount: 0 });
+    expect(counts("<body><ul><li>a</li></ul><ol><li>b</li></ol></body>")).toEqual({ tableCount: 0, listCount: 2 });
+  });
+
+  it("複数の段落を持つ <li> でも、1 つのリストは 1 個と数える", () => {
+    const html = "<body><ul><li><p>一つ目の段落</p><p>二つ目の段落</p></li><li><p>項目2</p><p>続き</p></li><li>項目3</li></ul></body>";
+    const { text } = extractPage(new DOMParser().parseFromString(html, "text/html"));
+    expect(text).toBe("- 一つ目の段落 二つ目の段落\n- 項目2 続き\n- 項目3");
+    expect(counts(html).listCount).toBe(1);
+  });
+
+  it("入れ子のリストは、親と同じ 1 個のリストのまま", () => {
+    expect(counts("<body><ul><li>a<ul><li>a1</li></ul></li><li>b</li></ul></body>").listCount).toBe(1);
+  });
+
+  it("計算済みスタイルのある文書: visibility:hidden の親の中の、visibility:visible の子は残る", () => {
+    document.head.innerHTML = "";
+    document.body.innerHTML = '<div style="visibility:hidden">隠れた親の文字<p style="visibility:visible">可視</p></div><div style="display:none"><p>消える</p></div>';
+    const { text } = extractPage(document);
+    expect(text).toContain("可視");
+    expect(text).not.toContain("隠れた親の文字");
+    expect(text).not.toContain("消える");
+  });
+
+  it("最初の <h1> が不要要素の中・非表示なら、次の可視の <h1> を使う", () => {
+    const doc = new DOMParser().parseFromString('<body><nav><h1>ナビ</h1></nav><h1 hidden>隠れ</h1><h1>本当の見出し</h1><p>本文</p></body>', "text/html");
+    expect(extractPage(doc).title).toBe("本当の見出し");
   });
 });

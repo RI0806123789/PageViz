@@ -34,8 +34,9 @@ import {
   parseViewerOpenLink,
 } from "../shared/messages";
 import { type Drawing, startDrawing } from "./draw";
-import { clickedAnchorId, clickedLinkUrl } from "./guard";
+import { type AnchorTarget, clickedAnchor, clickedLinkUrl } from "./guard";
 import { disableWebRtc, filterWrite, guardLinkSinks, resetWrites } from "./hints";
+import { equalsAsciiIgnoreCase } from "./primordials";
 import { prepareDocument } from "./kit";
 import {
   addListener,
@@ -74,18 +75,25 @@ function discardDrawing(): void {
 // プロトタイプを差し替えて、this からポートを奪えたため）。
 
 // 同一文書内の #アンカー リンクで対象要素へスクロールする（空タブを開かず、location も変えない）。
-function scrollToAnchor(targetId: string): void {
-  if (targetId === "") {
+// HTML の仕様（フラグメントへの移動）と同じ順: 空なら先頭 → 元の形の id・name → デコードした形の id・name →
+// 「top」（ASCII の大文字・小文字を区別しない）なら先頭。見つからなければ、何もしない（#50）。
+function findAnchorElement(name: string): Element | null {
+  const byId = elementByIdIn(document, name);
+  if (byId) return byId;
+  return queryAllOf(docRoot(document), "a[name]").find((el) => attributeOf(el, "name") === name) ?? null;
+}
+
+function scrollToAnchor({ raw, decoded }: AnchorTarget): void {
+  if (raw === "") {
     window.scrollTo(0, 0);
     return;
   }
-  const byId = elementByIdIn(document, targetId);
-  if (byId) {
-    scrollIntoViewOf(byId);
+  const target = findAnchorElement(raw) ?? (decoded === raw ? null : findAnchorElement(decoded));
+  if (target) {
+    scrollIntoViewOf(target);
     return;
   }
-  const named = queryAllOf(docRoot(document), "a[name]").find((el) => attributeOf(el, "name") === targetId);
-  if (named) scrollIntoViewOf(named);
+  if (equalsAsciiIgnoreCase(decoded, 0, decoded.length, "top")) window.scrollTo(0, 0);
 }
 
 // リンクのクリック。生成物の中では、リンクによる移動を、すべて止める（スクリプトが起こした a.click() も）。
@@ -93,11 +101,11 @@ function scrollToAnchor(targetId: string): void {
 // isTrusted は、イベントごとの、変更できないプロパティ（[LegacyUnforgeable]）なので、そのまま読んでよい。
 function onLinkClick(event: MouseEvent): void {
   const target = eventTargetOf(event);
-  const anchorId = clickedAnchorId(target);
-  if (anchorId !== null) {
+  const anchor = clickedAnchor(target);
+  if (anchor !== null) {
     preventDefaultOf(event);
     if (!event.isTrusted) return;
-    scrollToAnchor(anchorId);
+    scrollToAnchor(anchor);
     return;
   }
   const url = clickedLinkUrl(target, baseUriOf(document));
