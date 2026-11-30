@@ -117,6 +117,7 @@ describe("parseContentEvent", () => {
 describe("parseContentRequest", () => {
   it("正しい形の依頼を、すべて受け付ける", () => {
     expect(parseContentRequest({ type: "EXTRACT" })).toEqual({ type: "EXTRACT" });
+    expect(parseContentRequest({ type: "PING" })).toEqual({ type: "PING" });
     expect(parseContentRequest({ type: "RENDER", html: "<p>a</p>" })).toEqual({ type: "RENDER", html: "<p>a</p>" });
     expect(parseContentRequest({ type: "RENDER", html: "<p>a</p>", streamId: "s1" })).toEqual({ type: "RENDER", html: "<p>a</p>", streamId: "s1" });
     expect(parseContentRequest({ type: "RENDER_START", html: "<a>", streamId: "s1" })).toEqual({ type: "RENDER_START", html: "<a>", streamId: "s1" });

@@ -22,6 +22,8 @@ async function handle(request: ContentRequest): Promise<ContentResponse> {
   switch (request.type) {
     case "EXTRACT":
       return { ok: true, page: extractPage(document) };
+    case "PING":
+      return { ok: true };
     case "RENDER":
       await showOverlay(request.html, notifyOverlayClosed, request.streamId);
       return { ok: true };

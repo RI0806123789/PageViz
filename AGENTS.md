@@ -104,7 +104,7 @@ lint は **oxlint**（`.oxlintrc.json`、`npm run lint` は `oxlint --type-aware
 
 メッセージ型は `src/shared/messages.ts` が唯一の定義。設定画面（`src/options`）はサービスワーカーを介さず、`src/shared/storage.ts` で直接 `storage.local` を読み書きする。
 
-**処理状態**はタブごとに `chrome.storage.session`（キー `job:<tabId>`）に置く。ポップアップは `storage.onChanged` で購読するので、閉じて開き直しても追従する。サービスワーカーはタブのクローズ・ページ遷移（`status: "loading"` および、同一ページ内ハッシュ・同じ URL への `pushState`/`replaceState` を除く SPA の URL 変化）で状態を捨て、SPA 遷移時は残っているオーバーレイも取り除く。表示したページの URL（`#` 以前）は `jobUrl:<tabId>` にも保存し、サービスワーカー再起動後（メモリの `tabUrls` が失われた後）の `#hash` 移動を見分ける（状態が `done` のときだけ参照）。`NO_CONSENT` / `NO_API_KEY` は状態として残さず（前回のエラーも消して）、応答でだけ返す。
+**処理状態**はタブごとに `chrome.storage.session`（キー `job:<tabId>`）に置く。ポップアップは `storage.onChanged` で購読するので、閉じて開き直しても追従する。サービスワーカーはタブのクローズ・ページ遷移で状態を捨て、SPA 遷移時は残っているオーバーレイも取り除く。Chromium は、同一文書内の移動（`#hash`・`pushState`・`replaceState`）にも `status: "loading"` を付け、同じ URL への `pushState`/`replaceState` は `url` なしの `{status: "loading"}` で、リロードと区別できない（実際の Chromium で確認）。そのため、`url` つきで `#` 以前が変わったら別ページへの移動として扱い、`#` 以前が同じなら維持する。`url` なしの `loading` はその場で判断せず、`complete` のときに content.js へ `PING` を送り、応答がなければ（文書が読み込み直された）処理を打ち切って待機に戻す（注入前の処理中は確かめない）。表示したページの URL（`#` 以前）は `jobUrl:<tabId>` にも保存し、サービスワーカー再起動後（メモリの `tabUrls` が失われた後）の `#hash` 移動を見分ける（状態が `done` のときだけ参照）。`NO_CONSENT` / `NO_API_KEY` は状態として残さず（前回のエラーも消して）、応答でだけ返す。
 
 **「中止」**（生成中の画面のボタン → `CANCEL` → `jobs.ts` の `cancelJob`）: Gemini への通信を**実際に打ち切り**（`AbortController`）、状態を「待機」に戻す。元のページには何もしない。エラーではなく正常な中断として扱う（`JobCancelledError`、`src/background/cancel.ts`）。守ること:
 - 実行中の処理は、タブごとにメモリ上の `runningJobs`（`cancelled` の旗・`AbortController`・世代番号・`streamId`）で持つ。`startJob` は、非同期の処理に入る**前**に登録する（準備の途中で中止されても効くように）。サービスワーカーが再起動して失われても、そのとき処理自体も止まっているので問題ない。
@@ -114,7 +114,7 @@ lint は **oxlint**（`.oxlintrc.json`、`npm run lint` は `oxlint --type-aware
 - 状態を書く・戻す経路は、`jobs.ts` の関数にそろえてある: 処理自身の書き込みは `writeStateIfCurrent`（書く直前に、まだ現行のときだけ）、中断は `interruptJob`（世代番号を進め、同期的に打ち切る）、「待機」へ戻すのは `resetIfCurrent`（世代番号が `interruptJob` で得たままのときだけ）。新しい経路を足すときも、これを使うこと。前提条件の確認は `checkPrerequisites`。
 - 生成中は「ページを図解する」ボタンを隠す（押せないボタンと「中止」を並べない）。中止後は「生成を中止しました。元のページは変更されていません。」を出す。
 - 「待機」に戻せない「処理中」のまま残った古い状態も、「中止」で消せる。
-- **タブが閉じられた・ページが移動した**（`tabs.onRemoved` / `onUpdated` の `loading` および SPA の URL 変化）ときも、`abortRunningJob` で実行中の処理を打ち切る（残すと、新しいページでの開始が「処理中」と判断されて詰まったり、閉じたタブの孤立状態が `storage.session` に残ったりする）。状態は、リスナー側のハンドラが「待機」にする。`e2e/cancel.mjs` の F が確かめる。
+- **タブが閉じられた・ページが移動した**（`tabs.onRemoved` / `onReplaced`、`onUpdated` の別ページへの URL 変化、`complete` の生存確認で文書が読み込み直されたと分かったとき）も、`abortRunningJob` で実行中の処理を打ち切る（残すと、新しいページでの開始が「処理中」と判断されて詰まったり、閉じたタブの孤立状態が `storage.session` に残ったりする）。状態は、リスナー側のハンドラが「待機」にする。`e2e/cancel.mjs` の F が確かめる（G は SPA 遷移・同じ URL への `replaceState`、G2 はリロード。サービスワーカーを止めた後の `#hash` 移動は、Playwright のヘッドレスで CDP の `ServiceWorker.stopWorker` を使うとブラウザのコンテキストごと閉じたため、E2E にできず、`jobs.test.ts` でモジュールの読み直しにより模擬している）。
 
 **生成中の円形プログレスバー**: `loading` 状態は `stage`（`prepare` → `extract` → `generate` → `render`）と、`startedAt`（全体の開始）・`stageStartedAt`（段階の開始）を持つ。`startJob` が段階に入るたびに `storage.session` を更新し、ポップアップ（`GenerationProgress.tsx`）が購読して表示する。進み具合の計算は `src/popup/progress.ts` の `estimateProgress`。Gemini の生成には進捗を返す仕組みがなく所要時間も分からないため、**段階は実際の状態に基づき、各段階の中は時間に応じた「目安」で動かす**。守ること:
 - 100% に到達させない（完了は `done` のときだけ）。指数関数は浮動小数点で 1 になるため、段階内の割合を `MAX_STAGE_FRACTION` で頭打ちにしている。

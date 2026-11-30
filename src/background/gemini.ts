@@ -172,11 +172,12 @@ export type ArtifactResult =
 const MAX_UTF8_BYTES_PER_CHAR = 4;
 
 // 応答（SSE、または、全体を 1 つの JSON にしたもの）を、チャンクごとに handle へ渡す。
-// データが届くたびに onData を呼ぶ（待ち時間の張り替えに使う）。
+// データが届くたびに onData を呼ぶ（待ち時間の張り替えに使う）。SSE でない応答は、全体を生成し終えてから返るので、
+// 読み始めに onData(true) を呼ぶ（本文の前の「最初の応答」の待ちを、ここで終える）。
 async function forEachChunk(
   response: Response,
   handle: (chunk: GeminiResponseBody) => Promise<void>,
-  onData: (headersOnly?: boolean) => void,
+  onData: (wholeResponse?: boolean) => void,
   limits: ResponseLimits,
 ): Promise<void> {
   const contentType = response.headers.get("content-type") ?? "";
