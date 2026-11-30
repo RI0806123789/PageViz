@@ -150,7 +150,10 @@ describe("#50: <script>・<style> の中の比較式・末尾の不等号・書�
     expect(linksIn(out)).toBe(0);
     // JavaScript として、/**/ を挟んでも、同じ式（構文エラーにならない）
     const code = out.slice("<script>".length, out.indexOf("</script>"));
+    // 構文として読めることと、実行結果を確かめるのが目的なので、Function を使う（lint の例外は、この 2 行だけ）。
+    // oxlint-disable-next-line typescript/no-implied-eval
     expect(() => new Function("a", "b", "link", code)).not.toThrow();
+    // oxlint-disable-next-line typescript/no-implied-eval
     expect(new Function("a", "b", "link", `${code}; return x;`)(1, 1, 5)).toBe(1);
   });
 
