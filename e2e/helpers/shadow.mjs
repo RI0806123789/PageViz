@@ -28,6 +28,29 @@ function textOf(node) {
   return [...(node.children ?? []), ...(node.shadowRoots ?? [])].map(textOf).join("");
 }
 
+// オーバーレイの Shadow DOM の中で、クラス名が className の要素（CDP の木のノード）を探す。
+async function findInOverlay(session, className) {
+  const { root } = await session.send("DOM.getDocument", { depth: -1, pierce: true });
+  const host = find(root, (n) => attributesOf(n).id === "pageviz-root");
+  if (!host) return null;
+  return find({ nodeType: 11, children: [], shadowRoots: host.shadowRoots ?? [] }, (n) =>
+    (attributesOf(n).class ?? "").split(/\s+/).includes(className),
+  );
+}
+
+/** オーバーレイの Shadow DOM の中の、クラス名が className の要素に、フォーカスを移す（CDP の DOM.focus）。見つからなければ false。 */
+export async function focusOverlayElement(page, className) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const target = await findInOverlay(session, className);
+    if (!target) return false;
+    await session.send("DOM.focus", { nodeId: target.nodeId });
+    return true;
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}
+
 /**
  * オーバーレイの Shadow DOM の中で、クラス名が className の要素を探す。
  * @returns {Promise<{ found: boolean, hidden?: boolean, text?: string }>}
@@ -36,12 +59,7 @@ function textOf(node) {
 export async function overlayElement(page, className) {
   const session = await page.context().newCDPSession(page);
   try {
-    const { root } = await session.send("DOM.getDocument", { depth: -1, pierce: true });
-    const host = find(root, (n) => attributesOf(n).id === "pageviz-root");
-    if (!host) return { found: false };
-    const target = find({ nodeType: 11, children: [], shadowRoots: host.shadowRoots ?? [] }, (n) =>
-      (attributesOf(n).class ?? "").split(/\s+/).includes(className),
-    );
+    const target = await findInOverlay(session, className);
     if (!target) return { found: false };
     return { found: true, hidden: "hidden" in attributesOf(target), text: textOf(target) };
   } finally {
