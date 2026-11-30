@@ -10,7 +10,7 @@
 // --retry=<回数>: 失敗したスイートを、その回数まで、もう一度走らせる（既定 0）。ui・theme は、待機の
 //   タイムアウトで間欠的に失敗することがある（CLAUDE.md の「既知の不安定さ」）。再実行で通ったときは、
 //   表に「何回目で」と示すので、不安定さを隠すことはない。
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { formatSeconds, parseSummary, renderTable } from "./helpers/report.mjs";
 
@@ -34,12 +34,28 @@ if (unknown.length > 0) {
 }
 const selected = names.length > 0 ? SUITES.filter((s) => names.includes(s)) : SUITES;
 
+// 子プロセスと、その子孫（Playwright が起動した Chromium など）を、まとめて終わらせる。
+// child.kill() は、スイートの node だけを止め、Chromium が残る（その間、パイプも開いたままで、close が届かない。#50）。
+function killTree(child) {
+  if (child.pid === undefined) return;
+  try {
+    if (process.platform === "win32") {
+      spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    } else {
+      process.kill(-child.pid, "SIGKILL"); // detached で起動したので、子が、プロセスグループの先頭
+    }
+  } catch {
+    child.kill("SIGKILL");
+  }
+}
+
 /** 1 つのスイートを、別のプロセスとして走らせる。出力は、そのまま画面に流し、要約を読み取るために、ためておく。 */
 function runOnce(name) {
   return new Promise((resolve) => {
     const started = Date.now();
     const child = spawn(process.execPath, [fileURLToPath(new URL(`./${name}.mjs`, import.meta.url))], {
       stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32", // 子孫ごと終わらせられるよう、別のプロセスグループにする
     });
     let output = "";
     let timedOut = false;
@@ -52,7 +68,7 @@ function runOnce(name) {
     child.stderr.on("data", onData);
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill();
+      killTree(child);
     }, timeoutMs);
     child.on("close", (code) => {
       clearTimeout(timer);

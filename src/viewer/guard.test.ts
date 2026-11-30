@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clickedAnchorId, clickedLinkUrl } from "./guard";
+import { clickedAnchor, clickedAnchorId, clickedLinkUrl } from "./guard";
 
 describe("clickedLinkUrl", () => {
   const base = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/viewer.html";
@@ -45,5 +45,12 @@ describe("clickedLinkUrl", () => {
     expect(clickedAnchorId(link('<a id="t" href="https://example.com/#sec">外部</a>', "#t"))).toBeNull();
     expect(clickedAnchorId(link('<a id="t" href="next.html#sec">別ページ</a>', "#t"))).toBeNull();
     expect(clickedAnchorId(link('<a id="t" href="javascript:void 0">js</a>', "#t"))).toBeNull();
+  });
+
+  it("clickedAnchor: 元の形とデコードした形の両方を返す（% を含む id に移動できるように。#50）", () => {
+    expect(clickedAnchor(link('<a id="t" href="#a%20b">x</a>', "#t"))).toEqual({ raw: "a%20b", decoded: "a b" });
+    expect(clickedAnchor(link('<a id="t" href="#100%">x</a>', "#t"))).toEqual({ raw: "100%", decoded: "100%" });
+    expect(clickedAnchor(link('<a id="t" href="#">x</a>', "#t"))).toEqual({ raw: "", decoded: "" });
+    expect(clickedAnchor(link('<a id="t" href="next.html">x</a>', "#t"))).toBeNull();
   });
 });

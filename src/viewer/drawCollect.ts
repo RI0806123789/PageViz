@@ -156,7 +156,14 @@ export function collect(el: Element, ctx: CollectContext): void {
   const already = ctx.known.has(el);
 
   if (tag === "svg") {
-    if (!already) ctx.addUnit(el, svgSteps(el, ctx));
+    if (already) return;
+    // 表示されない図（display:none。裏のタブの図・スプライト）は、画面に入らず、描画の完了も来ないので、対象にしない
+    // （対象にすると、html.pv-armed が、保険のタイマー（約 13 秒）まで外れなかった。#50）。
+    const svgStyle = ctx.computed(el);
+    if (svgStyle.display === "none") return;
+    // 背景・枠線のある図は、未開始時に面が露出しないよう、図自身も先頭に入れる（表と同じ）。
+    const steps = svgSteps(el, ctx);
+    ctx.addUnit(el, hasBox(svgStyle) ? [{ el, kind: "pop" as const }, ...steps] : steps);
     return;
   }
   if (tag === "table") {

@@ -51,8 +51,8 @@ interface OverlayState {
   sentinel: HTMLElement;
   /** Top Layer に載せ直した時刻（直近の窓の中だけ。ページとの、載せ合いの頻度の上限に使う） */
   promotionTimes: number[];
-  previousOverflowValue: string;
-  previousOverflowPriority: string;
+  /** 元のページの overflow-x・overflow-y（片軸だけの指定でも、失われないよう、軸ごとに持つ。#50） */
+  previousOverflow: PreviousOverflow;
   phase: Phase;
   animations: Animation[];
   abortViewer: AbortController;
@@ -78,13 +78,26 @@ function canAnimate(): boolean {
   return !reduceMotion && typeof HTMLElement.prototype.animate === "function";
 }
 
+interface PreviousOverflow {
+  x: { value: string; priority: string };
+  y: { value: string; priority: string };
+}
+
+// <html style="overflow-x: hidden"> のように片軸だけ指定されていると、省略形（overflow）の値は空になる（CSSOM の仕様）。
+// 省略形の値だけを覚えて戻すと、片軸の指定が消えるので、軸ごとに覚える。
+function readDocumentOverflow(docStyle: CSSStyleDeclaration): PreviousOverflow {
+  return {
+    x: { value: docStyle.getPropertyValue("overflow-x"), priority: docStyle.getPropertyPriority("overflow-x") },
+    y: { value: docStyle.getPropertyValue("overflow-y"), priority: docStyle.getPropertyPriority("overflow-y") },
+  };
+}
+
 function restoreDocumentOverflow(state: OverlayState): void {
   const docStyle = document.documentElement.style;
-  if (state.previousOverflowValue) {
-    docStyle.setProperty("overflow", state.previousOverflowValue, state.previousOverflowPriority);
-  } else {
-    docStyle.removeProperty("overflow");
-  }
+  docStyle.removeProperty("overflow");
+  const { x, y } = state.previousOverflow;
+  if (x.value) docStyle.setProperty("overflow-x", x.value, x.priority);
+  if (y.value) docStyle.setProperty("overflow-y", y.value, y.priority);
 }
 
 // オーバーレイを即座に取り除き、タイマー・リスナー・ページのスクロール固定を元に戻す。何度呼んでも安全。
@@ -265,6 +278,8 @@ function playConceal(state: OverlayState): void {
   state.phase = "closing";
   state.closeButton.hidden = true;
   state.closeButton.style.display = "none";
+  // 打ち切りの通知帯も、引き戻しの間は隠す（隠さないと、元のページが現れる 1 秒間、宙に浮いて残る。#50）
+  state.notice.hidden = true;
 
   let lead: Animation;
   if (stillRevealing && wipe && brush) {
@@ -443,6 +458,7 @@ function keepOnTopLayer(state: OverlayState): void {
 
 // 打ち切りの通知を出す（オーバーレイの Shadow DOM の中）。
 function showTruncatedNotice(state: OverlayState): void {
+  if (state.phase === "closing") return; // 引き戻しの途中に、出し直さない
   state.notice.hidden = false;
 }
 
@@ -580,8 +596,7 @@ async function mountOverlay(
   if (supportsPopover(host)) host.popover = "manual";
 
   const docStyle = document.documentElement.style;
-  const previousOverflowValue = docStyle.getPropertyValue("overflow");
-  const previousOverflowPriority = docStyle.getPropertyPriority("overflow");
+  const previousOverflow = readDocumentOverflow(docStyle);
   document.documentElement.append(host);
   docStyle.setProperty("overflow", "hidden", "important");
 
@@ -595,8 +610,7 @@ async function mountOverlay(
     inTopLayer: enterTopLayer(host),
     sentinel,
     promotionTimes: [],
-    previousOverflowValue,
-    previousOverflowPriority,
+    previousOverflow,
     phase: "loading",
     animations: [],
     abortViewer,

@@ -37,9 +37,12 @@ export function Options() {
   // 認証して取得した、使えるモデルの一覧。未認証・失敗なら null
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [loading, setLoading] = useState(false);
+  // 保存済みの設定の読み込みが終わった（終わる前の操作は、空の状態で認証・保存してしまうので、受け付けない。#50）
+  const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [consented, setConsented] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const busy = !ready || loading || saving;
 
   const mountedRef = useRef(true);
   // 通信・削除の世代番号（遅れて完了した listModels が削除や新しい認証を上書きしないため）
@@ -115,8 +118,16 @@ export function Options() {
         if (!mountedRef.current || requestIdRef.current !== reqId) return null;
 
         if (typedToPersist) {
+          // 自分の書き込みによる storage.onChanged を、外部の変更と取り違えないよう、先に記録する。
+          // 書き込みに失敗したら、戻す（記録だけが進むと、保存されていないキーを「保存済み」と誤認する。#50）。
+          const previousKey = knownApiKeyRef.current;
           knownApiKeyRef.current = typedToPersist;
-          await setApiKey(typedToPersist);
+          try {
+            await setApiKey(typedToPersist);
+          } catch (error) {
+            knownApiKeyRef.current = previousKey;
+            throw error;
+          }
           if (!mountedRef.current || requestIdRef.current !== reqId) return null;
           setApiKeyState(typedToPersist);
           setKeyInput("");
@@ -148,10 +159,12 @@ export function Options() {
         setSavedModel(saved);
         setSelectedModel(saved ?? DEFAULT_MODEL);
         setConsented(consent);
+        setReady(true);
         if (!key) return;
         await fetchModelsForKey(key, saved, false);
       } catch (error) {
         if (mountedRef.current) {
+          setReady(true); // 読み込めなかった場合も、操作はできるようにする（エラーを出している）
           setNotice({
             kind: "error",
             text: `設定の読み込みに失敗しました: ${error instanceof Error ? error.message : String(error)}`,
@@ -212,12 +225,15 @@ export function Options() {
       setNotice({ kind: "warn", text: "API キーを入力してください。" });
       return null;
     }
-    return fetchModelsForKey(key, savedModel, true, typed || undefined);
+    // 利用者が、プルダウンで選び直していれば、その選択を優先する（保存済みのモデルを渡すと、選んだものが破棄される。#50）。
+    // 選び直していない（初期値のまま）なら、保存済みのモデル（なければ null）。
+    const chosen = selectedModel !== (savedModel ?? DEFAULT_MODEL) && selectedModel !== "" ? selectedModel : savedModel;
+    return fetchModelsForKey(key, chosen, true, typed || undefined);
   };
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (loading || saving) return;
+    if (busy) return;
 
     // 判断に使う一覧と選択。新しいキーが入力されていれば、まず認証し（失敗したら、何も保存しない）、
     // その結果を使う。状態（models・selectedModel）は、押した時点の描画の値のままで、認証で取り直した
@@ -274,7 +290,7 @@ export function Options() {
   };
 
   const removeKey = async () => {
-    if (loading || saving) return;
+    if (busy) return;
     ++requestIdRef.current;
     cancelPendingRequest();
     setLoading(false);
@@ -298,7 +314,7 @@ export function Options() {
   };
 
   const withdrawConsent = async () => {
-    if (loading || saving) return;
+    if (busy) return;
     setSaving(true);
     try {
       await revokeConsent();
@@ -341,7 +357,7 @@ export function Options() {
             <input
               type="password"
               autoComplete="off"
-              disabled={loading || saving}
+              disabled={busy}
               value={keyInput}
               placeholder={apiKey ? "設定済み（新しく入力すると上書きします）" : "AIza..."}
               onChange={(event) => setKeyInput(event.target.value)}
@@ -355,11 +371,11 @@ export function Options() {
             </span>
           </label>
           <div className="row">
-            <button type="button" disabled={loading || saving} onClick={() => void authenticate()}>
+            <button type="button" disabled={busy} onClick={() => void authenticate()}>
               {loading ? "確認中…" : "認証してモデルを取得"}
             </button>
             {apiKey && (
-              <button type="button" disabled={loading || saving} onClick={() => void removeKey()}>
+              <button type="button" disabled={busy} onClick={() => void removeKey()}>
                 保存済みの API キーを削除
               </button>
             )}
@@ -371,7 +387,7 @@ export function Options() {
             モデル
             <select
               value={selectedModel}
-              disabled={!hasUsableModels || loading || saving}
+              disabled={!hasUsableModels || busy}
               onChange={(event) => setSelectedModel(event.target.value)}
             >
               {options.map((option) => (
@@ -399,7 +415,7 @@ export function Options() {
         <button
           type="submit"
           className="primary"
-          disabled={loading || saving || (models !== null && models.length === 0 && !keyInput.trim())}
+          disabled={busy || (models !== null && models.length === 0 && !keyInput.trim())}
         >
           保存
         </button>
@@ -409,7 +425,7 @@ export function Options() {
         <h2>データ送信への同意</h2>
         <p>{consented ? "同意済みです。" : "未同意です。次回の実行時に確認します。"}</p>
         {consented && (
-          <button type="button" disabled={loading || saving} onClick={() => void withdrawConsent()}>
+          <button type="button" disabled={busy} onClick={() => void withdrawConsent()}>
             同意を取り消す
           </button>
         )}
