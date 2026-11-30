@@ -19,7 +19,7 @@ export interface MessageSenderLike {
   frameId?: number;
 }
 
-// streamId は、サービスワーカーが作る短い文字列（<tabId>-<時刻>-<乱数>）。異常に長いものは受け付けない。
+// streamId は、サービスワーカーが作る短い文字列（<tabId>-<UUID>。jobs.ts の createStreamId）。異常に長いものは受け付けない。
 const MAX_STREAM_ID_CHARS = 200;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
