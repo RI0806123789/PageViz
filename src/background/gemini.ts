@@ -168,22 +168,28 @@ export type ArtifactResult =
       html: string;
     };
 
+// UTF-8 で 1 文字が取りうる最大のバイト数
+const MAX_UTF8_BYTES_PER_CHAR = 4;
+
 // 応答（SSE、または、全体を 1 つの JSON にしたもの）を、チャンクごとに handle へ渡す。
 // データが届くたびに onData を呼ぶ（待ち時間の張り替えに使う）。
 async function forEachChunk(
   response: Response,
   handle: (chunk: GeminiResponseBody) => Promise<void>,
-  onData: () => void,
+  onData: (headersOnly?: boolean) => void,
   limits: ResponseLimits,
 ): Promise<void> {
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("text/event-stream")) {
     // SSE ではない応答。全体を JSON として読む（配列なら、チャンクの並び）。読み終わるまでは、途切れの待ちで見張る。
     // 通信中断・タイムアウトの例外は握りつぶさずそのまま呼び出し元へ伝え、不正 JSON は API_ERROR に分類する。
-    // 申告された大きさが、上限を超えるときは、読み込まない（通信量は、文字数の目安として、そのまま比べる）。
+    // 申告された大きさが、上限を超えるときは、読み込まない。Content-Length は UTF-8 のバイト数で、
+    // 上限は文字数。日本語は 1 文字が最大 4 バイトなので、文字数の上限の 4 倍で比べる（超えても、読んだ後に文字数で確かめる）。
     const declared = Number(response.headers.get("content-length"));
-    if (Number.isFinite(declared) && declared > limits.responseChars) throw new ResponseTooLargeError();
-    onData();
+    if (Number.isFinite(declared) && declared > limits.responseChars * MAX_UTF8_BYTES_PER_CHAR) {
+      throw new ResponseTooLargeError();
+    }
+    onData(true); // 全体を生成し終えてから返る応答なので、ここからは途切れの待ちで見張る
     const rawText = await response.text();
     if (rawText.length > limits.responseChars) throw new ResponseTooLargeError();
     let parsed: unknown;
@@ -280,9 +286,17 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
   const guard = createFetchGuard<TimeoutKind>(signal);
   guard.setTimer("total", limits.totalMs);
   guard.setTimer("first", limits.firstResponseMs);
-  const onData = (): void => {
+  // 「最初の応答」の待ちは、最初の本文（thought でない text）が届いたときに、途切れの待ちへ張り替える。
+  // 思考パートや SSE のコメント行だけが届いている間は、まだ本文の前なので、張り替えない
+  // （モデルが考える 30〜60 秒の間に、誤って途切れの待ち（短い）で打ち切らないため）。本文が届いた後は、どんなデータでも張り替える。
+  let bodyStarted = false;
+  const armIdle = (): void => {
     guard.clearTimer("first");
     guard.setTimer("idle", limits.idleMs);
+  };
+  const onData = (wholeResponse = false): void => {
+    if (wholeResponse) bodyStarted = true;
+    if (bodyStarted) armIdle();
   };
 
   const splitter = onUnit ? new SectionSplitter() : null;
@@ -325,6 +339,10 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
       }
       const delta = extractCandidateText(candidate?.content?.parts);
       if (!delta) return;
+      if (!bodyStarted) {
+        bodyStarted = true;
+        armIdle();
+      }
       received += delta.length;
       if (received > sizeLimits.responseChars) throw new ResponseTooLargeError();
       if (!splitter || splitter.emitted === 0) text += delta;
@@ -341,7 +359,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     }, onData, sizeLimits);
 
     checkAbnormalFinishReason(finishReason);
-    if (received > 0 && finishReason !== "STOP" && finishReason !== "MAX_TOKENS") {
+    if (received > 0 && !(finishReason && (NORMAL_FINISH_REASONS.has(finishReason) || finishReason === "MAX_TOKENS"))) {
       throw new GeminiError("API_ERROR", "Gemini の応答が途中で途切れました。ネットワークを確認してください。");
     }
     const truncated = finishReason === "MAX_TOKENS";

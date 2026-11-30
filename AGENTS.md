@@ -104,7 +104,7 @@ lint は **oxlint**（`.oxlintrc.json`、`npm run lint` は `oxlint --type-aware
 
 メッセージ型は `src/shared/messages.ts` が唯一の定義。設定画面（`src/options`）はサービスワーカーを介さず、`src/shared/storage.ts` で直接 `storage.local` を読み書きする。
 
-**処理状態**はタブごとに `chrome.storage.session`（キー `job:<tabId>`）に置く。ポップアップは `storage.onChanged` で購読するので、閉じて開き直しても追従する。サービスワーカーはタブのクローズ・ページ遷移（`status: "loading"` および同一ページ内ハッシュを除く SPA の URL 変化）で状態を捨て、SPA 遷移時は残っているオーバーレイも取り除く。`NO_CONSENT` / `NO_API_KEY` は状態として残さず（前回のエラーも消して）、応答でだけ返す。
+**処理状態**はタブごとに `chrome.storage.session`（キー `job:<tabId>`）に置く。ポップアップは `storage.onChanged` で購読するので、閉じて開き直しても追従する。サービスワーカーはタブのクローズ・ページ遷移（`status: "loading"` および、同一ページ内ハッシュ・同じ URL への `pushState`/`replaceState` を除く SPA の URL 変化）で状態を捨て、SPA 遷移時は残っているオーバーレイも取り除く。表示したページの URL（`#` 以前）は `jobUrl:<tabId>` にも保存し、サービスワーカー再起動後（メモリの `tabUrls` が失われた後）の `#hash` 移動を見分ける（状態が `done` のときだけ参照）。`NO_CONSENT` / `NO_API_KEY` は状態として残さず（前回のエラーも消して）、応答でだけ返す。
 
 **「中止」**（生成中の画面のボタン → `CANCEL` → `jobs.ts` の `cancelJob`）: Gemini への通信を**実際に打ち切り**（`AbortController`）、状態を「待機」に戻す。元のページには何もしない。エラーではなく正常な中断として扱う（`JobCancelledError`、`src/background/cancel.ts`）。守ること:
 - 実行中の処理は、タブごとにメモリ上の `runningJobs`（`cancelled` の旗・`AbortController`・世代番号・`streamId`）で持つ。`startJob` は、非同期の処理に入る**前**に登録する（準備の途中で中止されても効くように）。サービスワーカーが再起動して失われても、そのとき処理自体も止まっているので問題ない。
@@ -119,7 +119,7 @@ lint は **oxlint**（`.oxlintrc.json`、`npm run lint` は `oxlint --type-aware
 **生成中の円形プログレスバー**: `loading` 状態は `stage`（`prepare` → `extract` → `generate` → `render`）と、`startedAt`（全体の開始）・`stageStartedAt`（段階の開始）を持つ。`startJob` が段階に入るたびに `storage.session` を更新し、ポップアップ（`GenerationProgress.tsx`）が購読して表示する。進み具合の計算は `src/popup/progress.ts` の `estimateProgress`。Gemini の生成には進捗を返す仕組みがなく所要時間も分からないため、**段階は実際の状態に基づき、各段階の中は時間に応じた「目安」で動かす**。守ること:
 - 100% に到達させない（完了は `done` のときだけ）。指数関数は浮動小数点で 1 になるため、段階内の割合を `MAX_STAGE_FRACTION` で頭打ちにしている。
 - 中央は割合ではなく経過秒数を出す（偽の精密さを避ける）。画面に「進み具合は目安です」と明記している。
-- 止まって「処理中」のまま残った古い状態は、`STALE_JOB_MS` を過ぎたら無視して再実行できる（サービスワーカーが途中で止まった場合の保険）。
+- 止まって「処理中」のまま残った古い状態（孤立。サービスワーカー再起動後は、メモリ上の `runningJobs` に処理がないのに `storage.session` が `loading`）は、時間を待たず、再実行で新しく始められる（書きかけの表示がありうる段階 `generate`/`render` なら、先に `RESTORE` で取り除く）。「中止」も同じ段階の孤立状態なら `RESTORE` も送る。`chrome.tabs.onReplaced`（プリレンダー等でのタブの置き換え）は、消えた側のタブを `onRemoved` と同じに片付ける。
 
 **上書き表示の方式**: 元のページには手を加えず、全画面のオーバーレイ（closed Shadow DOM 内の iframe）を重ねる。解除はオーバーレイを外すだけなので、元の表示は必ず復元できる。AI が生成した HTML/JS は `viewer.html`（マニフェストの `sandbox.pages`）の中で実行する。この文書は不透明 origin で、拡張機能 API にも外部ネットワークにも届かない（sandbox CSP の `default-src 'none'`）。viewer は、生成物を書き込むとき、`<head>` の直後に**図解の部品集**（`src/viewer/kit.ts`。下の「図解の部品集」）を入れる。メッセージの型と解釈は `src/shared/messages.ts`。一括: `VIEWER_READY` → `VIEWER_RENDER`（`{ html, animate }`）→ `VIEWER_PLAY`。逐次: `VIEWER_READY` → `VIEWER_STREAM_START`（`{ html, animate }`）→ `VIEWER_STREAM_CHUNK` → `VIEWER_STREAM_END`（`{ html }`。打ち切りの情報は、viewer には送らない。下の「Top Layer と打ち切りの通知」）。塗り替えの終了で `VIEWER_PLAY`。
 
@@ -164,7 +164,7 @@ lint は **oxlint**（`.oxlintrc.json`、`npm run lint` は `oxlint --type-aware
 - **打ち切り（`MAX_TOKENS`）**: 単位を 1 つ以上届けていれば、届いた分まで表示し、書きかけの残り（途中の `<script>` を含む）は捨て、オーバーレイの Shadow DOM の通知（画面の下の帯。生成物の文書の中ではない）で「ここで打ち切られました」を示す（`done`）。単位が 0 なら、従来どおりエラー。
 - **受信の上限**（#22。`gemini.ts`・`constants.ts`）: 未完結のイベント（区切りの空行が届いていない部分）が `API_MAX_PENDING_CHARS`（100 万字）を超えたら `API_ERROR`（区切りが届かないまま大きなデータが続くと、毎回、全体を走査し直し、二乗の時間とメモリを使う）。本文の累計が `API_MAX_RESPONSE_CHARS`（100 万字）を超えたら、単位を届けていれば `MAX_TOKENS` と同じ「打ち切り」、なければ `API_ERROR`。SSE でない応答は、`content-length` が上限を超えるなら、読まずに中断する。単位を切り出した後は、本文の全文をためない（ためるのは、一括へのフォールバック用に、単位が 0 の間だけ）。上限は `generateArtifact` の `sizeLimits` で上書きできる（テスト用）。
 - **`streamId`** は、`<tabId>-<crypto.randomUUID()>`（`jobs.ts` の `createStreamId`。UUID の部分は、予測できない値。`RESTORE` や古い処理の送信の無視は、これが一致するかで決まる）。予期しない例外（`UNKNOWN`）のメッセージも、`redactSecrets` を通す（以前は、API 由来のエラーだけだった）。
-- **待ち時間**（`gemini.ts`・`constants.ts`）: 3 つに分ける。**最初の応答**（本文の最初のデータ）まで 60 秒（`API_FIRST_RESPONSE_TIMEOUT_MS`。モデルが考える時間を含む）→ データが届くたびに、**途切れ**の待ち 30 秒（`API_IDLE_TIMEOUT_MS`）に張り替える。**全体の上限** 180 秒（`API_TOTAL_TIMEOUT_MS`）。届き続けている間は、全体の上限まで打ち切らない。全体の上限に達したとき、単位を 1 つ以上届けていれば、`MAX_TOKENS` と同じく「打ち切り」として、届いた分まで表示する。途切れ（通信が止まった）は、従来どおり失敗（元のページに戻してエラー）。エラーの文言は、3 つのどれかが分かるようにする。`STALE_JOB_MS` は、全体の上限 + 60 秒。
+- **待ち時間**（`gemini.ts`・`constants.ts`）: 3 つに分ける。**最初の応答**（本文の最初のデータ）まで 60 秒（`API_FIRST_RESPONSE_TIMEOUT_MS`。モデルが考える時間を含む）→ **最初の本文**（`thought` でない text）が届いたら、**途切れ**の待ち 30 秒（`API_IDLE_TIMEOUT_MS`）に張り替える（思考パートや SSE のコメント行だけの間は張り替えない。本文が届いた後は、データが届くたびに張り替える）。**全体の上限** 180 秒（`API_TOTAL_TIMEOUT_MS`）。届き続けている間は、全体の上限まで打ち切らない。全体の上限に達したとき、単位を 1 つ以上届けていれば、`MAX_TOKENS` と同じく「打ち切り」として、届いた分まで表示する。途切れ（通信が止まった）は、従来どおり失敗（元のページに戻してエラー）。エラーの文言は、3 つのどれかが分かるようにする。`STALE_JOB_MS` は、全体の上限 + 60 秒（ポップアップが、古い「処理中」の表示を無視する目安）。
   - 経緯: 以前は、全体に 60 秒の待ちが 1 本だけだった。#16 で図表を増やして出力が長くなると、届き続けていても 60 秒で打ち切られ、描いていた図解まで消えた（RI が実機で「応答に時間がかかりすぎたため中断しました」を確認。2026-11-27）。出力の目安（約 3 万字。1〜1.5 万トークン程度）は、毎秒 150〜250 トークン程度の出力速度だと、書き出すだけで 1 分前後かかる（速度は推定で、未計測）。
   - `geminiStream.test.ts` の「待ち時間」が確かめる。張り替えを止めると 4 項目、全体の上限での打ち切りの扱いを外すと 1 項目が失敗することを確認してある。
   - **未検証**: 実際の Gemini で、最初の応答までの時間（思考の時間）と、生成全体の時間。サービスワーカーが、3 分近い通信の間も止まらないか（単位ごとの送信で、拡張機能の API を呼び続けるので、止まらない見込み）。

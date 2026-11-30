@@ -8,7 +8,6 @@
 import {
   BLOCKED_URL_PATTERNS,
   MIN_PAGE_CHARS,
-  STALE_JOB_MS,
   SUPPORTED_URL_PATTERN,
 } from "../shared/constants";
 import {
@@ -139,7 +138,7 @@ const latestJobs = new Map<number, RunningJob>();
 const revisions = new Map<number, number>();
 // 閉じられたタブの ID（閉じた後に遅れて完了した処理が storage.session に孤立キーを再生成しないため）
 const removedTabs = new Set<number>();
-// このサービスワーカー内で直前に打ち切られたタブ（cancelJob の削除完了前に再実行されたとき STALE_JOB_MS で空振りさせないため）
+// このサービスワーカー内で直前に打ち切られたタブ（cancelJob の削除完了前に再実行されたとき、残り状態への RESTORE を重ねないため）
 const abortedTabs = new Set<number>();
 // SPA 遷移で同一ページ内ハッシュ変化・リロード・別 URL 遷移を見分けるための直近の生 URL
 const tabUrls = new Map<number, string>();
@@ -169,6 +168,18 @@ function rememberRemovedTab(tabId: number): void {
 function stripHash(url: string): string {
   const index = url.indexOf("#");
   return index >= 0 ? url.slice(0, index) : url;
+}
+
+// 図解を表示したページの URL（# 以前）。サービスワーカーが止まって tabUrls（メモリ）が失われた後でも、
+// 「表示中のページと同じページ内の移動（#hash）か」を見分けるために、storage.session にも置く。
+// 状態が done のときだけ参照するので、古い値が残っていても害はない（次の done で上書きする）。
+const pageUrlKey = (tabId: number): string => `jobUrl:${tabId}`;
+
+async function loadPageUrl(tabId: number): Promise<string | undefined> {
+  const key = pageUrlKey(tabId);
+  const stored = await chrome.storage.session.get(key);
+  const value = stored[key];
+  return typeof value === "string" ? value : undefined;
 }
 
 function enqueueStateOp<T>(tabId: number, fn: () => Promise<T>): Promise<T> {
@@ -287,16 +298,29 @@ export function abortRunningJob(tabId: number): void {
  * 通信中でない段階（本文の抽出など）は打ち切れないので、実行中の処理が次の段階に進む前に止まる。
  */
 export async function cancelJob(tabId: number): Promise<JobState> {
+  // このサービスワーカーが実行中の処理を持たないのに、状態が「処理中」なら、止まった旧サービスワーカーの孤立状態。
+  // 逐次の表示の途中で止まっていると、書きかけの表示がページに残っているので、取り除く。
+  const hadRunning = runningJobs.has(tabId);
   const rev = interruptJob(tabId);
+  let orphanOverlay = false;
   await enqueueStateOp(tabId, async () => {
     if (removedTabs.has(tabId)) return;
     // 直後に新しい startJob が始まり、すでに段階を進めて状態を書いていたら上書きしない
     // （まだ段階に入っていない新しい処理の「待機」への巻き戻しは、前の処理の残り状態を消すために行う）。
     const active = runningJobs.get(tabId);
     if (revisions.get(tabId) !== rev && (!active || active.enteredStage)) return;
+    if (!hadRunning) orphanOverlay = mayHaveOverlay(await getJobState(tabId));
     await setJobState(tabId, idleState());
   });
+  if (orphanOverlay && revisions.get(tabId) === rev && !removedTabs.has(tabId)) {
+    await sendToTab(tabId, { type: "RESTORE", immediate: true }).catch(() => undefined);
+  }
   return idleState();
+}
+
+/** 重ねた表示がページに出ているかもしれない状態か（生成・表示の段階の「処理中」）。 */
+function mayHaveOverlay(state: JobState): boolean {
+  return state.status === "loading" && (state.stage === "generate" || state.stage === "render");
 }
 
 // ---------- 処理の本体 ----------
@@ -372,11 +396,13 @@ async function runJob(
   try {
     const current = await enqueueStateOp(tabId, () => getJobState(tabId));
     ensureActive();
-    // 処理中なら二重に始めない。ただし、サービスワーカーが途中で止まって「処理中」のまま
-    // 残った古い状態（タイムアウトを十分に過ぎたもの）や、直前に中止した処理の残り状態は、やり直しを妨げないよう無視する。
-    if (!wasAborted && current.status === "loading" && Date.now() - current.startedAt < STALE_JOB_MS) {
-      onInitialized(current);
-      return current;
+    // startJob が、このサービスワーカーで実行中の処理を弾いているので、ここで状態が「処理中」なら、
+    // サービスワーカーが途中で止まって残った孤立状態（生きている処理の状態ではない）。待たずに、新しく始める。
+    // 書きかけの表示がページに残っているかもしれないので、取り除く。直前に中止した処理の残り状態（wasAborted）は、
+    // 中止した処理自身が片付けるので、何もしない。
+    if (!wasAborted && mayHaveOverlay(current)) {
+      await sendToTab(tabId, { type: "RESTORE", immediate: true }).catch(() => undefined);
+      ensureActive();
     }
 
     const prerequisites = await checkPrerequisites(tabId, ensureActive);
@@ -425,6 +451,14 @@ async function runJob(
     ensureActive();
 
     const done: JobState = { status: "done" };
+    const pageUrl = tabUrls.get(tabId);
+    if (pageUrl !== undefined) {
+      // 表示したページの URL を、done より先に保存する（done が見えたとき、必ず URL もある）。
+      await enqueueStateOp(tabId, async () => {
+        if (!isCurrentJob(tabId, job)) return;
+        await chrome.storage.session.set({ [pageUrlKey(tabId)]: stripHash(pageUrl) });
+      });
+    }
     await writeState(done);
     return done;
   } catch (error) {
@@ -481,7 +515,10 @@ export async function handleOverlayClosed(tabId: number, streamId?: string): Pro
 export async function handleTabRemoved(tabId: number): Promise<void> {
   rememberRemovedTab(tabId);
   abortRunningJob(tabId);
-  await enqueueStateOp(tabId, () => setJobState(tabId, idleState()));
+  await enqueueStateOp(tabId, async () => {
+    await setJobState(tabId, idleState());
+    await chrome.storage.session.remove(pageUrlKey(tabId));
+  });
 }
 
 /** タブの読み込み開始または SPA 遷移（URL 変化）のとき。同一ページ内のハッシュ移動は除く。 */
@@ -497,6 +534,20 @@ export async function handleTabUpdated(
     // 同一ページ内のハッシュ移動なので状態もオーバーレイも維持する（Chromium はこのとき status: "loading" も付ける）。
     if (prevRaw !== undefined && prevRaw !== changeInfo.url && stripHash(prevRaw) === stripHash(changeInfo.url)) {
       return;
+    }
+
+    // 読み込みの開始ではない URL 変化（SPA ルーターの pushState / replaceState）で、# 以前が変わらないなら、
+    // 同じページのままなので、維持する（リロードは、status: "loading" の通知で扱う）。
+    if (changeInfo.status !== "loading") {
+      if (prevRaw !== undefined && stripHash(prevRaw) === stripHash(changeInfo.url)) return;
+      // サービスワーカーが止まって再起動した後は、prevRaw が分からない。保存しておいた表示中のページの URL と比べる。
+      if (prevRaw === undefined && !runningJobs.has(tabId)) {
+        const state = await enqueueStateOp(tabId, () => getJobState(tabId));
+        if (state.status === "done") {
+          const shown = await enqueueStateOp(tabId, () => loadPageUrl(tabId));
+          if (shown !== undefined && shown === stripHash(changeInfo.url)) return;
+        }
+      }
     }
 
     // サービスワーカー再起動後で prevRaw が未知かつ # を含む URL の場合は、実際に状態があるときだけリセットする。
