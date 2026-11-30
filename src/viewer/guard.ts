@@ -13,22 +13,32 @@
 // 止める処理が、効かなくなる（<a><form>…</form></a> の、フォームのクリック）。natives.ts の、保持した関数を使う。
 import { attributeOf, closestOf } from "./natives";
 
+export interface AnchorTarget {
+  /** href の # の後ろ（デコードしていない） */
+  raw: string;
+  /** デコードしたもの（不正な % があるときは、raw と同じ） */
+  decoded: string;
+}
+
 /**
- * クリックされた要素が、同一文書内のアンカーリンク（href="#..."）なら、そのフラグメント名（# を除きデコードしたもの）を返す。
- * href="#" は空文字 ""、アンカーリンクでなければ null。
+ * クリックされた要素が、同一文書内のアンカーリンク（href="#..."）なら、フラグメント（# を除いた、元の形とデコードした形）を返す。
+ * href="#" は、どちらも空文字。アンカーリンクでなければ null。
  */
-export function clickedAnchorId(target: EventTarget | null): string | null {
+export function clickedAnchor(target: EventTarget | null): AnchorTarget | null {
   if (!(target instanceof Element)) return null;
   const link = closestOf(target, "a[href], area[href]");
   const raw = link ? attributeOf(link, "href")?.trim() : null;
   if (!raw || !raw.startsWith("#")) return null;
   const fragment = raw.slice(1);
   try {
-    return decodeURIComponent(fragment);
+    return { raw: fragment, decoded: decodeURIComponent(fragment) };
   } catch {
-    return fragment;
+    return { raw: fragment, decoded: fragment };
   }
 }
+
+/** clickedAnchor のデコード後の名前だけ。href="#" は空文字、アンカーリンクでなければ null。 */
+export const clickedAnchorId = (target: EventTarget | null): string | null => clickedAnchor(target)?.decoded ?? null;
 
 /**
  * クリックされた要素から、押されたリンク（<a href>・<area href>。SVG の <a> を含む）の、絶対 URL を取り出す。

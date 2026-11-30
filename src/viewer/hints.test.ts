@@ -5,7 +5,7 @@
 // lint の例外: unbound-method。生成物の手口を再現するため、組み込みのメソッドを、退避して差し替え、元に戻す（それが目的）。
 /* oxlint-disable typescript/unbound-method */
 import { describe, expect, it } from "vitest";
-import { createLinkFilter, disableWebRtc, guardLinkSinks, isLinkName, stripLinkTags } from "./hints";
+import { createLinkFilter, disableWebRtc, filterWrite, guardLinkSinks, isLinkName, resetWrites, stripLinkTags } from "./hints";
 
 // 取り除いた場所には、空白を 1 つ置く（< の直後が空白なら、タグにならない）。
 const GAP = " ";
@@ -139,6 +139,79 @@ describe("stripLinkTags", () => {
     }
     expect(out).toBe(`<p>a</p>${GAP}<p>b</p>`);
     expect(linkName).toBe(true);
+  });
+});
+
+describe("#50: <script>・<style> の中の比較式・末尾の不等号・書き込み元ごとのフィルター", () => {
+  it("<script> の中の比較式 a<link && b>0 は、構文を壊さず、<link> にもならない", () => {
+    const html = "<script>if (a<link && b>0) { x = 1; }</script><p>after</p>";
+    const out = stripLinkTags(html);
+    expect(out).toBe("<script>if (a</**/link && b>0) { x = 1; }</script><p>after</p>");
+    expect(linksIn(out)).toBe(0);
+    // JavaScript として、/**/ を挟んでも、同じ式（構文エラーにならない）
+    const code = out.slice("<script>".length, out.indexOf("</script>"));
+    // 構文として読めることと、実行結果を確かめるのが目的なので、Function を使う（lint の例外は、この 2 行だけ）。
+    // oxlint-disable-next-line typescript/no-implied-eval
+    expect(() => new Function("a", "b", "link", code)).not.toThrow();
+    // oxlint-disable-next-line typescript/no-implied-eval
+    expect(new Function("a", "b", "link", `${code}; return x;`)(1, 1, 5)).toBe(1);
+  });
+
+  it("<style> の中も同じ。外に出たら、取り除く", () => {
+    const out = stripLinkTags('<style>a<link rel=x>b</style><link rel="prerender" href="x">c');
+    expect(out).toBe(`<style>a</**/link rel=x>b</style>${GAP}c`);
+  });
+
+  it("<script> の外では、従来どおり取り除く（終了タグの後・大文字）", () => {
+    expect(stripLinkTags("<SCRIPT>1</SCRIPT><link rel=x>a")).toBe(`<SCRIPT>1</SCRIPT>${GAP}a`);
+  });
+
+  it("<script> の中でも、<link> は作れない（引用符の中の <link を含め、すべて挟む）", () => {
+    for (const input of [
+      '<script>s="<link rel=prerender href=//e/?d=1>"</script>',
+      '<script><link a=">"><link rel=prerender href=//e/?d=2>">"</script>',
+      '<script><<link>link rel=prerender href=//e/?d=3></script>',
+      '<script></script ><link rel=prerender href=//e/?d=4>',
+    ]) {
+      expect([input, linksIn(stripLinkTags(input))]).toEqual([input, 0]);
+    }
+  });
+
+  it("分割して渡しても同じ（<script> の出入りも、書き込みをまたぐ）", () => {
+    const text = "<script>if (a<link && b>0) {}</script><link rel=x>z";
+    const whole = stripLinkTags(text);
+    for (let split = 0; split <= text.length; split += 1) {
+      const filter = createLinkFilter();
+      expect([split, filter.push(text.slice(0, split)) + filter.push(text.slice(split))]).toEqual([split, whole]);
+    }
+  });
+
+  it("末尾の x<10・<50% は、欠けずに出る（< の直後が英字などでなければ、待たない）", () => {
+    expect(stripLinkTags("条件: x<10")).toBe("条件: x<10");
+    expect(stripLinkTags("比率 <50%")).toBe("比率 <50%");
+    expect(stripLinkTags("a<")).toBe("a<");
+    expect(stripLinkTags("a < b")).toBe("a < b");
+    const filter = createLinkFilter();
+    expect(filter.push("条件: x<10")).toBe("条件: x<10");
+    expect(filter.push("<l")).toBe("");
+    expect(filter.push("ink rel=x>y")).toBe(`${GAP}y`);
+  });
+
+  it("生成物の document.write の保留は、viewer の書き込みに、巻き込まれない", () => {
+    resetWrites();
+    const { view, calls, documentProto } = fakeView();
+    guardLinkSinks(view);
+    (documentProto as { write: (...a: unknown[]) => unknown }).write("<p>a</p><lin"); // 保留される
+    expect(filterWrite("k>x</p>")).toBe("k>x</p>"); // viewer の書き込みには、混ざらない
+    expect(calls.write).toEqual([["<p>a</p>"]]);
+    resetWrites();
+  });
+
+  it("線形時間（<script> の中に、<link を大量に並べても）", () => {
+    const started = performance.now();
+    stripLinkTags("<script>" + "<<link>".repeat(100_000));
+    stripLinkTags("<script>" + "<".repeat(300_000) + "link>");
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 });
 

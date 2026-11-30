@@ -104,6 +104,13 @@ describe("SVG の図", () => {
     return el;
   }
   const style = (values: Record<string, string>): CSSStyleDeclaration => values as unknown as CSSStyleDeclaration;
+  // 図自身（<svg>）の計算済みスタイル: 表示され、背景も枠線もない
+  const PLAIN_SVG = {
+    display: "inline",
+    backgroundImage: "none",
+    backgroundColor: "rgba(0, 0, 0, 0)",
+    getPropertyValue: (name: string) => (name.endsWith("-style") ? "none" : "0px"),
+  } as unknown as CSSStyleDeclaration;
 
   it("幅と下端がそろい、高さが違う 3 本以上の rect は、下から伸びる棒になる。text は現れる", () => {
     const svg = document.createElementNS(SVG_NS, "svg");
@@ -117,6 +124,19 @@ describe("SVG の図", () => {
     collectChildren(document.body, context);
 
     expect(kinds(units[0])).toEqual(["grow-y", "grow-y", "grow-y", "pop"]);
+  });
+
+  it("表示されない図（display:none）は、対象にしない。背景・枠線のある図は、図自身が先頭に入る（#50）", () => {
+    document.body.innerHTML = '<svg id="hidden" style="display:none"><text>x</text></svg>'
+      + '<svg id="boxed" style="background-color: rgb(238, 238, 238)"><text>y</text></svg>'
+      + '<svg id="plain"><text>z</text></svg>';
+    const { context, units } = createContext();
+
+    collectChildren(document.body, context);
+
+    expect(units.map((u) => u.root.id)).toEqual(["boxed", "plain"]);
+    expect(units[0]!.steps.map((s) => s.el.localName)).toEqual(["svg", "text"]);
+    expect(units[1]!.steps.map((s) => s.el.localName)).toEqual(["text"]);
   });
 
   it("同じ大きさの rect が並ぶだけ（フローチャートの箱）は、棒にしない", () => {
@@ -139,7 +159,9 @@ describe("SVG の図", () => {
     svg.append(line, filled);
     document.body.append(svg);
     const { context, units } = createContext((el) =>
-      el === line
+      el.localName === "svg"
+        ? PLAIN_SVG
+        : el === line
         ? style({ stroke: "rgb(0, 0, 0)", strokeWidth: "2px", fill: "none" })
         : style({ stroke: "rgb(0, 0, 0)", strokeWidth: "2px", fill: "rgb(10, 10, 10)" }),
     );
@@ -182,7 +204,9 @@ describe("SVG の図", () => {
     document.body.append(svg);
 
     const { context, units } = createContext((el) =>
-      el === donutArc || el === dashedArrow || el === pathLenArc
+      el.localName === "svg"
+        ? PLAIN_SVG
+        : el === donutArc || el === dashedArrow || el === pathLenArc
         ? style({ stroke: "rgb(0, 0, 0)", strokeWidth: "12px", fill: "none", strokeDasharray: "6 4", strokeDashoffset: "0px" })
         : style({ stroke: "none", strokeWidth: "0px", fill: "none" }),
     );
