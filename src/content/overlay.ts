@@ -20,9 +20,14 @@ import {
   isViewerReady,
   parseViewerOpenLink,
 } from "../shared/messages";
+import { addListener, createElementIn, docRoot, isConnectedNode, parentElementOf } from "./dom";
 import { promotionDelay } from "./promotion";
 
 const HOST_ID = "pageviz-root";
+// ホストの inline style。ページの CSS で、隠したり、大きさを 0 にしたりできないよう、すべて !important にする
+// （UA の popover の既定の width: fit-content で、幅・高さが 0 になるので、all: initial も要る）。
+const HOST_STYLE =
+  "all: initial !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; display: block !important; visibility: visible !important; opacity: 1 !important; pointer-events: auto !important;";
 const VIEWER_READY_TIMEOUT_MS = 5_000;
 
 // 切り替えのアニメーション。
@@ -62,6 +67,12 @@ interface OverlayState {
   streamId?: string;
   /** 逐次の表示を、終わりまで受け取った */
   streamEnded: boolean;
+  /** ホストが持つべき属性（id・style・popover）。ページが書き換えたら、これに戻す（guardHost。#46） */
+  hostAttributes: Map<string, string>;
+  /** 表示が取り除かれたことを、サービスワーカーへ伝える（利用者の解除・ページによる取り外し） */
+  notifyClosed: (streamId?: string) => void;
+  /** すぐに Top Layer へ載せ直す（keepOnTopLayer が設定する。上限の範囲で） */
+  promoteNow?: () => void;
 }
 
 let overlay: OverlayState | null = null;
@@ -93,7 +104,9 @@ function readDocumentOverflow(docStyle: CSSStyleDeclaration): PreviousOverflow {
 }
 
 function restoreDocumentOverflow(state: OverlayState): void {
-  const docStyle = document.documentElement.style;
+  const root = docRoot(document);
+  if (!root) return;
+  const docStyle = root.style;
   docStyle.removeProperty("overflow");
   const { x, y } = state.previousOverflow;
   if (x.value) docStyle.setProperty("overflow-x", x.value, x.priority);
@@ -323,7 +336,7 @@ function applyShadowStyle(shadow: ShadowRoot): void {
       // フォールバックへ進む
     }
   }
-  const style = document.createElement("style");
+  const style = createElementIn(document, "style");
   style.textContent = SHADOW_STYLE;
   shadow.append(style);
 }
@@ -398,12 +411,20 @@ function keepOnTopLayer(state: OverlayState): void {
     }
     // hide と show を、同じ処理の中で続けて行う。間に描画が挟まらないので、ホストの中のフォーカス（閉じるボタン・
     // 結果の iframe）は、外れない（実 Chromium で確かめた。e2e/security.mjs の E8）。
+    // hide と show の失敗は、分けて扱う（#46）。以前は同じ try の中で、ページが host.hidePopover() で先に閉じると、
+    // こちらの hidePopover() が毎回 InvalidStateError を投げ、showPopover() に届かず、二度と載せ直せなかった。
+    const { host } = state;
     try {
-      state.host.hidePopover();
-      state.host.showPopover();
+      if (host.matches(":popover-open")) host.hidePopover();
+    } catch {
+      // すでに閉じている・popover でなくなった。show へ進む
+    }
+    try {
+      if (host.popover !== "manual") host.popover = "manual"; // ページが popover 属性を外していても、載せられるように
+      host.showPopover();
       state.promotionTimes.push(performance.now());
     } catch {
-      // 載せ直せない。そのままにする
+      // 載せ直せない（文書から外された、など。guardHost が扱う）。そのままにする
     }
   };
   function schedule(delay = 0): void {
@@ -446,14 +467,116 @@ function keepOnTopLayer(state: OverlayState): void {
   // 2. ページの Top Layer の切り替え（速く反応するための経路。ページが止めても、1 が働く）
   const isTopLayerElement = (target: EventTarget | null): boolean =>
     target instanceof Element && target !== state.host && target.matches("[popover], dialog");
-  document.addEventListener("toggle", (event) => isTopLayerElement(event.target) && schedule(), { capture: true, signal });
-  document.addEventListener("fullscreenchange", () => schedule(), { capture: true, signal });
+  addListener(document, "toggle", (event) => isTopLayerElement(event.target) && schedule(), { capture: true, signal });
+  addListener(document, "fullscreenchange", () => schedule(), { capture: true, signal });
+  // ページが、ホスト自身を hidePopover() で閉じた（#46）。自分の載せ直し（hide → show）では、閉じたままにならないので、
+  // 閉じているときだけ反応する（載せ直しの繰り返しにならない）。
+  addListener(
+    state.host,
+    "toggle",
+    () => {
+      if (!state.host.matches(":popover-open")) schedule();
+    },
+    { signal },
+  );
   // <dialog> は、showModal() で、open 属性が付く。
-  const observer = new MutationObserver((records) => {
-    if (records.some((record) => record.target instanceof HTMLDialogElement)) schedule();
-  });
-  observer.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["open"] });
-  signal.addEventListener("abort", () => observer.disconnect(), { once: true });
+  const root = docRoot(document);
+  if (root) {
+    const observer = new MutationObserver((records) => {
+      if (records.some((record) => record.target instanceof HTMLDialogElement)) schedule();
+    });
+    observer.observe(root, { subtree: true, attributes: true, attributeFilter: ["open"] });
+    signal.addEventListener("abort", () => observer.disconnect(), { once: true });
+  }
+  state.promoteNow = schedule;
+}
+
+// ---------- ホストの改変への備え（#46） ----------
+// ホスト（<div id="pageviz-root">）は、ページの Light DOM にあるので、ページのスクリプトから触れる:
+//   host.removeAttribute("popover")・host.style.setProperty("display", "none", "important")・host.inert = true・
+//   host.hidden = true・class の追加 … 結果を隠す・操作できなくする（閉じるボタンも押せない）
+//   host.remove()・別の要素への移動                                       … 結果を取り除く
+// どれも、以前は見張っておらず、OVERLAY_CLOSED も送られないので、ポップアップは「図解を表示しています。」のまま、
+// 画面だけを、ページの偽の画面に差し替えられた。
+// 属性の変更は、元に戻し（popover は載せ直す）、文書からの取り外し・移動は、表示を終わりにして、OVERLAY_CLOSED を送る。
+// 取り外された iframe は、読み込み直しになり、結果を失うので、元に戻せない（状態を正直にするほうを選ぶ）。
+//
+// 限界: ページが <html> に inert を付けると、ホストも操作できなくなる（inert は、Top Layer の要素にも、祖先から及ぶ）。
+// 元のページの要素は書き換えない方針なので、これは、戻さない。
+
+function restoreHostAttributes(state: OverlayState): boolean {
+  const { host, hostAttributes } = state;
+  let changed = false;
+  for (const name of host.getAttributeNames()) {
+    if (!hostAttributes.has(name)) {
+      host.removeAttribute(name);
+      changed = true;
+    }
+  }
+  for (const [name, value] of hostAttributes) {
+    if (host.getAttribute(name) !== value) {
+      host.setAttribute(name, value);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function guardHost(state: OverlayState): void {
+  const { signal } = state.abortViewer;
+  const active = (): boolean => overlay === state && state.phase !== "closing" && !signal.aborted;
+
+  // 結果を失った。表示を終わりにして、伝える（ポップアップが「表示しています」のまま残らないように）。
+  const close = (): void => {
+    if (!active()) return;
+    removeOverlay(state);
+    if (!state.closedNotified) {
+      state.closedNotified = true;
+      state.notifyClosed(state.streamId);
+    }
+  };
+
+  const check = (): void => {
+    if (!active()) return;
+    const root = docRoot(document);
+    if (!isConnectedNode(state.host) || root === null || parentElementOf(state.host) !== root) {
+      close(); // 取り外された・別の要素へ移された
+      return;
+    }
+    // 属性を戻すと、popover 属性を外されていた場合は閉じているので、載せ直す。
+    if (restoreHostAttributes(state) && state.inTopLayer && !state.host.matches(":popover-open")) {
+      state.promoteNow?.();
+    }
+  };
+
+  // 同じ場所へ付け直された（root.append(host) など）と、取り外しの記録と付け直しの記録が、まとめて届き、上の判定では
+  // 気づけない。そのとき iframe は読み込み直しになる（結果が消え、白い画面になる）ので、2 回目の load で気づく。
+  let frameLoads = 0;
+  addListener(
+    state.frame,
+    "load",
+    () => {
+      frameLoads += 1;
+      if (frameLoads > 1) close();
+    },
+    { signal },
+  );
+
+  const attributes = new MutationObserver(check);
+  attributes.observe(state.host, { attributes: true });
+  // 取り外し: ホストの親（<html>）の子の変化と、文書の子の変化（<html> ごと差し替え）を見る。
+  const placement = new MutationObserver(check);
+  placement.observe(document, { childList: true });
+  const root = parentElementOf(state.host);
+  if (root) placement.observe(root, { childList: true });
+  signal.addEventListener(
+    "abort",
+    () => {
+      attributes.disconnect();
+      placement.disconnect();
+    },
+    { once: true },
+  );
 }
 
 // 打ち切りの通知を出す（オーバーレイの Shadow DOM の中）。
@@ -541,10 +664,13 @@ async function mountOverlay(
 ): Promise<OverlayState> {
   hideOverlay(); // 前のオーバーレイがあれば、演出なしで即座に取り除く
 
-  const host = document.createElement("div");
+  // 文書の組み込みは、ページが名前つきの要素で覆い隠せる（<img name="createElement">・<form name="documentElement">。
+  // #46）。./dom の関数で、プロトタイプのものを使う。
+  const root = docRoot(document);
+  if (!root) throw new Error("ページに表示先の要素がありません。");
+  const host = createElementIn(document, "div");
   host.id = HOST_ID;
-  host.style.cssText =
-    "all: initial !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; display: block !important; visibility: visible !important; opacity: 1 !important; pointer-events: auto !important;";
+  host.style.cssText = HOST_STYLE;
   const shadow = host.attachShadow({ mode: "closed" });
   applyShadowStyle(shadow);
 
@@ -554,7 +680,7 @@ async function mountOverlay(
   // 移動先も、同じ制限を受ける。referrerPolicy: ページの URL を、送らない。
   const token = createToken();
   const abortViewer = new AbortController();
-  const frame = document.createElement("iframe");
+  const frame = createElementIn(document, "iframe");
   frame.className = "frame";
   frame.setAttribute("sandbox", "allow-scripts");
   frame.referrerPolicy = "no-referrer";
@@ -562,23 +688,23 @@ async function mountOverlay(
   frame.src = `${chrome.runtime.getURL("shell.html")}#${token}`;
   const connection = connectViewer(frame, token, abortViewer.signal);
 
-  const brush = document.createElement("div");
+  const brush = createElementIn(document, "div");
   brush.className = "brush";
 
-  const closeButton = document.createElement("button");
+  const closeButton = createElementIn(document, "button");
   closeButton.className = "close";
   closeButton.type = "button";
   closeButton.dataset.loading = "true";
   closeButton.textContent = "元の表示に戻す";
 
   // 打ち切りの通知（最初は隠す）。結果が打ち切られたときだけ、出す。
-  const notice = document.createElement("div");
+  const notice = createElementIn(document, "div");
   notice.className = "notice";
   notice.setAttribute("role", "status");
   notice.hidden = true;
-  const noticeText = document.createElement("span");
+  const noticeText = createElementIn(document, "span");
   noticeText.textContent = TRUNCATED_NOTICE_TEXT;
-  const noticeClose = document.createElement("button");
+  const noticeClose = createElementIn(document, "button");
   noticeClose.className = "notice-close";
   noticeClose.type = "button";
   noticeClose.setAttribute("aria-label", "通知を閉じる");
@@ -589,15 +715,15 @@ async function mountOverlay(
   notice.append(noticeText, noticeClose);
 
   // 覆われていないかの見張り（keepOnTopLayer。最前面に置く）
-  const sentinel = document.createElement("div");
+  const sentinel = createElementIn(document, "div");
   sentinel.className = "sentinel";
 
   // Top Layer に載せるため、popover にしておく（ページに追加した後に、showPopover する）。非対応なら、何もしない。
   if (supportsPopover(host)) host.popover = "manual";
 
-  const docStyle = document.documentElement.style;
+  const docStyle = root.style;
   const previousOverflow = readDocumentOverflow(docStyle);
-  document.documentElement.append(host);
+  root.append(host);
   docStyle.setProperty("overflow", "hidden", "important");
 
   const state: OverlayState = {
@@ -618,6 +744,8 @@ async function mountOverlay(
     closedNotified: false,
     streamId,
     streamEnded: false,
+    hostAttributes: new Map(host.getAttributeNames().map((name) => [name, host.getAttribute(name) ?? ""])),
+    notifyClosed: onClosedByUser,
   };
 
   closeButton.addEventListener("click", () => {
@@ -626,12 +754,13 @@ async function mountOverlay(
     if (state.closedNotified) return;
     state.closedNotified = true;
     hideOverlay(true);
-    onClosedByUser(state.streamId);
+    state.notifyClosed(state.streamId);
   });
 
   shadow.append(frame, brush, notice, closeButton, sentinel);
   overlay = state;
   if (state.inTopLayer) keepOnTopLayer(state);
+  guardHost(state);
 
   try {
     await connection.ready;
