@@ -78,6 +78,13 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
       { name: "models/gemini-2.5-flash-preview-tts", displayName: "TTS", supportedGenerationMethods: ["generateContent"] },
     ],
   };
+  // 一覧の中身が違うキー（#3。認証の直後の「保存」の検査に使う）
+  const without = (...ids) => ({ models: MODEL_LIST.models.filter((m) => !ids.includes(m.name.replace(/^models\//, ""))) });
+  const OTHER_LISTS = {
+    "no-latest-key": without("gemini-flash-latest"), // 既定のモデル（gemini-flash-latest）がない
+    "no-lite-key": without("gemini-3.1-flash-lite"), // gemini-3.1-flash-lite がない
+    "empty-key": without("gemini-flash-latest", "gemini-3.5-flash", "gemini-3.1-flash-lite"), // 図解に使えるモデルがない
+  };
   const CORS = { "access-control-allow-origin": "*" };
   let listCalls = 0;
   let keyLeakedInUrl = false;
@@ -86,8 +93,9 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
     const request = route.request();
     const key = request.headers()["x-goog-api-key"];
     if (key && request.url().includes(key)) keyLeakedInUrl = true;
-    if (key === "good-key") {
-      return route.fulfill({ status: 200, contentType: "application/json", headers: CORS, body: JSON.stringify(MODEL_LIST) });
+    const list = key === "good-key" ? MODEL_LIST : key && Object.hasOwn(OTHER_LISTS, key) ? OTHER_LISTS[key] : null;
+    if (list) {
+      return route.fulfill({ status: 200, contentType: "application/json", headers: CORS, body: JSON.stringify(list) });
     }
     const invalid = { error: { code: 400, message: "API key not valid. Please pass a valid API key.", status: "INVALID_ARGUMENT", details: [{ reason: "API_KEY_INVALID" }] } };
     return route.fulfill({ status: 400, contentType: "application/json", headers: CORS, body: JSON.stringify(invalid) });
@@ -175,6 +183,70 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
   ok("無効なキーで保存: 保存済みのキーを壊さない", afterBad.apiKey === "good-key");
   ok("無効なキーで保存: モデルも保存しない", afterBad.settings?.model === "gemini-3.5-flash");
   await keyInput.fill("");
+
+  // ---- 新しいキーを入れて、すぐ「保存」: 認証で得た一覧で判断する（#3）----
+  // 以前の save() は、認証で一覧を取り直した後も、押した時点の描画の値（新規インストールなら、一覧なし・既定の
+  // モデル）で判断し、一覧にないモデル名を保存したり、認証の警告を「保存しました。」で上書きしたりした。
+  const saveButton = options.getByRole("button", { name: "保存", exact: true });
+  const noticeText = () => options.locator(".notice").innerText().catch(() => "");
+  // ストレージを置き換えて、設定画面を開き直す（キーがあれば、一覧の取得が終わるまで待つ）。同意は残す。
+  const reopenWith = async (storage) => {
+    await sw.evaluate(async (s) => {
+      await chrome.storage.local.remove(["apiKey", "settings"]);
+      if (s) await chrome.storage.local.set(s);
+    }, storage);
+    await options.reload();
+    await saveButton.waitFor();
+    if (storage?.apiKey) await options.getByText("使えるモデルは").waitFor();
+  };
+  // 認証が終わる（認証できたキーが保存される）まで待つ。
+  const waitForStoredKey = async (key) => {
+    for (let i = 0; i < 200; i += 1) {
+      if ((await stored()).apiKey === key) return;
+      await options.waitForTimeout(25);
+    }
+    throw new Error(`認証が終わらない（${key}）`);
+  };
+  // 「保存しました。」が出るか（出ないことを確かめるときは、短く待つ）。
+  const savedShownWithin = (ms) => options.getByText("保存しました。").waitFor({ timeout: ms }).then(() => true, () => false);
+
+  // 1. 新規インストールで、既定のモデル（gemini-flash-latest）がない一覧のキー
+  await reopenWith(null);
+  await keyInput.fill("no-latest-key");
+  await saveButton.click();
+  await options.getByText("保存しました。").waitFor();
+  const first = (await stored()).settings?.model;
+  ok("認証の直後の保存（#3）: 既定のモデルがない一覧なら、一覧から選んだモデルを保存する", first === "gemini-3.5-flash", `保存=${first}`);
+  ok("認証の直後の保存（#3）: 画面の選択も、保存したモデルと同じ", (await modelSelect.inputValue()) === "gemini-3.5-flash");
+
+  // 2. 新規インストールで、図解に使えるモデルが 0 個のキー
+  await reopenWith(null);
+  await keyInput.fill("empty-key");
+  await saveButton.click();
+  await waitForStoredKey("empty-key");
+  const shownEmpty = await savedShownWithin(1000);
+  const second = (await stored()).settings?.model;
+  ok("認証の直後の保存（#3）: 使えるモデルが 0 個なら、モデルを保存しない", second === undefined, `保存=${second}`);
+  ok("認証の直後の保存（#3）: 0 個なら、「保存しました。」ではなく、保存できない理由を出す", !shownEmpty && (await noticeText()).includes("保存できません"), await noticeText());
+
+  // 3. 保存済みのモデル（gemini-3.1-flash-lite）が、新しいキーの一覧にない
+  await reopenWith({ apiKey: "good-key", settings: { model: "gemini-3.1-flash-lite" } });
+  await keyInput.fill("no-lite-key");
+  await saveButton.click();
+  await waitForStoredKey("no-lite-key");
+  const shownMissing = await savedShownWithin(1000);
+  ok("認証の直後の保存（#3）: 保存済みのモデルが一覧になければ、「保存しました。」で警告を消さない", !shownMissing && (await options.locator(".notice.warn").isVisible()), await noticeText());
+  ok("認証の直後の保存（#3）: 一覧にないモデルは、勝手に差し替えない", (await stored()).settings?.model === "gemini-3.1-flash-lite" && (await modelSelect.inputValue()) === "gemini-3.1-flash-lite");
+  await saveButton.click();
+  const shownAgain = await savedShownWithin(1000);
+  ok("一覧にないモデル: 選び直さずに、もう一度「保存」を押しても、保存しない", !shownAgain && (await noticeText()).includes("保存できません"), await noticeText());
+  await modelSelect.selectOption("gemini-3.5-flash");
+  await saveButton.click();
+  await options.getByText("保存しました。").waitFor();
+  ok("一覧にないモデル: 一覧から選び直すと、保存できる", (await stored()).settings?.model === "gemini-3.5-flash");
+
+  // 後の検査のために、この節の前の状態（good-key・gemini-3.5-flash）に戻す
+  await reopenWith({ apiKey: "good-key", settings: { model: "gemini-3.5-flash" } });
 
   await options.getByRole("button", { name: "保存済みの API キーを削除" }).click();
   await options.getByText("API キーを削除しました。").waitFor();

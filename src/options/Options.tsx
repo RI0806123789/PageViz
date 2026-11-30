@@ -17,6 +17,12 @@ interface Notice {
   text: string;
 }
 
+/** 一覧の取得の結果。取得した一覧と、それに合わせて選んだモデル（使えるモデルがなければ、保存済みのもの、または空）。 */
+interface ModelListResult {
+  list: ModelInfo[];
+  selected: string;
+}
+
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
 }
@@ -91,7 +97,12 @@ export function Options() {
   }, []);
 
   const fetchModelsForKey = useCallback(
-    async (key: string, saved: string | null, authenticated: boolean, typedToPersist?: string): Promise<boolean> => {
+    async (
+      key: string,
+      saved: string | null,
+      authenticated: boolean,
+      typedToPersist?: string,
+    ): Promise<ModelListResult | null> => {
       cancelPendingRequest();
       const reqId = ++requestIdRef.current;
       const controller = new AbortController();
@@ -101,21 +112,20 @@ export function Options() {
 
       try {
         const list = await listModels(key, { signal: controller.signal });
-        if (!mountedRef.current || requestIdRef.current !== reqId) return false;
+        if (!mountedRef.current || requestIdRef.current !== reqId) return null;
 
         if (typedToPersist) {
           knownApiKeyRef.current = typedToPersist;
           await setApiKey(typedToPersist);
-          if (!mountedRef.current || requestIdRef.current !== reqId) return false;
+          if (!mountedRef.current || requestIdRef.current !== reqId) return null;
           setApiKeyState(typedToPersist);
           setKeyInput("");
         }
-        applyModels(list, saved, authenticated);
-        return true;
+        return { list, selected: applyModels(list, saved, authenticated) };
       } catch (error) {
-        if (!mountedRef.current || requestIdRef.current !== reqId || isAbortError(error)) return false;
+        if (!mountedRef.current || requestIdRef.current !== reqId || isAbortError(error)) return null;
         failWith(error);
-        return false;
+        return null;
       } finally {
         if (abortRef.current === controller) abortRef.current = null;
         if (mountedRef.current && requestIdRef.current === reqId) {
@@ -194,13 +204,13 @@ export function Options() {
     return () => chrome.storage.onChanged.removeListener(listener);
   }, [cancelPendingRequest, fetchModelsForKey]);
 
-  /** 入力したキー（なければ保存済みのキー）で認証し、使えるモデルを取得する。成功したら true。 */
-  const authenticate = async (): Promise<boolean> => {
+  /** 入力したキー（なければ保存済みのキー）で認証し、使えるモデルを取得する。失敗したら null。 */
+  const authenticate = async (): Promise<ModelListResult | null> => {
     const typed = keyInput.trim();
     const key = typed || apiKey;
     if (!key) {
       setNotice({ kind: "warn", text: "API キーを入力してください。" });
-      return false;
+      return null;
     }
     return fetchModelsForKey(key, savedModel, true, typed || undefined);
   };
@@ -209,10 +219,19 @@ export function Options() {
     event.preventDefault();
     if (loading || saving) return;
 
-    // 新しいキーが入力されていれば、まず認証する（失敗したら、何も保存しない）。
-    if (keyInput.trim() && !(await authenticate())) return;
+    // 判断に使う一覧と選択。新しいキーが入力されていれば、まず認証し（失敗したら、何も保存しない）、
+    // その結果を使う。状態（models・selectedModel）は、押した時点の描画の値のままで、認証で取り直した
+    // 一覧を反映していない（新規インストールなら、一覧なし・既定のモデル）。以前は、それで判断して、
+    // 一覧にないモデルを保存し、認証の警告を「保存しました。」で上書きした（#3）。
+    let list = models;
+    let selected = selectedModel;
+    if (keyInput.trim()) {
+      const result = await authenticate();
+      if (!result) return;
+      ({ list, selected } = result);
+    }
 
-    if (models !== null && models.length === 0) {
+    if (list !== null && list.length === 0) {
       setNotice({
         kind: "warn",
         text: "使えるモデルがないため保存できません。別の API キーで認証してください。",
@@ -220,9 +239,18 @@ export function Options() {
       return;
     }
 
-    const model = selectedModel.trim() || (models === null ? DEFAULT_MODEL : pickDefaultModel(models, DEFAULT_MODEL) ?? "");
+    const model = selected.trim() || (list === null ? DEFAULT_MODEL : pickDefaultModel(list, DEFAULT_MODEL) ?? "");
     if (!model) {
       setNotice({ kind: "warn", text: "保存するモデルを選択してください。" });
+      return;
+    }
+    // 一覧が分かっているときは、一覧にないモデル（このキーで使えないと分かっている、保存済みのもの）を保存しない。
+    // 勝手に差し替えもしない（利用者が、一覧から選び直す）。
+    if (list !== null && !list.some((item) => item.id === model)) {
+      setNotice({
+        kind: "warn",
+        text: `モデル「${model}」は、この API キーで使えるモデルの一覧にないため、保存できません。下の一覧から選び直して、保存してください。`,
+      });
       return;
     }
 
