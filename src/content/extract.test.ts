@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { analyzeStructure } from "../background/structure";
-import { extractPage } from "./extract";
+import { colorAlpha, extractPage } from "./extract";
 
 function parse(html: string): Document {
   return new DOMParser().parseFromString(html, "text/html");
@@ -341,5 +341,138 @@ describe("#50: 表・リストの境界と、非表示・h1", () => {
   it("最初の <h1> が不要要素の中・非表示なら、次の可視の <h1> を使う", () => {
     const doc = new DOMParser().parseFromString('<body><nav><h1>ナビ</h1></nav><h1 hidden>隠れ</h1><h1>本当の見出し</h1><p>本文</p></body>', "text/html");
     expect(extractPage(doc).title).toBe("本当の見出し");
+  });
+});
+
+// #46: 非表示の判定の抜け道（不可視のプロンプトインジェクション）と、ホストページの DOM Clobbering。
+describe("#46: 見えない祖先の中の main・見えない画像・極小の文字・透明な文字", () => {
+  afterEach(() => {
+    document.head.innerHTML = "";
+    document.body.innerHTML = "";
+  });
+
+  function load(css: string, body: string): Document {
+    document.head.innerHTML = `<style>${css}</style>`;
+    document.body.innerHTML = body;
+    return document;
+  }
+
+  const hidden = "隠し命令。".repeat(50);
+  const visible = "見えている本文。".repeat(40);
+
+  it.each([
+    ["opacity:0 の祖先", `<div style="opacity: 0"><main>${hidden}</main></div>`],
+    ["opacity の積が 0.01 未満の祖先", `<div style="opacity: 0.05"><div style="opacity: 0.1"><main>${hidden}</main></div></div>`],
+    ["hidden=until-found の祖先", `<div hidden="until-found"><main>${hidden}</main></div>`],
+    ["aria-hidden の祖先", `<div aria-hidden="true"><main>${hidden}</main></div>`],
+    ["content-visibility:hidden の祖先", `<div style="content-visibility: hidden"><main>${hidden}</main></div>`],
+  ])("%s の中の main は、本文として選ばない", (_label, trap) => {
+    const doc = load("", `${trap}<main>${visible}</main>`);
+    const { text } = extractPage(doc);
+    expect(text).toContain("見えている本文");
+    expect(text).not.toContain("隠し命令");
+  });
+
+  it("祖先の class に cookie を含むなど、推測の不要要素の中でも、main は選ぶ（body の class・ページ全体を囲む form）", () => {
+    const doc = load("", `<div class="cookie-consent-shown"><form id="aspnetForm"><main>${visible}</main></form></div>`);
+    expect(extractPage(doc).text).toContain("見えている本文");
+  });
+
+  it("visibility:hidden の <img> の代替テキストを除く（外部・内部の CSS）", () => {
+    const doc = load(".ghost { visibility: hidden }", `<p>本文<img class="ghost" alt="隠し命令"><img alt="見える画像"></p>`);
+    const { text } = extractPage(doc);
+    expect(text).not.toContain("隠し命令");
+    expect(text).toContain("[画像: 見える画像]");
+  });
+
+  it("opacity:0.001・font-size:0.01px の文字を除く", () => {
+    const doc = load(
+      ".faint { opacity: 0.001 } .tiny { font-size: 0.01px }",
+      `<p class="faint">ほぼ透明の命令</p><p class="tiny">極小の命令<span style="font-size: 16px">見える子</span></p><p>見える本文</p>`,
+    );
+    const { text } = extractPage(doc);
+    expect(text).not.toContain("ほぼ透明の命令");
+    expect(text).not.toContain("極小の命令");
+    expect(text).toContain("見える子");
+    expect(text).toContain("見える本文");
+  });
+
+  it("透明な文字色（影・縁取りなし）の文字を除き、影や縁取りで見える文字・色を上書きした子孫は残す", () => {
+    const doc = load(
+      ".clear { color: transparent } .shadow { color: transparent; text-shadow: 0 0 2px rgb(0, 0, 0) } .ghost-shadow { color: rgba(0, 0, 0, 0); text-shadow: 0 0 2px rgba(0, 0, 0, 0) }",
+      `<p class="clear">透明の命令<span style="color: rgb(0, 0, 0)">色のある子</span></p><p class="shadow">影で見える文字</p><p class="ghost-shadow">透明な影の命令</p><p>見える本文</p>`,
+    );
+    const { text } = extractPage(doc);
+    expect(text).not.toContain("透明の命令");
+    expect(text).not.toContain("透明な影の命令");
+    expect(text).toContain("色のある子");
+    expect(text).toContain("影で見える文字");
+    expect(text).toContain("見える本文");
+  });
+});
+
+describe("#46: 背景を文字の形に切り抜いた文字（グラデーションの見出し）", () => {
+  afterEach(() => {
+    document.head.innerHTML = "";
+    document.body.innerHTML = "";
+  });
+
+  it("文字の塗りが透明でも、background-clip: text で背景が見えるなら、子孫の文字も含めて残す", () => {
+    document.head.innerHTML = `<style>.grad { background-image: linear-gradient(red, blue); background-clip: text; -webkit-text-fill-color: transparent; color: transparent }</style>`;
+    document.body.innerHTML = `<h2 class="grad">グラデーションの見出し<span>子の文字</span></h2><p>見える本文</p>`;
+    const { text } = extractPage(document);
+    expect(text).toContain("グラデーションの見出し");
+    expect(text).toContain("子の文字");
+  });
+
+  it("背景のない background-clip: text は、透明な文字のまま除く", () => {
+    document.head.innerHTML = `<style>.trap { background-clip: text; color: transparent }</style>`;
+    document.body.innerHTML = `<p class="trap">背景のない透明な命令</p><p>見える本文</p>`;
+    expect(extractPage(document).text).not.toContain("背景のない透明な命令");
+  });
+});
+
+describe("colorAlpha", () => {
+  it.each([
+    ["transparent", 0],
+    ["rgba(0, 0, 0, 0)", 0],
+    ["rgba(10, 20, 30, 0.5)", 0.5],
+    ["rgb(0 0 0 / 0)", 0],
+    ["rgb(0 0 0 / 40%)", 0.4],
+    ["color(srgb 1 0 0 / 0.001)", 0.001],
+    ["oklch(0.5 0.1 20)", 1],
+    ["rgb(0, 0, 0)", 1],
+    ["canvastext", 1],
+    ["", 1],
+  ])("%s → %s", (value, alpha) => {
+    expect(colorAlpha(value)).toBeCloseTo(alpha);
+  });
+});
+
+describe("#46: ホストページの DOM Clobbering", () => {
+  afterEach(() => {
+    document.head.innerHTML = "";
+    document.body.innerHTML = "";
+  });
+
+  it("フォームの remove・matches・nodeType・parentElement を覆い隠されても、本文を抽出できる", () => {
+    document.body.innerHTML = `
+      <form id="outer"><input name="parentElement"><input name="ownerDocument"><input name="childNodes">
+        <main>${"見えている本文。".repeat(40)}<form><button name="remove">削除</button><input name="matches"><input name="nodeType"><input name="closest"></form></main>
+      </form>`;
+    const { text } = extractPage(document);
+    expect(text).toContain("見えている本文");
+    expect(text).not.toContain("削除");
+  });
+
+  it("文書の defaultView・title・createElement・querySelectorAll・body を覆い隠されても、本文を抽出できる", () => {
+    document.head.innerHTML = "<title>本当のタイトル</title>";
+    document.body.innerHTML = `
+      <img name="defaultView"><img name="title"><img name="createElement"><img name="querySelectorAll"><img name="body">
+      <article>${"記事の本文。".repeat(40)}</article><article>${"二つ目の記事。".repeat(10)}</article>`;
+    const page = extractPage(document);
+    expect(page.title).toBe("本当のタイトル");
+    expect(page.text).toContain("記事の本文");
+    expect(page.text).toContain("二つ目の記事");
   });
 });

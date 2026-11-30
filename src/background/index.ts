@@ -1,5 +1,5 @@
 // サービスワーカー。全体の処理を制御し、Gemini API との通信を担当する。
-import type { BackgroundRequest, ContentEvent, JobState } from "../shared/messages";
+import type { BackgroundRequest, ContentEvent } from "../shared/messages";
 import {
   isExtensionPageSender,
   isTopFrameContentSender,
@@ -16,19 +16,22 @@ import {
   restoreJob,
   startJob,
 } from "./jobs";
+import { respond } from "./respond";
+import { restrictStorageAccess } from "./storageAccess";
+
+// storage を、コンテンツスクリプト（ホストページと同じプロセス）から読み書きできないようにする（#46。storageAccess.ts）。
+// サービスワーカーが起動するたびに設定する（トップレベル）。インストール・更新・ブラウザの起動のときも、念のため。
+void restrictStorageAccess();
 
 // インストール・更新・再読み込みのとき（開発ビルドでのみ API キーを初期化する）
 chrome.runtime.onInstalled.addListener(() => {
+  void restrictStorageAccess();
   void seedDevApiKey().catch(() => undefined);
 });
+chrome.runtime.onStartup.addListener(() => {
+  void restrictStorageAccess();
+});
 
-function respond(promise: Promise<JobState>, sendResponse: (state: JobState) => void): true {
-  promise.then(sendResponse).catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    sendResponse({ status: "error", code: "UNKNOWN", message: `予期しないエラーが発生しました: ${message}` });
-  });
-  return true;
-}
 
 // 受け取るメッセージは、送信元と形を確かめてから使う（src/shared/messageGuard.ts）。確かめられないものは、無視する。
 //  - START / RESTORE / CANCEL / GET_STATE: 同じ拡張機能のページ（ポップアップ・設定画面）から。tabId は 0 以上の整数
