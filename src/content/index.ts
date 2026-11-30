@@ -5,10 +5,16 @@ import { isTrustedBackgroundSender, parseContentRequest } from "../shared/messag
 import { extractPage } from "./extract";
 import { endStream, hideOverlay, isOverlayShown, pushStreamChunk, showOverlay, startStreamOverlay } from "./overlay";
 
-declare global {
-  interface Window {
-    __pagevizLoaded?: boolean;
-  }
+// 重複注入の印。window の「自分のプロパティ」として持つ（#46）。
+// window.__pagevizLoaded を読むだけだと、ホストページの <div id="__pagevizLoaded"> が、名前つきアクセスで
+// 要素（truthy）として見え、リスナーを登録せずに終わった（PageViz が、そのページで動かなくなった）。
+// 名前つきアクセスの値は、window のプロトタイプの側にあるので、Object.hasOwn では、見えない。
+const LOADED_FLAG = "__pagevizLoaded";
+
+function markLoaded(): boolean {
+  if (Object.hasOwn(window, LOADED_FLAG)) return false;
+  Object.defineProperty(window, LOADED_FLAG, { value: true, configurable: false, enumerable: false, writable: false });
+  return true;
 }
 
 function notifyOverlayClosed(streamId?: string): void {
@@ -43,8 +49,7 @@ async function handle(request: ContentRequest): Promise<ContentResponse> {
   }
 }
 
-if (!window.__pagevizLoaded) {
-  window.__pagevizLoaded = true;
+if (markLoaded()) {
 
   // 受け取る依頼は、同じ拡張機能のサービスワーカーから、正しい形のものだけ（src/shared/messageGuard.ts）。
   // それ以外は、無視する（ページを操作せず、応答もしない）。
