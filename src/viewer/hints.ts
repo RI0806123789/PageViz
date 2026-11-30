@@ -76,6 +76,13 @@ import {
 //     <<link>link …>・<l<link>ink …>）は、できない。さらに、取り除いた場所には、空白を 1 つ置く（< の直後が空白なら、
 //     タグにならない。念のための、二重の備え）。
 //
+// <script>・<style> の中（#50）: 本物の HTML パーサーは、この中の <link …> をタグにしない（ただの文字）。JavaScript の
+// 比較式（if (a<link && b>0)）や、数式の文字列を、「取り除き」で壊さないため、これらの中（と、思われる範囲）では、
+// 取り除かず、< の直後に /**/ を挟む（<link → </**/link）。`</` は、HTML では終了タグ（または、> までの bogus comment）に
+// なり、開始タグ <link> には、決してならない。JavaScript では、/**/ は、コメントなので、式の意味は、変わらない。
+// この「思われる範囲」は、字句だけで推測する（<script・<style の開始から、対応する終了タグまで）。外れても、安全側
+// （範囲を外れた <link は、取り除く。範囲の中と誤認した <link は、/**/ で、タグでなくなる）。
+//
 // 状態を持つ（LinkFilter）。タグの途中で、書き込みが分かれる場合に備える。
 //   <link rel="prerender" href="https://…?       ← 1 つ目の書き込み（</section> を属性の値に入れて、単位を分ける、
 //   x">                                           ← 2 つ目の書き込み           document.write を 2 回に分ける、など）
@@ -111,8 +118,18 @@ function localNameStart(text: string, from: number, to: number): number {
   return from;
 }
 
+const CODE_SLASH = 47; // /
+
+// ASCII の英字か（タグ名の最初の文字になりうるか）
+const isAsciiAlpha = (code: number): boolean => (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+
+// 走査の状態（書き込みをまたぐ）。いま、<script>・<style> の中と思われるか。
+interface ScanState {
+  raw: "" | "script" | "style";
+}
+
 // 前から走査して、<link> を取り除く。閉じていない末尾の <link … は、held に返す。
-function scan(text: string): { output: string; held: string } {
+function scan(text: string, state: ScanState): { output: string; held: string } {
   const length = text.length;
   let output = "";
   let copiedUpTo = 0; // output に写した位置
@@ -120,16 +137,43 @@ function scan(text: string): { output: string; held: string } {
   for (;;) {
     const start = stringIndexOf(text, "<", from);
     if (start === -1) break;
+    // <script>・<style> の中と思われる範囲の終わり（終了タグ。名前は / の後ろ。`</` は、名前の区切りで始まるため、別に調べる）。
+    if (state.raw !== "" && start + 2 <= length && stringCharCodeAt(text, start + 1) === CODE_SLASH) {
+      let end2 = start + 2;
+      while (end2 < length && !isTagNameEnd(stringCharCodeAt(text, end2))) end2 += 1;
+      if (end2 === length) return { output: output + stringSlice(text, copiedUpTo, start), held: stringSlice(text, start) };
+      if (equalsAsciiIgnoreCase(text, start + 2, end2, state.raw)) state.raw = "";
+    }
     let nameEnd = start + 1;
     while (nameEnd < length && !isTagNameEnd(stringCharCodeAt(text, nameEnd))) nameEnd += 1;
     if (nameEnd === length) {
       // 文字列の終わりで、タグ名が終わっていない（<  <l  <lin  <p  <h:li など）。続きで、link になりうる
-      // （<p の続きが <link> なら、<p<link> は、最初の < から取り除く）ので、名前によらず、次の書き込みを待つ。
+      // （<p の続きが <link> なら、<p<link> は、最初の < から取り除く）ので、次の書き込みを待つ。
+      // ただし、< の直後が、英字・<・:・/ のどれでもなければ（x<10・<50% など）、タグ名にならない（HTML では、
+      // 文字の < になる）ので、待たず、そのまま出す（#50。待って捨てると、末尾の「x<10」が「x」になった）。
       // 1 つの文字列（stripLinkTags）では、捨てる（文書の終わりの、書きかけのタグは、ブラウザも捨てる）。
-      return { output: output + stringSlice(text, copiedUpTo, start), held: stringSlice(text, start) };
+      const next = start + 1 < length ? stringCharCodeAt(text, start + 1) : -1;
+      if (next === -1 || isAsciiAlpha(next) || next === CODE_LT || next === CODE_COLON || next === CODE_SLASH) {
+        return { output: output + stringSlice(text, copiedUpTo, start), held: stringSlice(text, start) };
+      }
+      from = start + 1;
+      continue;
+    }
+    // <script>・<style> の中と思われる範囲の、始まり（タグ名が、そのものだけのとき）。
+    if (state.raw === "") {
+      if (equalsAsciiIgnoreCase(text, start + 1, nameEnd, "script")) state.raw = "script";
+      else if (equalsAsciiIgnoreCase(text, start + 1, nameEnd, "style")) state.raw = "style";
     }
     if (!equalsAsciiIgnoreCase(text, localNameStart(text, start + 1, nameEnd), nameEnd, "link")) {
       // タグ名の途中の < は、このタグ名の一部として、いま調べた（同じ所で終わり、接頭辞を除いた名前も同じ）。
+      from = nameEnd;
+      continue;
+    }
+    if (state.raw !== "") {
+      // <script>・<style> の中と思われる範囲: 取り除かず、< の直後に /**/ を挟む（上の説明）。タグの終わりは、
+      // 探さない（取り除かないので、要らない）。名前の中の < は、最初の < から始まる `</` の、bogus comment に入る。
+      output += stringSlice(text, copiedUpTo, start + 1) + "/**/";
+      copiedUpTo = start + 1;
       from = nameEnd;
       continue;
     }
@@ -162,21 +206,25 @@ function scan(text: string): { output: string; held: string } {
 
 export function createLinkFilter(): LinkFilter {
   let held = "";
+  const state: ScanState = { raw: "" };
   return {
     push(chunk) {
-      const { output, held: next } = scan(held + chunk);
+      const { output, held: next } = scan(held + chunk, state);
       held = next.length > MAX_HELD_CHARS ? "" : next;
       return output;
     },
     reset() {
       held = "";
+      state.raw = "";
     },
   };
 }
 
 /** 1 つの文字列から、<link> を、すべて取り除く（閉じていない <link … は、捨てる）。 */
 export function stripLinkTags(html: string): string {
-  return scan(html).output;
+  const { output, held } = scan(html, { raw: "" });
+  // 末尾の < だけは、文字の <（HTML では、そのまま文字になる）。ほかの書きかけのタグは、ブラウザも捨てる。
+  return held === "<" ? output + held : output;
 }
 
 // 値を、1 回だけ文字列にして、<link> を取り除く（toString が、呼ぶたびに違う値を返しても、調べた文字列を渡す）。
@@ -184,14 +232,22 @@ const stripValue = (value: unknown): string => stripLinkTags(toText(value));
 // 書き込み（innerHTML など）の値。null は、そのまま（innerHTML = null は、空にする、という意味）。
 const stripSetterValue = (value: unknown): unknown => (value === null ? null : stripValue(value));
 
-// 文書に書き込むとき（viewer 自身と、生成物の document.write）に、共通で使う。1 つの文書への書き込みは、
-// 1 つの流れとして扱う（上の、書き込みをまたぐ <link>）。文書を開き直すとき（viewer/index.ts）に、resetWrites する。
+// 文書に書き込むとき、書き込み元ごとに、別の流れ（フィルター）で扱う（上の、書き込みをまたぐ <link>）。
+//  - viewer 自身の書き込み（filterWrite）
+//  - 生成物の document.write・writeln（scriptWriteFilter）
+// 共有すると、生成物が document.write("<lin") と書いたとき、保留した分が、後の viewer の書き込みの先頭に、
+// 巻き込まれた（#50）。保留した分は、まだ文書に書かれていないので、元の流れの続きの書き込みとだけ、つなげる。
+// 文書を開き直すとき（viewer/index.ts）に、resetWrites する。
 const writeFilter = createLinkFilter();
+const scriptWriteFilter = createLinkFilter();
 
 /** 文書へ書き込む文字列から、<link> を取り除く（書き込みをまたぐ分を含む）。 */
 export const filterWrite = (html: string): string => writeFilter.push(html);
 /** 文書を開き直すときに呼ぶ（保留中の分を捨てる）。 */
-export const resetWrites = (): void => writeFilter.reset();
+export const resetWrites = (): void => {
+  writeFilter.reset();
+  scriptWriteFilter.reset();
+};
 
 type AnyFunction = (this: unknown, ...args: unknown[]) => unknown;
 const NS_HTML = "http://www.w3.org/1999/xhtml";
@@ -397,14 +453,14 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
       }
       return reflectApply(original, this, args);
     });
-  // 生成物が、自分で、document.write・writeln を呼ぶ経路。viewer 自身の書き込みと、同じ流れ（writeFilter）で扱う
+  // 生成物が、自分で、document.write・writeln を呼ぶ経路。viewer 自身の書き込みとは別の流れ（scriptWriteFilter）で扱う
   // （viewer 自身は、置き換える前の関数を使い、取り除きは、filterWrite で、自分で行う）。
   for (const name of ["write", "writeln"]) {
     replaceMethod(view.Document?.prototype, name, (original) =>
       function (this: unknown, ...texts: unknown[]) {
         let joined = "";
         for (let i = 0; i < texts.length; i += 1) joined += toText(texts[i]);
-        return reflectApply(original, this, [filterWrite(joined)]);
+        return reflectApply(original, this, [scriptWriteFilter.push(joined)]);
       });
   }
   // XSLT（変換の結果として、任意の要素を作れる）。この Chromium には、ない（あれば、使えなくする）

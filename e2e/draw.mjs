@@ -87,7 +87,12 @@ await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 }
     const cdp = await context.newCDPSession(page);
     await cdp.send("Animation.enable");
     const ids = [];
-    cdp.on("Animation.animationStarted", (e) => ids.length < 2 && ids.push(e.animation.id));
+    // 2 つ目が始まった時点で、すぐ止める（START の応答を待ってから止めると、負荷が高いとき、その間に塗り替えが進む。#50）。
+    cdp.on("Animation.animationStarted", (e) => {
+      if (ids.length >= 2) return;
+      ids.push(e.animation.id);
+      if (ids.length === 2) cdp.send("Animation.setPaused", { animations: ids, paused: true }).catch(() => {});
+    });
     return {
       ids,
       pause: async () => {
@@ -112,6 +117,17 @@ await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 }
         a.currentTime = Number(t.delay) + Number(t.duration) * 0.4;
       });
       return all.map((a) => a.animationName);
+    });
+  // 描画アニメーションが始まった瞬間に、すべて止める（animationstart は、始まった直後の更新で届く）。
+  // これがないと、塗り替えを再開して（VIEWER_PLAY が届いて）から、別プロセスの viewer を調べるまでの間に、
+  // 700ms の pv-draw（遅延 0）だけが先に終わり、全スイート実行時の負荷で、A が間欠的に失敗した（#50 の真因）。
+  const holdDrawOnStart = (viewer) =>
+    viewer.evaluate(() => {
+      document.addEventListener(
+        "animationstart",
+        () => document.getAnimations().forEach((a) => a.pause()),
+        true,
+      );
     });
   const finishDraw = (viewer) => viewer.evaluate(() => document.getAnimations().forEach((a) => a.finish()));
 
@@ -143,7 +159,8 @@ await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 }
     check("A: 塗り替えの直後: 背景つきのカードも、描画前は見えない（白いキャンバスのまま）", near(card, WHITE, 3), `カード=${card}`);
     await page.screenshot({ path: path.join(shots, "draw-canvas.png") });
 
-    // 合図が届く（塗り替えが終わる）と、描画が始まる。
+    // 合図が届く（塗り替えが終わる）と、描画が始まる。始まった瞬間に止めるよう、先に備える。
+    await holdDrawOnStart(viewer);
     await wipe.resume();
     await viewer.waitForFunction(() => document.querySelector(".pv-on") !== null, null, { timeout: 5000 }).catch(() => {});
     const names = await holdDrawAt40(viewer);

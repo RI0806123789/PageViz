@@ -47,6 +47,9 @@ const INLINE_TAGS = new Set([
 
 const MIN_ROOT_CHARS = 200;
 
+// インラインの style が、要素と子孫のすべてを隠す指定（子孫が上書きできない）。
+const SUBTREE_HIDDEN_STYLE_PATTERN = /(?:^|;)\s*(?:display\s*:\s*none|content-visibility\s*:\s*hidden)\b/i;
+// 上に加えて、visibility（継承するが、子孫が visibility:visible で上書きできる）。画面を持たない文書でだけ使う。
 const HIDDEN_STYLE_PATTERN =
   /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|content-visibility\s*:\s*hidden)\b/i;
 
@@ -54,9 +57,14 @@ function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+// インラインの style で隠されているか。画面を持つ文書では、visibility を、ここでは見ない（子孫が上書きして見える
+// ことがある。<div style="visibility:hidden"><p style="visibility:visible">…</p></div> の p を、親ごと消さない。
+// visibility は、計算済みのスタイルで、要素ごとに判断する。#50）。
 function isHiddenByInlineStyle(el: Element): boolean {
   const style = el.getAttribute("style");
-  return style !== null && HIDDEN_STYLE_PATTERN.test(style);
+  if (style === null) return false;
+  const pattern = el.ownerDocument.defaultView ? SUBTREE_HIDDEN_STYLE_PATTERN : HIDDEN_STYLE_PATTERN;
+  return pattern.test(style);
 }
 
 // --- CSS（スタイルシート・継承を含む、計算済みのスタイル）で、利用者には見えない要素・文字 ---
@@ -211,27 +219,40 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
   switch (tag) {
     case "ul":
     case "ol": {
+      // 1 つのリストは、1 つのブロック（改行でつないだ行）にする。ブロックの境界が、リストの境界になるので、続く
+      // リスト（<ul> のあとの <ol> など）と融合しない。複数の段落を持つ <li> も、1 項目 = 1 行（+ 入れ子のリスト）にする
+      // （段落ごとに空行を入れると、項目の数だけ別のリストに数えられた。#50）。
+      const block: string[] = [];
       let index = 1;
       for (const item of Array.from(el.children)) {
         if (item.tagName.toLowerCase() !== "li") continue;
         const lines: string[] = [];
         walkChildren(item, lines, depth + 1);
-        const [first, ...rest] = lines;
-        if (first === undefined) continue;
-        // 親 <li> に直接の本文がなく子リストだけがある場合（先頭が子リストのインデントで始まる場合）は二重に記号を付けない。
-        if (first.startsWith("  ")) {
-          out.push(first, ...rest);
-          continue;
+        // 先頭の、字下げのない行（段落）は、1 行にまとめる。入れ子のリストなど、そのほかの行は、そのまま続ける。
+        let plainCount = 0;
+        while (plainCount < lines.length && isPlainLine(lines[plainCount] as string)) plainCount += 1;
+        const rest = lines.slice(plainCount);
+        const first = plainCount > 0 ? lines.slice(0, plainCount).join(" ") : undefined;
+        if (first === undefined) {
+          if (rest.length === 0) continue;
+          // 親 <li> に直接の本文がなく子リストだけがある場合（先頭が子リストのインデントで始まる場合）は二重に記号を付けない。
+          if ((rest[0] as string).startsWith("  ")) {
+            block.push(...rest);
+            continue;
+          }
         }
         const marker = tag === "ol" ? `${index}.` : "-";
-        out.push(`${"  ".repeat(depth)}${marker} ${first}`);
-        out.push(...rest);
+        block.push(`${"  ".repeat(depth)}${marker} ${first ?? (rest.shift() as string)}`);
+        block.push(...rest);
         index += 1;
       }
+      if (block.length > 0) out.push(block.join("\n"));
       return;
     }
     case "table": {
       // 入れ子の表の行・セルを二重に拾わないよう、この表に直接属する行・セルだけを対象にする。
+      // 1 つの表は、1 つのブロック（行を改行でつないだもの）にする（続く表と融合しない。#50）。
+      const rowLines: string[] = [];
       const rows = Array.from(el.querySelectorAll("tr")).filter((row) => row.closest("table") === el);
       for (const row of rows) {
         const cells = Array.from(row.children)
@@ -240,8 +261,9 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
             return cellTag === "th" || cellTag === "td";
           })
           .map((cell) => normalize(extractInline(cell)).replace(/\|/g, "\\|"));
-        if (cells.some((cell) => cell !== "")) out.push(`| ${cells.join(" | ")} |`);
+        if (cells.some((cell) => cell !== "")) rowLines.push(`| ${cells.join(" | ")} |`);
       }
+      if (rowLines.length > 0) out.push(rowLines.join("\n"));
       return;
     }
     case "pre": {
@@ -256,7 +278,8 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
     case "blockquote": {
       const lines: string[] = [];
       walkChildren(el, lines, depth);
-      out.push(...lines.map((line) => `> ${line}`));
+      // リスト・表は、複数行の 1 ブロックなので、行ごとに分けて、すべての行に引用の記号を付ける。
+      out.push(...lines.flatMap((line) => line.split("\n")).map((line) => `> ${line}`));
       return;
     }
     case "hr":
@@ -266,8 +289,13 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
   }
 }
 
-// リストや表の行は詰めて、段落同士は空行で区切る。
-const TIGHT_LINE = /^\s*(- |\d+\. |\| |> )/;
+// 字下げがなく、ほかの構造（リスト・表・引用・コード）でもない行（段落の文章）か。
+function isPlainLine(line: string): boolean {
+  return !/^\s/.test(line) && !/^(- |\d+\. |\| |> |`{3})/.test(line) && !line.includes("\n");
+}
+
+// 引用の行は詰めて、ほかのブロック（段落・リスト・表。リストと表は、1 つで 1 ブロック）は空行で区切る。
+const TIGHT_LINE = /^> /;
 
 function joinBlocks(blocks: string[]): string {
   let result = "";
@@ -362,10 +390,9 @@ export function extractPage(doc: Document, maxChars: number = MAX_PAGE_CHARS): E
   }
   const { text, truncated } = truncate(joinBlocks(blocks), maxChars);
 
-  const firstH1 = doc.querySelector("h1");
-  const h1 = firstH1 && !firstH1.matches(NOISE_SELECTOR) && !isRootHidden(firstH1)
-    ? normalize(extractInline(firstH1))
-    : "";
+  // 最初の <h1> が不要要素の中・非表示なら、次の（見える）<h1> を使う（#50）。
+  const visibleH1 = Array.from(doc.querySelectorAll("h1")).find((h) => !h.closest(NOISE_SELECTOR) && !isRootHidden(h));
+  const h1 = visibleH1 ? normalize(extractInline(visibleH1)) : "";
   return {
     // タイトルと URL は、そのまま Gemini へ送られる。ここで整形する（URL の認証情報・フラグメントを除く。長さの上限）。
     title: sanitizeTitle(normalize(doc.title) || h1),

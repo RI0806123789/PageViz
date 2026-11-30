@@ -273,9 +273,9 @@ try {
       mark("request", { url: requestUrl.replace(/key=[^&]+/i, "key=***") });
       let response;
       if (mock !== null) {
-        // 見本を、約 600 文字ずつの SSE のイベントにして、少しずつ流す。
+        // 見本を、約 600 文字ずつの SSE のイベントにして、少しずつ流す（u フラグ: サロゲートペア（絵文字など）を、途中で分けない。#50）。
         const encoder = new TextEncoder();
-        const chunks = mock.match(/[\s\S]{1,600}/g) ?? [];
+        const chunks = mock.match(/[\s\S]{1,600}/gu) ?? [];
         let next = 0;
         const stream = new ReadableStream({
           async pull(controller) {

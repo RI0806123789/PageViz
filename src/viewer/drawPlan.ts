@@ -86,6 +86,9 @@ export type BarDirection = "up" | "right";
 
 const MIN_BARS = 3;
 
+// 幅も高さも正の箱だけが、棒になりうる。
+const isBarSized = (box: Box): boolean => box.width > 0 && box.height > 0;
+
 /**
  * 棒グラフの棒を見つける。幅と下端がそろった 3 本以上は、下から伸びる棒（"up"）。
  * 高さと左端がそろった 3 本以上は、左から伸びる棒（"right"）。
@@ -100,6 +103,9 @@ export function findBars(boxes: Box[]): (BarDirection | null)[] {
     const counts = new Map<string, number>();
     const lengths = new Map<string, Set<number>>();
     boxes.forEach((box, i) => {
+      // 幅か高さが 0 の箱は、棒ではないので、数えない（数えると、同じ高さの箱 2 個 + 高さ 0 の 1 個が、
+      // 「長さ 2 種類・3 本」になり、棒グラフに化けた。#50）。
+      if (!isBarSized(box)) return;
       const key = keys[i] as string;
       counts.set(key, (counts.get(key) ?? 0) + 1);
       lengths.set(key, (lengths.get(key) ?? new Set<number>()).add(Math.round(lengthOf(box))));
@@ -113,8 +119,7 @@ export function findBars(boxes: Box[]): (BarDirection | null)[] {
   const isRight = group((b) => `${Math.round(b.height)}:${Math.round(b.x)}`, (b) => b.width);
 
   return boxes.map((box, i) => {
-    // 幅も高さも 0 の箱は、棒ではない。
-    if (box.width <= 0 || box.height <= 0) return null;
+    if (!isBarSized(box)) return null;
     if (isUp(i)) return "up";
     if (isRight(i)) return "right";
     return null;

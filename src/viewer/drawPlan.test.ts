@@ -110,6 +110,15 @@ describe("findBars", () => {
     expect(result).toEqual(["up", "up", "up"]);
   });
 
+  it("高さ 0 の箱は、同じ並びの数・長さの種類に数えない（箱 2 個 + 高さ 0 の 1 個は、棒にならない。#50）", () => {
+    const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
+    expect(findBars([box(10, 200, 40, 100), box(70, 200, 40, 100), box(130, 300, 40, 0)])).toEqual([null, null, null]);
+    // 幅 0 の箱も同じ（左から伸びる向き）
+    expect(findBars([box(50, 10, 100, 20), box(50, 40, 100, 20), box(50, 70, 0, 20)])).toEqual([null, null, null]);
+    // 0 の箱を除いても 3 本以上あれば、棒のまま
+    expect(findBars([bar(10, 100), bar(70, 150), bar(130, 60), box(190, 300, 40, 0)])).toEqual(["up", "up", "up", null]);
+  });
+
   it("2 本だけでは棒とみなさない", () => {
     expect(findBars([bar(10, 100), bar(70, 150)])).toEqual([null, null]);
   });
