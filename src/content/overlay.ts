@@ -20,6 +20,7 @@ import {
   isViewerReady,
   parseViewerOpenLink,
 } from "../shared/messages";
+import { promotionDelay } from "./promotion";
 
 const HOST_ID = "pageviz-root";
 const VIEWER_READY_TIMEOUT_MS = 5_000;
@@ -46,8 +47,10 @@ interface OverlayState {
   notice: HTMLElement;
   /** ホストが、Top Layer（popover）に載っている */
   inTopLayer: boolean;
-  /** Top Layer に載せ直した回数（ページとの、載せ合いの上限に使う） */
-  promotions: number;
+  /** 覆われていないかを見張る、全画面・透明の要素（Shadow DOM の最前面。IntersectionObserver v2 で見る。#38） */
+  sentinel: HTMLElement;
+  /** Top Layer に載せ直した時刻（直近の窓の中だけ。ページとの、載せ合いの頻度の上限に使う） */
+  promotionTimes: number[];
   previousOverflowValue: string;
   previousOverflowPriority: string;
   phase: Phase;
@@ -187,6 +190,10 @@ const SHADOW_STYLE = `
     .close:hover { background: #ffffff; }
     .close:focus-visible { outline-color: rgba(10, 10, 10, 0.7); }
   }
+  /* 覆われていないかの見張り（keepOnTopLayer）。全画面・透明で、操作は、下の要素に通す。オーバーレイの中で、いちばん上に置く
+     （自分の結果・ボタンに覆われると、ページの画面に覆われたのと区別できない）。透明度・変形を持たせないこと
+     （IntersectionObserver v2 は、それらがあると、覆われていなくても「見えない」とする）。 */
+  .sentinel { position: fixed; inset: 0; pointer-events: none; z-index: 3; }
 `;
 
 const HALF_BRUSH = BRUSH_HEIGHT_PX / 2;
@@ -310,11 +317,37 @@ function applyShadowStyle(shadow: ShadowRoot): void {
 // z-index が最大でも、ページ側の <dialog>.showModal()・popover・全画面表示は、Top Layer に載るので、その下に潜る
 // （結果が隠れる。ページが、自分の画面を、結果の上に重ねられる）。そこで、ホストを popover="manual" にして、
 // Top Layer に載せる（後から載ったものほど上）。popover に対応していないブラウザでは、従来のまま（z-index）。
-// ページが、その後に、Top Layer の要素を足したら（toggle・fullscreenchange・dialog の open）、載せ直して、上に戻す。
-// 限界: ページが <dialog>.showModal() で開いた間は、ページの他の要素は、操作できなくなる（inert）。後から載せた
-// このホストも含まれる。見た目の上では、結果が上に出るが、その間は、閉じるボタンを押せない（dialog が閉じれば、戻る）。
+// ページが、その後に、Top Layer の要素を足したら、載せ直して、上に戻す。
+//
+// 載せ直しのきっかけ（#38）:
+//   1. 覆われたこと（IntersectionObserver v2 の trackVisibility）。オーバーレイの最前面に置いた、全画面・透明の見張り
+//      （.sentinel）が、何かに覆われると、isVisible が false になる。DOM のイベントではないので、ページは、止められない。
+//      ブラウザ自身が、描画の重なりで判定するので、pointer-events: none・半透明・透明・1px の要素・closed Shadow DOM の
+//      中の popover・modal dialog・全画面表示にも、反応する（実 Chromium で確かめた。elementFromPoint は、
+//      pointer-events: none の要素を飛ばすので、使わない）。
+//   2. ページの toggle・fullscreenchange・dialog の open 属性（速く反応するための経路。以前は、これだけだった）。
+//      ページは、window の capture で stopImmediatePropagation() を呼んで、toggle・fullscreenchange を止められた。
+// 載せ合いの上限は、通算ではなく、時間あたりの回数にする（以前は通算 50 回で、ページが popover を 50 回以上
+// 出し入れすると、使い切って、それ以後は載せ直さなかった）。上限を超えた分は、捨てずに、窓が空くまで遅らせる。
+// 覆われたままなら（ページが、すぐに載せ直し返した など）、間を置いて、試し直す。
+//
+// 限界:
+//   - ページが、こちらの載せ直しに、毎回、載せ直し返すと、載せ合いになる（どちらが上かは、最後に載せた側）。こちらは、
+//     時間あたりの上限の範囲で、載せ直し続ける（画面がちらつき、利用者は、異常に気づける）。完全には、防げない。
+//   - ページが <dialog>.showModal() で開いた間は、ページの他の要素は、操作できなくなる（inert）。後から載せた
+//     このホストも含まれる。見た目の上では、結果が上に出るが、その間は、閉じるボタンを押せない（dialog が閉じれば、戻る）。
+//   - IntersectionObserver v2 に対応していないブラウザでは、2 だけで動く（Chrome は、74 から対応）。
 
-const MAX_PROMOTIONS = 50; // ページと、載せ合いを続けないための上限
+// 載せ直しの頻度の上限（時間の窓と、その中の回数）は、promotion.ts。
+// 覆われたままのとき、試し直す間隔（IntersectionObserver は、見え方が変わったときしか、知らせないため）
+const COVERED_RETRY_MS = 250;
+// IntersectionObserver v2 の、判定の間隔（仕様で、100ms 以上）
+const VISIBILITY_DELAY_MS = 100;
+
+// IntersectionObserver v2 の項目（TypeScript の DOM の型には、まだない）
+type VisibilityEntry = IntersectionObserverEntry & { isVisible?: boolean };
+const supportsVisibilityTracking = (): boolean =>
+  typeof IntersectionObserver === "function" && "isVisible" in IntersectionObserverEntry.prototype;
 
 function supportsPopover(el: HTMLElement): boolean {
   return "popover" in el && typeof el.showPopover === "function" && typeof el.hidePopover === "function";
@@ -334,28 +367,71 @@ function enterTopLayer(host: HTMLElement): boolean {
 // ページが、Top Layer の要素を足したら、載せ直す（hide → show で、いちばん上に戻る。同じ処理の中なので、描画は、挟まらない）。
 function keepOnTopLayer(state: OverlayState): void {
   const { signal } = state.abortViewer;
-  let scheduled = false;
+  let promoteTimer: number | null = null;
+  let retryTimer: number | null = null;
+  let covered = false;
+
+  const active = (): boolean => overlay === state && state.phase !== "closing" && !signal.aborted;
 
   const promote = (): void => {
-    scheduled = false;
-    if (overlay !== state || state.phase === "closing" || state.promotions >= MAX_PROMOTIONS) return;
+    promoteTimer = null;
+    if (!active()) return;
+    const wait = promotionDelay(state.promotionTimes, performance.now());
+    if (wait > 0) {
+      schedule(wait); // 上限を超えた。捨てずに、窓が空くまで遅らせる
+      return;
+    }
+    // hide と show を、同じ処理の中で続けて行う。間に描画が挟まらないので、ホストの中のフォーカス（閉じるボタン・
+    // 結果の iframe）は、外れない（実 Chromium で確かめた。e2e/security.mjs の E8）。
     try {
       state.host.hidePopover();
       state.host.showPopover();
-      state.promotions += 1;
+      state.promotionTimes.push(performance.now());
     } catch {
       // 載せ直せない。そのままにする
     }
   };
-  const schedule = (target?: EventTarget | null): void => {
-    if (target === state.host || scheduled) return; // 自分自身の切り替えには、反応しない
-    scheduled = true;
-    window.setTimeout(promote, 0);
+  function schedule(delay = 0): void {
+    if (promoteTimer !== null || !active()) return;
+    promoteTimer = window.setTimeout(promote, delay);
+  }
+  // 覆われたままなら、間を置いて、試し直す（IntersectionObserver は、見え方が変わったときしか、知らせない）。
+  const retryWhileCovered = (): void => {
+    if (retryTimer !== null) return;
+    retryTimer = window.setTimeout(() => {
+      retryTimer = null;
+      if (!covered || !active()) return;
+      schedule();
+      retryWhileCovered();
+    }, COVERED_RETRY_MS);
   };
-  const isTopLayerElement = (target: EventTarget | null): boolean =>
-    target instanceof Element && target.matches("[popover], dialog");
+  signal.addEventListener("abort", () => {
+    if (promoteTimer !== null) window.clearTimeout(promoteTimer);
+    if (retryTimer !== null) window.clearTimeout(retryTimer);
+  }, { once: true });
 
-  document.addEventListener("toggle", (event) => isTopLayerElement(event.target) && schedule(event.target), { capture: true, signal });
+  // 1. 覆われたこと（ページは、止められない）
+  if (supportsVisibilityTracking()) {
+    const visibility = new IntersectionObserver(
+      (entries) => {
+        const latest = entries[entries.length - 1] as VisibilityEntry | undefined;
+        if (!latest) return;
+        covered = latest.isVisible === false;
+        if (covered) {
+          schedule();
+          retryWhileCovered();
+        }
+      },
+      { threshold: [0], trackVisibility: true, delay: VISIBILITY_DELAY_MS } as IntersectionObserverInit,
+    );
+    visibility.observe(state.sentinel);
+    signal.addEventListener("abort", () => visibility.disconnect(), { once: true });
+  }
+
+  // 2. ページの Top Layer の切り替え（速く反応するための経路。ページが止めても、1 が働く）
+  const isTopLayerElement = (target: EventTarget | null): boolean =>
+    target instanceof Element && target !== state.host && target.matches("[popover], dialog");
+  document.addEventListener("toggle", (event) => isTopLayerElement(event.target) && schedule(), { capture: true, signal });
   document.addEventListener("fullscreenchange", () => schedule(), { capture: true, signal });
   // <dialog> は、showModal() で、open 属性が付く。
   const observer = new MutationObserver((records) => {
@@ -496,6 +572,10 @@ async function mountOverlay(
   });
   notice.append(noticeText, noticeClose);
 
+  // 覆われていないかの見張り（keepOnTopLayer。最前面に置く）
+  const sentinel = document.createElement("div");
+  sentinel.className = "sentinel";
+
   // Top Layer に載せるため、popover にしておく（ページに追加した後に、showPopover する）。非対応なら、何もしない。
   if (supportsPopover(host)) host.popover = "manual";
 
@@ -513,7 +593,8 @@ async function mountOverlay(
     closeButton,
     notice,
     inTopLayer: enterTopLayer(host),
-    promotions: 0,
+    sentinel,
+    promotionTimes: [],
     previousOverflowValue,
     previousOverflowPriority,
     phase: "loading",
@@ -534,7 +615,7 @@ async function mountOverlay(
     onClosedByUser(state.streamId);
   });
 
-  shadow.append(frame, brush, notice, closeButton);
+  shadow.append(frame, brush, notice, closeButton, sentinel);
   overlay = state;
   if (state.inTopLayer) keepOnTopLayer(state);
 
