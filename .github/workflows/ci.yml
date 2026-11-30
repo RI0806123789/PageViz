@@ -45,7 +45,9 @@ jobs:
 
       # 依存関係を使わない（node の組み込みだけ）ので、npm ci より先に走らせる。
       # PR の HEAD は、GitHub が作る仮のマージ commit なので、PR の基点（base.sha）からの全 commit を調べる。
-      # main への push は、push の前の位置（before）から。手動実行（before がない）は、既定（origin/main との分岐点から）。
+      # main への push は、push の前の位置（before）から。手動実行（before がない）と、初回の push（before が全 0）は、
+      # --all で HEAD の全履歴を調べる（#48。既定の「origin/main との分岐点から」は、main の上では HEAD 自身になり、
+      # 履歴を 1 件も調べなかったため）。
       # 個人の語（--terms）は、リポジトリにもシークレットにも置かないため、CI では渡さない（汎用の検出だけ）。
       - name: プライバシーチェック（汎用の検出）
         env:
@@ -54,7 +56,7 @@ jobs:
           if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
             npm run privacy -- --base "$BASE_SHA"
           else
-            npm run privacy
+            npm run privacy -- --all
           fi
 
       - name: 依存関係のインストール
