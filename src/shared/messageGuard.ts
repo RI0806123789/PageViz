@@ -93,6 +93,7 @@ export function parseContentRequest(message: unknown): ContentRequest | null {
   const { type, html, streamId, truncated, immediate } = message;
   switch (type) {
     case "EXTRACT":
+    case "PING":
       return { type };
     case "RENDER":
       if (typeof html !== "string") return null;
