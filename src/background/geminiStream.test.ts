@@ -364,7 +364,7 @@ describe("generateArtifact（逐次）の受信の上限", () => {
 
   it("SSE ではない応答（全体が 1 つの JSON）も、申告された大きさが上限を超えるなら、読まずに中断する", async () => {
     const body = JSON.stringify(event("あ".repeat(100)));
-    const response = new Response(body, { headers: { "content-type": "application/json", "content-length": "5000" } });
+    const response = new Response(body, { headers: { "content-type": "application/json", "content-length": String(small.responseChars * 4 + 1) } });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
     const readText = vi.spyOn(response, "text");
     const { onUnit } = collect();
@@ -373,6 +373,20 @@ describe("generateArtifact（逐次）の受信の上限", () => {
 
     expect(error).toMatchObject({ code: "API_ERROR" });
     expect(readText).not.toHaveBeenCalled();
+  });
+
+  it("Content-Length は UTF-8 のバイト数。文字数の上限以下の日本語（1 文字 3 バイト）は、読まずに中断しない", async () => {
+    const text = "あ".repeat(small.responseChars - 100);
+    const body = JSON.stringify({ candidates: [{ content: { parts: [{ text: `<p>${text}</p>` }] }, finishReason: "STOP" }] });
+    const bytes = new TextEncoder().encode(body).length;
+    expect(bytes).toBeGreaterThan(small.responseChars); // バイト数は、文字数の上限を超えている
+    const response = new Response(body, { headers: { "content-type": "application/json", "content-length": String(bytes) } });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    const { onUnit } = collect();
+
+    const result = await generateArtifact({ ...options, onUnit, sizeLimits: small });
+
+    expect(result.streamed).toBe(false);
   });
 
   it("SSE ではない応答が、申告なしに大きければ、読んだあとで、上限を超えたとして中断する", async () => {
@@ -412,7 +426,7 @@ describe("generateArtifact（逐次）の待ち時間", () => {
 
   // 指定の間隔で、SSE のイベントを 1 つずつ流す。最後まで流したら閉じる（hang なら、閉じずに止まる）。
   // 実際の fetch と同じく、通信を打ち切ると、読み込み中の本文が AbortError で失敗する。
-  function timedFetch(steps: { delay: number; text: string; finish?: string }[], end: "close" | "hang" = "close") {
+  function timedFetch(steps: { delay: number; text: string; finish?: string; thought?: boolean }[], end: "close" | "hang" = "close") {
     return vi.fn((_url: string, init: RequestInit) => {
       const encoder = new TextEncoder();
       let index = 0;
@@ -432,7 +446,11 @@ describe("generateArtifact（逐次）の待ち時間", () => {
           }
           const step = steps[index++]!;
           await new Promise((resolve) => setTimeout(resolve, step.delay));
-          if (!failed) controller.enqueue(encoder.encode(sseText([event(step.text, step.finish)])));
+          if (!failed) {
+            const body = event(step.text, step.finish);
+            if (step.thought) (body.candidates[0]!.content.parts[0] as { thought?: boolean }).thought = true;
+            controller.enqueue(encoder.encode(sseText([body])));
+          }
         },
       });
       return Promise.resolve(new Response(stream, { headers: sseHeaders }));
@@ -473,6 +491,53 @@ describe("generateArtifact（逐次）の待ち時間", () => {
     const error = await result;
     expect(units).toEqual([FIRST]);
     expect(error).toMatchObject({ code: "TIMEOUT", message: expect.stringMatching(/1 秒以上止まった/) });
+  });
+
+  it("思考パートが届いている間は、最初の応答の待ちのまま（途切れの待ちに張り替えない）。本文が届いてから張り替える", async () => {
+    vi.useFakeTimers();
+    const think = { first: 3_000, idle: 1_000, total: 10_000 };
+    // 思考パートが 1.5 秒おきに届く（途切れの待ち 1 秒より長い）。本文は 4 秒後に届く（最初の応答の待ち 3 秒より長いと失敗）
+    vi.stubGlobal(
+      "fetch",
+      timedFetch([
+        { delay: 800, text: "考え中", thought: true },
+        { delay: 1_500, text: "まだ考え中", thought: true },
+        { delay: 600, text: FIRST },
+        { delay: 100, text: SECOND + TAIL, finish: "STOP" },
+      ]),
+    );
+    const { units, onUnit } = collect();
+
+    const result = generateArtifact({
+      ...options,
+      onUnit,
+      timeouts: { firstResponseMs: think.first, idleMs: think.idle, totalMs: think.total },
+    });
+    await vi.advanceTimersByTimeAsync(3_500);
+
+    expect(await result).toMatchObject({ streamed: true, truncated: false });
+    expect(units).toEqual([FIRST, SECOND]);
+  });
+
+  it("思考パートだけが続いて本文が来ないときは、最初の応答の待ちで TIMEOUT", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", timedFetch(Array.from({ length: 10 }, () => ({ delay: 200, text: "考え中", thought: true }))));
+    const { onUnit } = collect();
+
+    const result = rejection(generateArtifact({ ...options, onUnit, timeouts: limits }));
+    await vi.advanceTimersByTimeAsync(1_100);
+
+    expect(await result).toMatchObject({ code: "TIMEOUT", message: expect.stringMatching(/1 秒以内に始まりませんでした/) });
+  });
+
+  it("finishReason が FINISH_REASON_UNSPECIFIED でも、正常終了として扱う", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event(DOC, "FINISH_REASON_UNSPECIFIED")])));
+    const { units, onUnit } = collect();
+
+    const result = streamedOf(await generateArtifact({ ...options, onUnit }));
+
+    expect(units).toEqual([FIRST, SECOND]);
+    expect(result.truncated).toBe(false);
   });
 
   it("全体の上限に達したとき、単位を渡していれば、そこまでで「打ち切り」として返す（書きかけの残りは捨てる）", async () => {

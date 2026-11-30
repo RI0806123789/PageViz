@@ -62,6 +62,14 @@ await runSuite("cancel", { serve, launch: { viewport: { width: 1280, height: 800
     }
     return false;
   };
+  const waitUntil = async (fn, timeoutMs) => {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      if (await fn()) return true;
+      await sleep(100);
+    }
+    return false;
+  };
   const hasOverlay = (page) => page.evaluate(() => !!document.getElementById("pageviz-root"));
   const h1Text = (page) => page.evaluate(() => document.getElementById("h")?.textContent);
 
@@ -204,6 +212,14 @@ await runSuite("cancel", { serve, launch: { viewport: { width: 1280, height: 800
     check("[SPA 遷移] 同一ページのハッシュ変化では done と表示を維持する",
       (await send({ type: "GET_STATE", tabId })).status === "done" && (await hasOverlay(page)));
 
+    // 同じ URL への replaceState / pushState（Chromium は url なしの {status: "loading"} で通知し、リロードと区別できない）
+    // でも、文書は同じなので、状態もオーバーレイも残る（complete のときの生存確認）
+    await page.evaluate(() => history.replaceState(null, "", location.href));
+    await page.evaluate(() => history.pushState({}, "", location.href));
+    await sleep(500);
+    check("[SPA 遷移] 同じ URL への replaceState / pushState では done と表示を維持する",
+      (await send({ type: "GET_STATE", tabId })).status === "done" && (await hasOverlay(page)));
+
     // 別パスへの SPA 遷移では、状態が idle に戻り、残っていたオーバーレイも除去される
     await page.evaluate(() => history.pushState({}, "", "/spa-next"));
     const gone = await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).then(() => true, () => false);
@@ -211,4 +227,17 @@ await runSuite("cancel", { serve, launch: { viewport: { width: 1280, height: 800
     check("[SPA 遷移] 別パスへの pushState で状態が idle に戻る", (await send({ type: "GET_STATE", tabId })).status === "idle");
     await page.close();
   }
+
+  // ---------- G2. リロードでは、状態が idle に戻る（文書と一緒に表示は消えている） ----------
+  {
+    const { page, tabId } = await open();
+    await configure("fast");
+    const first = await send({ type: "START", tabId });
+    check("[リロード] 初回実行が done になる", first.status === "done", JSON.stringify(first));
+    await page.reload();
+    const idle = await waitUntil(async () => (await send({ type: "GET_STATE", tabId })).status === "idle", 4000);
+    check("[リロード] リロードすると、状態が idle に戻る", idle);
+    await page.close();
+  }
+
 });

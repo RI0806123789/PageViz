@@ -360,4 +360,160 @@ describe("ジョブ制御の非同期競合", () => {
     const lastRestore = types.lastIndexOf("RESTORE");
     expect(lastRender === -1 || lastRestore > lastRender).toBe(true);
   });
+
+  const okFetch = () =>
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "<p>ok</p>" }] }, finishReason: "STOP" }] })),
+    );
+  const typesOf = (sent: { msg: unknown }[]): (string | undefined)[] => sent.map((m) => (m.msg as { type?: string }).type);
+
+  // 実際の Chromium の通知の形（e2e で観測）: #hash・pushState は {status: "loading", url}、
+  // 同じ URL への pushState / replaceState とリロードは、どちらも {status: "loading"}（url なし）→ {status: "complete"}。
+  it("同一ページ内の #hash 移動と、同じ URL への replaceState では、図解の表示と done を維持する（status: loading つきでも）", async () => {
+    const { sessionData, sentMessages } = setupChromeMock();
+    vi.stubGlobal("fetch", okFetch());
+    expect(await startJob(60)).toEqual({ status: "done" });
+    sentMessages.length = 0;
+
+    await handleTabUpdated(60, { status: "loading", url: "https://example.com/page#a" });
+    await handleTabUpdated(60, { status: "complete" });
+    await handleTabUpdated(60, { status: "loading" }); // 同じ URL への replaceState
+    await handleTabUpdated(60, { status: "complete" }); // content.js が応答する（同じ文書）
+    await handleTabUpdated(60, { status: "loading", url: "https://example.com/page" }); // ハッシュを外す pushState
+
+    expect(sessionData["job:60"]).toEqual({ status: "done" });
+    expect(typesOf(sentMessages)).not.toContain("RESTORE");
+    expect(typesOf(sentMessages)).toContain("PING");
+  });
+
+  it("リロード（complete で content.js が応答しない）では、待機に戻す", async () => {
+    let reloaded = false;
+    const { sessionData } = setupChromeMock({
+      onSendMessage: async (_tabId, msg) => {
+        const type = (msg as { type?: string }).type;
+        if (reloaded) throw new Error("Could not establish connection. Receiving end does not exist.");
+        if (type === "EXTRACT") {
+          return { ok: true, page: { title: "題", url: "https://example.com/page", text: "あ".repeat(150), truncated: false } };
+        }
+        return { ok: true };
+      },
+    });
+    vi.stubGlobal("fetch", okFetch());
+    expect(await startJob(66)).toEqual({ status: "done" });
+
+    await handleTabUpdated(66, { status: "loading" });
+    expect(sessionData["job:66"]).toEqual({ status: "done" }); // loading の時点では、まだ判断しない
+    reloaded = true;
+    await handleTabUpdated(66, { status: "complete" });
+    expect(sessionData["job:66"]).toBeUndefined();
+  });
+
+  it("エラーの状態は、complete の生存確認では消さない（content.js を注入していないので、応答がないのが当然）。loading では従来どおり消す", async () => {
+    const { sessionData } = setupChromeMock({
+      onSendMessage: async () => {
+        throw new Error("Receiving end does not exist.");
+      },
+    });
+    sessionData["job:68"] = { status: "error", code: "UNSUPPORTED_PAGE", message: "対象外" };
+
+    await handleTabUpdated(68, { status: "complete" });
+    expect(sessionData["job:68"]).toMatchObject({ status: "error" });
+
+    await handleTabUpdated(68, { status: "loading" });
+    expect(sessionData["job:68"]).toBeUndefined();
+  });
+
+  it("注入の前（準備中）の complete では、生存確認をせず、処理を打ち切らない", async () => {
+    let releaseKey!: () => void;
+    const keyGate = new Promise<void>((r) => (releaseKey = r));
+    // PING には応答しない（注入前に確かめてしまうと、文書が消えたと誤って判断し、打ち切る）
+    const { sessionData, sentMessages, chromeMock } = setupChromeMock({
+      onSendMessage: async (_tabId, msg) => {
+        const type = (msg as { type?: string }).type;
+        if (type === "PING") throw new Error("Receiving end does not exist.");
+        if (type === "EXTRACT") {
+          return { ok: true, page: { title: "題", url: "https://example.com/page", text: "あ".repeat(150), truncated: false } };
+        }
+        return { ok: true };
+      },
+    });
+    const originalGet = chromeMock.storage.local.get;
+    chromeMock.storage.local.get = vi.fn(async (key: string) => {
+      if (key === "apiKey") await keyGate;
+      return originalGet(key);
+    });
+    vi.stubGlobal("fetch", okFetch());
+
+    const job = startJob(67);
+    await handleTabUpdated(67, { status: "complete" });
+    releaseKey();
+    expect(await job).toEqual({ status: "done" });
+    expect(sessionData["job:67"]).toEqual({ status: "done" });
+    expect(typesOf(sentMessages)).not.toContain("PING");
+  });
+
+  it("サービスワーカーの再起動後（メモリの URL が失われた後）も、同一ページ内の #hash 移動では、図解の表示と done を維持する", async () => {
+    const { sessionData, sentMessages } = setupChromeMock();
+    vi.stubGlobal("fetch", okFetch());
+    expect(await startJob(61)).toEqual({ status: "done" });
+    expect(sessionData["jobUrl:61"]).toBe("https://example.com/page");
+
+    // サービスワーカーの再起動を、モジュールの読み直し（メモリの状態の消失）で真似る。storage.session は残る。
+    vi.resetModules();
+    const restarted = await import("./jobs");
+    sentMessages.length = 0;
+
+    await restarted.handleTabUpdated(61, { status: "loading", url: "https://example.com/page#sec2" });
+    await restarted.handleTabUpdated(61, { status: "complete" });
+    vi.resetModules();
+    const restartedAgain = await import("./jobs");
+    await restartedAgain.handleTabUpdated(61, { status: "loading", url: "https://example.com/page" });
+    expect(sessionData["job:61"]).toEqual({ status: "done" });
+    expect(typesOf(sentMessages)).not.toContain("RESTORE");
+
+    // 別のパスへの遷移では、再起動後でも、取り除いて待機に戻す
+    vi.resetModules();
+    const restartedThird = await import("./jobs");
+    await restartedThird.handleTabUpdated(61, { status: "loading", url: "https://example.com/other#x" });
+    expect(sessionData["job:61"]).toBeUndefined();
+    expect(typesOf(sentMessages)).toContain("RESTORE");
+  });
+
+  it("タブを閉じたら、表示したページの URL の記録も消す", async () => {
+    const { sessionData } = setupChromeMock();
+    vi.stubGlobal("fetch", okFetch());
+    await startJob(62);
+    expect(sessionData["jobUrl:62"]).toBeDefined();
+    await handleTabRemoved(62);
+    expect(sessionData["jobUrl:62"]).toBeUndefined();
+  });
+
+  it("止まったサービスワーカーが残した「処理中」（孤立）は、待たずに新しく始め、書きかけの表示を取り除く", async () => {
+    const { sessionData, sentMessages } = setupChromeMock();
+    vi.stubGlobal("fetch", okFetch());
+    const now = Date.now();
+    sessionData["job:63"] = { status: "loading", stage: "generate", startedAt: now - 1_000, stageStartedAt: now - 1_000 };
+
+    expect(await startJob(63)).toEqual({ status: "done" }); // 以前は、4 分間は「処理中」のまま返っていた
+    const types = typesOf(sentMessages);
+    expect(types).toContain("RESTORE");
+    expect(types.indexOf("RESTORE")).toBeLessThan(types.indexOf("EXTRACT"));
+  });
+
+  it("孤立した「処理中」を「中止」すると、書きかけの表示も取り除く。実行中の処理があるときは、余計な RESTORE を送らない", async () => {
+    const { sessionData, sentMessages } = setupChromeMock();
+    const now = Date.now();
+    sessionData["job:64"] = { status: "loading", stage: "render", startedAt: now, stageStartedAt: now };
+
+    expect(await cancelJob(64)).toEqual({ status: "idle" });
+    expect(sessionData["job:64"]).toBeUndefined();
+    expect(sentMessages.filter((m) => (m.msg as { type?: string }).type === "RESTORE")).toHaveLength(1);
+
+    // 準備の段階（表示はまだない）の孤立状態では、取り除く対象がない
+    sentMessages.length = 0;
+    sessionData["job:65"] = { status: "loading", stage: "extract", startedAt: now, stageStartedAt: now };
+    await cancelJob(65);
+    expect(sessionData["job:65"]).toBeUndefined();
+    expect(typesOf(sentMessages)).not.toContain("RESTORE");
+  });
 });

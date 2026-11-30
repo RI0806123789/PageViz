@@ -70,6 +70,10 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
 chrome.tabs.onRemoved.addListener((tabId) => {
   void handleTabRemoved(tabId).catch(() => undefined);
 });
+// プリレンダーされたタブへの置き換えでは、onRemoved が発火しない。置き換えられた（消えた）側のタブの処理を片付ける。
+chrome.tabs.onReplaced.addListener((_addedTabId, removedTabId) => {
+  void handleTabRemoved(removedTabId).catch(() => undefined);
+});
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   void handleTabUpdated(tabId, changeInfo).catch(() => undefined);
 });

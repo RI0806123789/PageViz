@@ -113,12 +113,22 @@ describe("SectionSplitter", () => {
       }
     });
 
-    it("自己終了 <section/> は深さを増やさず、属性値に / を含む通常の <section data-p=/a/b> は正しく開く", () => {
-      const selfClose = `${HEAD}<section/><section id="empty" />${A}<section data-p=/a/b><p>次</p></section>${TAIL}`;
+    it("<section/> は HTML5 では自己終了せず開く。閉じタグが来るまで、1 つの単位に含める", () => {
+      const selfClose = `${HEAD}<section/><p>中</p></section>${A}${TAIL}`;
       for (const size of [1, 5, 20]) {
         const { units, tail } = run(selfClose, size);
+        expect(units, `区切り ${size}`).toEqual([`${HEAD}<section/><p>中</p></section>`, A]);
+        expect(tail).toBe(TAIL);
+      }
+    });
+
+    it("引用符なしの属性値の末尾の / は、値の一部（自己終了ではない）。値の中の / や引用符の文字も誤認しない", () => {
+      const doc = `${HEAD}<section data-u=https://a.example/><p>中</p></section>${A}<section data-p=/a/b><p>次</p></section>${TAIL}`;
+      for (const size of [1, 5, 20]) {
+        const { units, tail } = run(doc, size);
         expect(units, `区切り ${size}`).toEqual([
-          `${HEAD}<section/><section id="empty" />${A}`,
+          `${HEAD}<section data-u=https://a.example/><p>中</p></section>`,
+          A,
           "<section data-p=/a/b><p>次</p></section>",
         ]);
         expect(tail).toBe(TAIL);
@@ -127,6 +137,22 @@ describe("SectionSplitter", () => {
   });
 
   describe("コードフェンス", () => {
+    it("フェンスの前の説明文も取り除く（互換モードになる生の文字を、先頭に出さない）", () => {
+      const withFence = "以下に図解します。\n\n```html\n" + DOC + "\n```\n";
+      for (const size of [1, 4, 9, withFence.length]) {
+        const { units, tail } = run(withFence, size);
+        expect(units[0]!.startsWith("<!doctype html>"), `区切り ${size}`).toBe(true);
+        expect(units).toEqual([HEAD + A, B]);
+        expect(tail).toBe(TAIL);
+      }
+    });
+
+    it("フェンスがなく、説明文だけが前にあるときは、最初の HTML タグから始める", () => {
+      const { units, tail } = run("図解です:\n" + DOC, 7);
+      expect(units).toEqual([HEAD + A, B]);
+      expect(tail).toBe(TAIL);
+    });
+
     it("先頭のフェンス（```html5 等を含む）は取り除き、末尾のフェンスと補足文も残りから取り除く", () => {
       const { units, tail } = run("```html5\n" + DOC + "\n```\n以上の図解を生成しました。", 6);
       expect(units).toEqual([HEAD + A, B]);
