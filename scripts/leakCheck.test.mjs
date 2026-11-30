@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { isTextAsset, leakKindsOf, scanBuildOutput } from "./leakCheck.mjs";
+import { isSecretFileName, leakKindsOf, readAsText, scanBuildOutput } from "./leakCheck.mjs";
 
 // 偽の値。このリポジトリのプライバシーチェックに、本物と誤認されないよう、文字列を分けて組み立てる。
 const googleKey = () => ["AI", "zaSy", "A".repeat(33)].join("");
@@ -35,13 +35,13 @@ describe("leakKindsOf", () => {
   });
 });
 
-describe("isTextAsset", () => {
-  it("テキストの成果物だけを、読む（画像・フォントなどのバイナリは、読まない）", () => {
-    for (const file of ["background.js", "popup.html", "manifest.json", "assets/index.css", "icons/a.svg", "x.js.map"]) {
-      expect([file, isTextAsset(file)]).toEqual([file, true]);
+describe("isSecretFileName", () => {
+  it("秘密情報を置くファイルの名前（.env・.pem・.key・id_rsa など）を、どの階層でも見分ける。公開鍵・ふつうの成果物は、含めない", () => {
+    for (const file of [".env", ".env.local", "assets/.env.production", "test.pem", "a/b/server.key", "id_rsa", "keys/id_ed25519", "c.p12", "d.pfx"]) {
+      expect([file, isSecretFileName(file)]).toEqual([file, true]);
     }
-    for (const file of ["icons/icon-16.png", "font.woff2", "a.wasm", "photo.jpg"]) {
-      expect([file, isTextAsset(file)]).toEqual([file, false]);
+    for (const file of ["background.js", "manifest.json", "id_rsa.pub", "keyboard.js", "monkey.svg", "env.js"]) {
+      expect([file, isSecretFileName(file)]).toEqual([file, false]);
     }
   });
 });
@@ -74,5 +74,51 @@ describe("scanBuildOutput", () => {
   it("混入がなければ、空", () => {
     fs.writeFileSync(path.join(dir, "background.js"), "console.log('ok');");
     expect(scanBuildOutput(dir, [devKey])).toEqual([]);
+  });
+});
+
+describe("拡張子の許可リストで素通りさせない（#48）", () => {
+  let dir;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-dist-"));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const privateKey = () => ["-----BEGIN ", "RSA PRIVATE KEY-----\nMIIB\n-----END ", "RSA PRIVATE KEY-----\n"].join("");
+
+  it("dist/.env と dist/test.pem を、名前と中身の両方で検出する。拡張子のないファイル・.md の中身も読む", () => {
+    fs.writeFileSync(path.join(dir, ".env"), `GEMINI_API_KEY=${devKey}\n`);
+    fs.writeFileSync(path.join(dir, "test.pem"), privateKey());
+    fs.writeFileSync(path.join(dir, "NOTES"), `key: ${googleKey()}`);
+    fs.writeFileSync(path.join(dir, "readme.md"), `token ${["gh", "p_", "c".repeat(30)].join("")}`);
+    fs.writeFileSync(path.join(dir, "clean.js"), "console.log(1);");
+
+    const leaks = scanBuildOutput(dir, [devKey]).sort((a, b) => a.file.localeCompare(b.file));
+
+    expect(leaks).toEqual([
+      { file: ".env", kinds: ["秘密情報のファイル名", "キーの値"] },
+      { file: "NOTES", kinds: ["Google API キーの形"] },
+      { file: "readme.md", kinds: ["トークン類の形"] },
+      { file: "test.pem", kinds: ["秘密情報のファイル名", "秘密鍵の形"] },
+    ]);
+  });
+
+  it("中身が空・形に当たらない秘密情報のファイル（.key）も、名前で検出する", () => {
+    fs.writeFileSync(path.join(dir, "server.key"), "");
+    expect(scanBuildOutput(dir, [devKey])).toEqual([{ file: "server.key", kinds: ["秘密情報のファイル名"] }]);
+  });
+
+  it("BOM つき UTF-16LE のファイルの中のキーも、検出する", () => {
+    fs.writeFileSync(path.join(dir, "data.txt"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`x ${googleKey()}`, "utf16le")]));
+    expect(scanBuildOutput(dir, [])).toEqual([{ file: "data.txt", kinds: ["Google API キーの形"] }]);
+  });
+
+  it("テキストとして読めないファイルも、Latin-1 として読み、ASCII のキーを見つける", () => {
+    const file = path.join(dir, "blob.bin");
+    fs.writeFileSync(file, Buffer.concat([Buffer.from([0x00, 0xff, 0x10]), Buffer.from(devKey), Buffer.from([0x00])]));
+    expect(readAsText(file)).toContain(devKey);
+    expect(scanBuildOutput(dir, [devKey])).toEqual([{ file: "blob.bin", kinds: ["キーの値"] }]);
   });
 });
