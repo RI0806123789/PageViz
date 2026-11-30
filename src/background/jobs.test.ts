@@ -360,4 +360,87 @@ describe("ジョブ制御の非同期競合", () => {
     const lastRestore = types.lastIndexOf("RESTORE");
     expect(lastRender === -1 || lastRestore > lastRender).toBe(true);
   });
+
+  const okFetch = () =>
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "<p>ok</p>" }] }, finishReason: "STOP" }] })),
+    );
+  const typesOf = (sent: { msg: unknown }[]): (string | undefined)[] => sent.map((m) => (m.msg as { type?: string }).type);
+
+  it("同じ URL への pushState / replaceState（読み込みの開始ではない）では、図解の表示と done を維持する", async () => {
+    const { sessionData, sentMessages } = setupChromeMock();
+    vi.stubGlobal("fetch", okFetch());
+    expect(await startJob(60)).toEqual({ status: "done" });
+    sentMessages.length = 0;
+
+    await handleTabUpdated(60, { url: "https://example.com/page" });
+    await handleTabUpdated(60, { url: "https://example.com/page#a" });
+    await handleTabUpdated(60, { url: "https://example.com/page#a" }); // 同じ URL への replaceState（ハッシュつき）
+    await handleTabUpdated(60, { url: "https://example.com/page" }); // ハッシュを外す
+
+    expect(sessionData["job:60"]).toEqual({ status: "done" });
+    expect(typesOf(sentMessages)).not.toContain("RESTORE");
+  });
+
+  it("サービスワーカーの再起動後（メモリの URL が失われた後）も、同一ページ内の #hash 移動では、図解の表示と done を維持する", async () => {
+    const { sessionData, sentMessages } = setupChromeMock();
+    vi.stubGlobal("fetch", okFetch());
+    expect(await startJob(61)).toEqual({ status: "done" });
+    expect(sessionData["jobUrl:61"]).toBe("https://example.com/page");
+
+    // サービスワーカーの再起動を、モジュールの読み直し（メモリの状態の消失）で真似る。storage.session は残る。
+    vi.resetModules();
+    const restarted = await import("./jobs");
+    sentMessages.length = 0;
+
+    await restarted.handleTabUpdated(61, { url: "https://example.com/page#sec2" });
+    await restarted.handleTabUpdated(61, { url: "https://example.com/page" });
+    expect(sessionData["job:61"]).toEqual({ status: "done" });
+    expect(typesOf(sentMessages)).not.toContain("RESTORE");
+
+    // 別のパスへの遷移では、再起動後でも、取り除いて待機に戻す
+    vi.resetModules();
+    const restartedAgain = await import("./jobs");
+    await restartedAgain.handleTabUpdated(61, { url: "https://example.com/other#x" });
+    expect(sessionData["job:61"]).toBeUndefined();
+    expect(typesOf(sentMessages)).toContain("RESTORE");
+  });
+
+  it("タブを閉じたら、表示したページの URL の記録も消す", async () => {
+    const { sessionData } = setupChromeMock();
+    vi.stubGlobal("fetch", okFetch());
+    await startJob(62);
+    expect(sessionData["jobUrl:62"]).toBeDefined();
+    await handleTabRemoved(62);
+    expect(sessionData["jobUrl:62"]).toBeUndefined();
+  });
+
+  it("止まったサービスワーカーが残した「処理中」（孤立）は、待たずに新しく始め、書きかけの表示を取り除く", async () => {
+    const { sessionData, sentMessages } = setupChromeMock();
+    vi.stubGlobal("fetch", okFetch());
+    const now = Date.now();
+    sessionData["job:63"] = { status: "loading", stage: "generate", startedAt: now - 1_000, stageStartedAt: now - 1_000 };
+
+    expect(await startJob(63)).toEqual({ status: "done" }); // 以前は、4 分間は「処理中」のまま返っていた
+    const types = typesOf(sentMessages);
+    expect(types).toContain("RESTORE");
+    expect(types.indexOf("RESTORE")).toBeLessThan(types.indexOf("EXTRACT"));
+  });
+
+  it("孤立した「処理中」を「中止」すると、書きかけの表示も取り除く。実行中の処理があるときは、余計な RESTORE を送らない", async () => {
+    const { sessionData, sentMessages } = setupChromeMock();
+    const now = Date.now();
+    sessionData["job:64"] = { status: "loading", stage: "render", startedAt: now, stageStartedAt: now };
+
+    expect(await cancelJob(64)).toEqual({ status: "idle" });
+    expect(sessionData["job:64"]).toBeUndefined();
+    expect(sentMessages.filter((m) => (m.msg as { type?: string }).type === "RESTORE")).toHaveLength(1);
+
+    // 準備の段階（表示はまだない）の孤立状態では、取り除く対象がない
+    sentMessages.length = 0;
+    sessionData["job:65"] = { status: "loading", stage: "extract", startedAt: now, stageStartedAt: now };
+    await cancelJob(65);
+    expect(sessionData["job:65"]).toBeUndefined();
+    expect(typesOf(sentMessages)).not.toContain("RESTORE");
+  });
 });
