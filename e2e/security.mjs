@@ -573,14 +573,13 @@ ${["write", "close", "open", "body", "head", "documentElement", "baseURI", "addE
   {
     const { pixel } = await createPixelReader(context);
     const GREEN = [0, 160, 0];
-    const RED = [255, 0, 0];
     const COVER = "position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:rgb(255,0,0)";
     // Gemini への要求の本文を記録する（抽出された本文を確かめる）
     const mockRecording = (html) =>
       sw.evaluate((body) => {
         self.__geminiRequests = [];
         self.fetch = async (_url, init) => {
-          self.__geminiRequests.push(String(init?.body ?? ""));
+          self.__geminiRequests.push(typeof init?.body === "string" ? init.body : "");
           return new Response(body);
         };
       }, JSON.stringify({ candidates: [{ content: { parts: [{ text: html }] }, finishReason: "STOP" }] }));
