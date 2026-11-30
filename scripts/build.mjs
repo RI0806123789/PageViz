@@ -95,7 +95,8 @@ if (dev) {
   // 配布用ビルドに、秘密情報が混入していないことを確かめる（値は出力しない。ファイルと種類だけ）。
   //  - .env・環境変数のキーの値そのもの（8 文字以上。短いダミーは、識別子などに偶然一致するので、使わない）
   //  - 値が分からなくても、秘密情報の形（Google API キー・各種トークン・秘密鍵）
-  // テキストのファイルだけを読む（scripts/leakCheck.mjs）。
+  //  - 秘密情報を置くファイルの名前（.env・.pem・.key・id_rsa など）
+  // 画像・フォントなどのバイナリ以外は、拡張子によらず読む（scripts/leakCheck.mjs）。
   const leaks = scanBuildOutput(join(root, "dist"), keysToKeepOut);
   if (leaks.length > 0) {
     const list = leaks.map((leak) => `${leak.file}（${leak.kinds.join("・")}）`).join(", ");
