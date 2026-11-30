@@ -24,6 +24,8 @@ type LexerState =
   | "before-attr"
   | "attr-double"
   | "attr-single"
+  | "before-value"
+  | "attr-unquoted"
   | "self-closing"
   | "markup-dec"
   | "bogus-comment"
@@ -38,6 +40,11 @@ type LexerState =
   | "rawtext-lt"
   | "rawtext-end-open"
   | "rawtext-end-rest";
+
+// 前置き文の後ろにある、コードフェンスの行（行頭の ``` と言語名・改行まで）
+const PREAMBLE_FENCE = /(?:^|\n)[ \t]*`{3,}[^\r\n`]*\r?\n/;
+// フェンスのない前置き文のときの、最初の HTML タグ（<!doctype> を含む）
+const FIRST_TAG = /<(?:!doctype\b|[a-z][a-z0-9-]*[\s/>])/i;
 
 function isAsciiAlpha(code: number): boolean {
   return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
@@ -85,8 +92,9 @@ export class SectionSplitter {
         }
         return;
       }
-      // 自己終了（<section/> 等）は閉じタグが来ないため、深さを増やさない。
-      if (name === "section" && !selfClosing) {
+      // HTML では <section/> も自己終了にならず、開始タグとして開く（閉じタグが来るまで section の中になる）。
+      // そのため selfClosing に関わらず深さを増やす（実際の DOM の入れ子と、深さをそろえる）。
+      if (name === "section") {
         this.depth += 1;
       }
       if (!selfClosing && RAWTEXT_TAGS.has(name)) {
@@ -153,6 +161,29 @@ export class SectionSplitter {
             this.state = "attr-single";
           } else if (ch === "/") {
             this.state = "self-closing";
+          } else if (ch === "=") {
+            this.state = "before-value";
+          } else if (ch === ">") {
+            completeTag(i + 1, false);
+          }
+          break;
+
+        case "before-value":
+          // 属性値の先頭。引用符なら文字列、空白は読み飛ばし、それ以外は引用符なしの値（末尾の "/" も値の一部）。
+          if (ch === '"') {
+            this.state = "attr-double";
+          } else if (ch === "'") {
+            this.state = "attr-single";
+          } else if (ch === ">") {
+            completeTag(i + 1, false);
+          } else if (!isTagSpace(ch)) {
+            this.state = "attr-unquoted";
+          }
+          break;
+
+        case "attr-unquoted":
+          if (isTagSpace(ch)) {
+            this.state = "before-attr";
           } else if (ch === ">") {
             completeTag(i + 1, false);
           }
@@ -307,14 +338,28 @@ export class SectionSplitter {
     return this.buffer.replace(CLOSING_FENCE, "");
   }
 
-  // 先頭のコードフェンスを取り除く。まだ判断できない（フェンスかもしれない短い文字列）なら false。
+  // 先頭の前置き文とコードフェンスを取り除く（最初の HTML タグより前を捨てる）。
+  // まだ判断できない（フェンスや最初のタグが、まだ届いていない）なら false。
+  // 例: "以下に図解します。\n```html\n<!doctype html>..."（前置き文がないと、互換モードに落ちて、先頭に生の文字が出る）
   private checkFence(final = false): boolean {
     const text = this.buffer.trimStart();
-    if (!final) {
-      if (text.length < 3) return false;
-      if (/^`{3,}/.test(text) && !/\r?\n/.test(text)) return false; // フェンスの行が、まだ終わっていない
+    let body: string | undefined;
+    if (text.startsWith("<")) {
+      body = text; // すでに HTML から始まっている（前置きなし）
+    } else {
+      const fence = PREAMBLE_FENCE.exec(text);
+      if (fence) {
+        body = text.slice(fence.index + fence[0].length);
+      } else {
+        const tag = FIRST_TAG.exec(text);
+        if (tag) body = text.slice(tag.index);
+      }
     }
-    this.buffer = text.replace(OPENING_FENCE, "");
+    if (body === undefined) {
+      if (!final) return false; // 前置きの途中かもしれない。次の追加を待つ。
+      body = text.replace(OPENING_FENCE, "");
+    }
+    this.buffer = body;
     this.scanned = 0;
     this.fenceChecked = true;
     return true;

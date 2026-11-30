@@ -8,7 +8,6 @@
 import {
   BLOCKED_URL_PATTERNS,
   MIN_PAGE_CHARS,
-  STALE_JOB_MS,
   SUPPORTED_URL_PATTERN,
 } from "../shared/constants";
 import {
@@ -130,6 +129,8 @@ interface RunningJob {
   streamId: string;
   render: RenderMode;
   enteredStage: boolean;
+  // content.js を注入し終えた（読み込み完了時の生存確認を、注入の前には行わない）
+  injected: boolean;
   initPromise?: Promise<JobState>;
 }
 const runningJobs = new Map<number, RunningJob>();
@@ -139,7 +140,7 @@ const latestJobs = new Map<number, RunningJob>();
 const revisions = new Map<number, number>();
 // 閉じられたタブの ID（閉じた後に遅れて完了した処理が storage.session に孤立キーを再生成しないため）
 const removedTabs = new Set<number>();
-// このサービスワーカー内で直前に打ち切られたタブ（cancelJob の削除完了前に再実行されたとき STALE_JOB_MS で空振りさせないため）
+// このサービスワーカー内で直前に打ち切られたタブ（cancelJob の削除完了前に再実行されたとき、残り状態への RESTORE を重ねないため）
 const abortedTabs = new Set<number>();
 // SPA 遷移で同一ページ内ハッシュ変化・リロード・別 URL 遷移を見分けるための直近の生 URL
 const tabUrls = new Map<number, string>();
@@ -169,6 +170,18 @@ function rememberRemovedTab(tabId: number): void {
 function stripHash(url: string): string {
   const index = url.indexOf("#");
   return index >= 0 ? url.slice(0, index) : url;
+}
+
+// 図解を表示したページの URL（# 以前）。サービスワーカーが止まって tabUrls（メモリ）が失われた後でも、
+// 「表示中のページと同じページ内の移動（#hash）か」を見分けるために、storage.session にも置く。
+// 状態が done のときだけ参照するので、古い値が残っていても害はない（次の done で上書きする）。
+const pageUrlKey = (tabId: number): string => `jobUrl:${tabId}`;
+
+async function loadPageUrl(tabId: number): Promise<string | undefined> {
+  const key = pageUrlKey(tabId);
+  const stored = await chrome.storage.session.get(key);
+  const value = stored[key];
+  return typeof value === "string" ? value : undefined;
 }
 
 function enqueueStateOp<T>(tabId: number, fn: () => Promise<T>): Promise<T> {
@@ -248,6 +261,7 @@ export async function startJob(tabId: number): Promise<JobState> {
     streamId: createStreamId(tabId),
     render: "none",
     enteredStage: false,
+    injected: false,
     initPromise,
   };
   runningJobs.set(tabId, job);
@@ -287,16 +301,29 @@ export function abortRunningJob(tabId: number): void {
  * 通信中でない段階（本文の抽出など）は打ち切れないので、実行中の処理が次の段階に進む前に止まる。
  */
 export async function cancelJob(tabId: number): Promise<JobState> {
+  // このサービスワーカーが実行中の処理を持たないのに、状態が「処理中」なら、止まった旧サービスワーカーの孤立状態。
+  // 逐次の表示の途中で止まっていると、書きかけの表示がページに残っているので、取り除く。
+  const hadRunning = runningJobs.has(tabId);
   const rev = interruptJob(tabId);
+  let orphanOverlay = false;
   await enqueueStateOp(tabId, async () => {
     if (removedTabs.has(tabId)) return;
     // 直後に新しい startJob が始まり、すでに段階を進めて状態を書いていたら上書きしない
     // （まだ段階に入っていない新しい処理の「待機」への巻き戻しは、前の処理の残り状態を消すために行う）。
     const active = runningJobs.get(tabId);
     if (revisions.get(tabId) !== rev && (!active || active.enteredStage)) return;
+    if (!hadRunning) orphanOverlay = mayHaveOverlay(await getJobState(tabId));
     await setJobState(tabId, idleState());
   });
+  if (orphanOverlay && revisions.get(tabId) === rev && !removedTabs.has(tabId)) {
+    await sendToTab(tabId, { type: "RESTORE", immediate: true }).catch(() => undefined);
+  }
   return idleState();
+}
+
+/** 重ねた表示がページに出ているかもしれない状態か（生成・表示の段階の「処理中」）。 */
+function mayHaveOverlay(state: JobState): boolean {
+  return state.status === "loading" && (state.stage === "generate" || state.stage === "render");
 }
 
 // ---------- 処理の本体 ----------
@@ -372,11 +399,13 @@ async function runJob(
   try {
     const current = await enqueueStateOp(tabId, () => getJobState(tabId));
     ensureActive();
-    // 処理中なら二重に始めない。ただし、サービスワーカーが途中で止まって「処理中」のまま
-    // 残った古い状態（タイムアウトを十分に過ぎたもの）や、直前に中止した処理の残り状態は、やり直しを妨げないよう無視する。
-    if (!wasAborted && current.status === "loading" && Date.now() - current.startedAt < STALE_JOB_MS) {
-      onInitialized(current);
-      return current;
+    // startJob が、このサービスワーカーで実行中の処理を弾いているので、ここで状態が「処理中」なら、
+    // サービスワーカーが途中で止まって残った孤立状態（生きている処理の状態ではない）。待たずに、新しく始める。
+    // 書きかけの表示がページに残っているかもしれないので、取り除く。直前に中止した処理の残り状態（wasAborted）は、
+    // 中止した処理自身が片付けるので、何もしない。
+    if (!wasAborted && mayHaveOverlay(current)) {
+      await sendToTab(tabId, { type: "RESTORE", immediate: true }).catch(() => undefined);
+      ensureActive();
     }
 
     const prerequisites = await checkPrerequisites(tabId, ensureActive);
@@ -399,6 +428,7 @@ async function runJob(
     const prepareState = await enter("prepare");
     onInitialized(prepareState);
     await injectContentScript(tabId);
+    job.injected = true;
     await enter("extract");
     const page = await extractFromTab(tabId);
     ensureActive();
@@ -425,6 +455,14 @@ async function runJob(
     ensureActive();
 
     const done: JobState = { status: "done" };
+    const pageUrl = tabUrls.get(tabId);
+    if (pageUrl !== undefined) {
+      // 表示したページの URL を、done より先に保存する（done が見えたとき、必ず URL もある）。
+      await enqueueStateOp(tabId, async () => {
+        if (!isCurrentJob(tabId, job)) return;
+        await chrome.storage.session.set({ [pageUrlKey(tabId)]: stripHash(pageUrl) });
+      });
+    }
     await writeState(done);
     return done;
   } catch (error) {
@@ -481,26 +519,50 @@ export async function handleOverlayClosed(tabId: number, streamId?: string): Pro
 export async function handleTabRemoved(tabId: number): Promise<void> {
   rememberRemovedTab(tabId);
   abortRunningJob(tabId);
-  await enqueueStateOp(tabId, () => setJobState(tabId, idleState()));
+  await enqueueStateOp(tabId, async () => {
+    await setJobState(tabId, idleState());
+    await chrome.storage.session.remove(pageUrlKey(tabId));
+  });
 }
 
-/** タブの読み込み開始または SPA 遷移（URL 変化）のとき。同一ページ内のハッシュ移動は除く。 */
+/**
+ * 表示中のページの URL（# 以前）。メモリの tabUrls を優先し、サービスワーカーの再起動で失われていれば、
+ * 状態が done のときに限り、保存しておいた URL を使う。
+ */
+async function knownPageUrl(tabId: number): Promise<string | undefined> {
+  const inMemory = tabUrls.get(tabId);
+  if (inMemory !== undefined) return inMemory;
+  if (runningJobs.has(tabId)) return undefined;
+  const state = await enqueueStateOp(tabId, () => getJobState(tabId));
+  if (state.status !== "done") return undefined;
+  return enqueueStateOp(tabId, () => loadPageUrl(tabId));
+}
+
+/**
+ * タブの URL 変化・読み込みの通知（tabs.onUpdated）。
+ *
+ * Chromium は、同一文書内の移動（#hash・pushState・replaceState）でも status: "loading" を付けて通知する。
+ * さらに、同じ URL への pushState / replaceState は url を含まず、リロードと同じ {status: "loading"} になる
+ * （実際の Chromium で確認）。そのため status では、読み込み直しかどうかを判断できない。
+ *  - url を含み、# 以前が変わった: 別のページへの移動。処理を打ち切り、重ねた表示を取り除いて、待機に戻す。
+ *  - url を含み、# 以前が同じ: 同一ページ内の移動とみなし、維持する。
+ *  - url を含まない loading: 重ねた表示がありうる状態（done・注入後の処理中）は、この時点では判断せず、
+ *    complete のときに、文書が生きているか確かめる。エラーの状態は、従来どおり、ここで待機に戻す。
+ */
 export async function handleTabUpdated(
   tabId: number,
   changeInfo: { status?: string; url?: string },
 ): Promise<void> {
   if (changeInfo.url !== undefined) {
-    const prevRaw = tabUrls.get(tabId);
+    const prevRaw = await knownPageUrl(tabId);
     tabUrls.set(tabId, changeInfo.url);
 
-    // 前回の URL が分かっており、生の URL は変わった（リロードではない）が # 以前が同じなら、
-    // 同一ページ内のハッシュ移動なので状態もオーバーレイも維持する（Chromium はこのとき status: "loading" も付ける）。
-    if (prevRaw !== undefined && prevRaw !== changeInfo.url && stripHash(prevRaw) === stripHash(changeInfo.url)) {
-      return;
-    }
+    // # 以前が同じなら、同一ページ内の移動なので、状態もオーバーレイも維持する。
+    // （# を外す移動などで、実際には読み込み直していた場合は、complete のときの生存確認で拾う。）
+    if (prevRaw !== undefined && stripHash(prevRaw) === stripHash(changeInfo.url)) return;
 
-    // サービスワーカー再起動後で prevRaw が未知かつ # を含む URL の場合は、実際に状態があるときだけリセットする。
-    if (prevRaw === undefined && changeInfo.url.includes("#") && !runningJobs.has(tabId)) {
+    // 前回の URL が分からず（サービスワーカーの再起動後など）、状態もないなら、取り除くものはない。
+    if (prevRaw === undefined && !runningJobs.has(tabId)) {
       const state = await enqueueStateOp(tabId, () => getJobState(tabId));
       if (state.status === "idle") return;
     }
@@ -517,7 +579,39 @@ export async function handleTabUpdated(
     return;
   }
 
-  if (changeInfo.status !== "loading") return;
-  tabUrls.delete(tabId);
+  if (changeInfo.status === "loading") {
+    // エラーの状態には、守る表示がない。読み込み直しかもしれないので、従来どおり待機に戻す。
+    if (runningJobs.has(tabId)) return;
+    const state = await enqueueStateOp(tabId, () => getJobState(tabId));
+    if (state.status === "error") await resetIfCurrent(tabId, interruptJob(tabId));
+    return;
+  }
+  if (changeInfo.status === "complete") await verifyDocumentAlive(tabId);
+}
+
+/**
+ * 読み込みの完了（complete）で、注入した content.js が、まだ同じ文書で生きているかを確かめる。
+ * 応答がなければ、文書が読み込み直された（リロード・同じ URL への移動など）ので、処理を打ち切り、待機に戻す
+ * （重ねた表示は、文書と一緒に消えている）。応答があれば、同一文書内の移動なので、何もしない。
+ */
+async function verifyDocumentAlive(tabId: number): Promise<void> {
+  const running = runningJobs.get(tabId);
+  if (running && !running.cancelled) {
+    // 注入の前なら、確かめるものがない（これから、読み込み後の文書に注入される）。
+    if (!running.injected) return;
+  } else {
+    // content.js を注入したはずの状態だけを確かめる（注入していない状態では、応答がないのが当然で、判断に使えない。
+    // 例: 対象外のページのエラーの後に、そのページの読み込みが終わる）。
+    const state = await enqueueStateOp(tabId, () => getJobState(tabId));
+    const injected = state.status === "done" || (state.status === "loading" && state.stage !== "prepare");
+    if (!injected) return;
+  }
+  const before = revisions.get(tabId);
+  const alive = await sendToTab(tabId, { type: "PING" }).then(
+    () => true,
+    () => false,
+  );
+  // 確かめている間に、新しい処理が始まった・別の解除が行われたなら、それに任せる。
+  if (alive || revisions.get(tabId) !== before) return;
   await resetIfCurrent(tabId, interruptJob(tabId));
 }

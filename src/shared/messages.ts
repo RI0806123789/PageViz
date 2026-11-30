@@ -46,6 +46,8 @@ export type ContentEvent = { type: "OVERLAY_CLOSED"; streamId?: string };
 //    コンテンツスクリプトは、現在の表示の streamId と違うものを無視する。
 export type ContentRequest =
   | { type: "EXTRACT" }
+  // 生存確認。応答があれば、注入したときの文書がまだ生きている（同一文書内の移動で、読み込み直していない）。
+  | { type: "PING" }
   | { type: "RENDER"; html: string; streamId?: string }
   | { type: "RENDER_START"; streamId: string; html: string } // 先頭から最初の <section> の終わりまで
   | { type: "RENDER_CHUNK"; streamId: string; html: string } // 完結した <section> 1 つ分（直前までの続き）
