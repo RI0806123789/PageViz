@@ -1,5 +1,6 @@
 // コンテンツスクリプト。サービスワーカーが chrome.scripting.executeScript で注入する。
 // 何度注入されても、リスナーは一度しか登録しない。
+import { assertNever } from "../shared/guards";
 import type { ContentEvent, ContentRequest, ContentResponse } from "../shared/messages";
 import { isTrustedBackgroundSender, parseContentRequest } from "../shared/messageGuard";
 import { extractPage } from "./extract";
@@ -46,6 +47,8 @@ async function handle(request: ContentRequest): Promise<ContentResponse> {
       // streamId つきは、その処理の表示のときだけ（古い処理が、新しい処理の表示を取り除かないように）。
       if (isOverlayShown(request.streamId)) hideOverlay(!request.immediate);
       return { ok: true };
+    default:
+      return assertNever(request, "サービスワーカーからの依頼");
   }
 }
 

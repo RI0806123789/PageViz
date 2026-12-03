@@ -4,19 +4,23 @@
 // 「どの段階にいるか」は実際の状態（サービスワーカーが保存）に基づいて示し、
 // 各段階の中の進みは時間に応じた「目安」で動かす。段階の終わりには到達させず
 // （100% は完了時のみ）、実際の進行より先走らないようにしている。
-import type { LoadingStage } from "../shared/messages";
+import { LOADING_STAGES, type LoadingStage } from "../shared/messages";
 
 export interface StageInfo {
   stage: LoadingStage;
   label: string;
 }
 
-export const STAGES: StageInfo[] = [
-  { stage: "prepare", label: "準備" },
-  { stage: "extract", label: "本文の抽出" },
-  { stage: "generate", label: "図解の生成（Gemini）" },
-  { stage: "render", label: "表示" },
-];
+// 段階の名前。Record にして、段階を足したとき、ここへの追記漏れが型エラーになるようにしている。
+const STAGE_LABELS: Record<LoadingStage, string> = {
+  prepare: "準備",
+  extract: "本文の抽出",
+  generate: "図解の生成（Gemini）",
+  render: "表示",
+};
+
+// 進む順は、LOADING_STAGES（src/shared/messages.ts。段階の唯一の定義）に従う。
+export const STAGES: StageInfo[] = LOADING_STAGES.map((stage) => ({ stage, label: STAGE_LABELS[stage] }));
 
 // 各段階が全体のどこからどれだけを占めるか（%）と、段階内で約 63% 進むまでの目安時間（ミリ秒）。
 // 生成が最も長く、所要時間も大きくばらつくため、広い範囲と長い時定数を割り当てている。

@@ -1,6 +1,7 @@
 // ブラウザ内ストレージ。API キー・同意状態・設定は同期されない storage.local に保存する。
 import { CONSENT_VERSION, DEFAULT_MODEL } from "./constants";
-import { type ErrorCode, type JobState, type LoadingStage, jobStorageKey } from "./messages";
+import { isRecord } from "./guards";
+import { type JobState, jobStorageKey, parseJobState } from "./messages";
 
 const KEY_API_KEY = "apiKey";
 const KEY_CONSENT = "consent";
@@ -15,53 +16,10 @@ export interface Settings {
   model: string;
 }
 
-const VALID_STAGES = new Set<LoadingStage>(["prepare", "extract", "generate", "render"]);
-const VALID_ERROR_CODES = new Set<ErrorCode>([
-  "NO_CONSENT",
-  "NO_API_KEY",
-  "UNSUPPORTED_PAGE",
-  "EMPTY_PAGE",
-  "EXTRACT_FAILED",
-  "API_ERROR",
-  "TIMEOUT",
-  "RENDER_FAILED",
-  "UNKNOWN",
-]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function extractSavedModel(raw: unknown): string | null {
   if (!isRecord(raw) || typeof raw.model !== "string") return null;
   const trimmed = raw.model.trim();
   return trimmed !== "" ? trimmed : null;
-}
-
-function isValidJobState(value: unknown): value is JobState {
-  if (!isRecord(value) || typeof value.status !== "string") return false;
-  switch (value.status) {
-    case "idle":
-    case "done":
-      return true;
-    case "loading":
-      return (
-        typeof value.stage === "string" &&
-        VALID_STAGES.has(value.stage as LoadingStage) &&
-        typeof value.startedAt === "number" &&
-        Number.isFinite(value.startedAt) &&
-        typeof value.stageStartedAt === "number" &&
-        Number.isFinite(value.stageStartedAt)
-      );
-    case "error":
-      return (
-        typeof value.code === "string" &&
-        VALID_ERROR_CODES.has(value.code as ErrorCode) &&
-        typeof value.message === "string"
-      );
-    default:
-      return false;
-  }
 }
 
 export async function getApiKey(): Promise<string | null> {
@@ -122,8 +80,7 @@ export async function saveSettings(settings: Settings): Promise<void> {
 export async function getJobState(tabId: number): Promise<JobState> {
   const key = jobStorageKey(tabId);
   const stored = await chrome.storage.session.get(key);
-  const raw = stored[key];
-  return isValidJobState(raw) ? raw : { status: "idle" };
+  return parseJobState(stored[key]) ?? { status: "idle" };
 }
 
 export async function setJobState(tabId: number, state: JobState): Promise<void> {

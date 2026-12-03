@@ -107,6 +107,20 @@ describe("generateArtifact", () => {
     },
   };
 
+  it("ヘッダーにできない形のキー（全角文字・空白）は、通信せず、ネットワークの問題ではなく、キーの形式の問題として伝える", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    for (const apiKey of ["ダミー値-secret", "secret ab cd", "secret\nabcd"]) {
+      const error = await rejection(generateArtifact({ ...options, apiKey }));
+      expect(error).toBeInstanceOf(GeminiError);
+      expect(error.message).toMatch(/API キーが無効.*空白|全角/);
+      expect(error.message).not.toMatch(/接続できません/);
+      expect(error.message).not.toContain(apiKey);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("HTTP 400 + API_KEY_INVALID は、キーが無効と伝え、理由も添える", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(invalidKeyBody, 400)));
 

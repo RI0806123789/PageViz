@@ -5,34 +5,11 @@ import {
   handleOverlayClosed,
   handleTabRemoved,
   handleTabUpdated,
-  isSupportedUrl,
   restoreJob,
   startJob,
   toErrorState,
 } from "./jobs";
 import { GeminiError } from "./gemini";
-
-describe("isSupportedUrl", () => {
-  it.each(["https://example.com/a", "http://localhost:3000/"])("%s は対象", (url) => {
-    expect(isSupportedUrl(url)).toBe(true);
-  });
-
-  it.each([
-    "chrome://version",
-    "chrome-extension://abc/popup.html",
-    "about:blank",
-    "file:///C:/a.html",
-    "https://chromewebstore.google.com/detail/x",
-    "https://chromewebstore.google.com",
-    "http://chromewebstore.google.com/detail/x",
-    "https://chrome.google.com/webstore/detail/x",
-    "http://chrome.google.com/webstore",
-    "",
-    undefined,
-  ])("%s は対象外", (url) => {
-    expect(isSupportedUrl(url)).toBe(false);
-  });
-});
 
 describe("toErrorState（API キーの伏せ字）", () => {
   // 偽のキー（8 文字以上。短い値は、ふつうの語を壊すので、伏せない）
