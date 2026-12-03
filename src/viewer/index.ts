@@ -20,6 +20,7 @@
 // 生成物（信頼できない）の、ページの移動（ページ由来のデータを URL に載せて外へ出す経路）は、この文書の外で防ぐ:
 // 殻のページ（shell.html）の CSP frame-src と、iframe の sandbox 属性（src/shell/index.ts）。
 // リンクは、文書の中では移動させず、利用者本人のクリックだけを、親に伝える（guard.ts）。
+import { assertNever } from "../shared/guards";
 import {
   VIEWER_OPEN_LINK,
   VIEWER_PLAY,
@@ -188,7 +189,10 @@ function onPortMessage(event: MessageEvent): void {
         closeDocument();
         if (message.animate) drawing = startDrawing(document);
       }
+      return;
     }
+    default:
+      assertNever(message, "viewer が受け取るメッセージ");
   }
 }
 

@@ -5,11 +5,7 @@
 // 状態の書き込みは、タブごとの世代番号（revisions）と直列キュー（stateChains）で守る。
 // 「待機」に戻す経路（cancelJob・restoreJob・handleOverlayClosed・タブの遷移/クローズ）は interruptJob と
 // resetIfCurrent を使い、処理自身の書き込みは writeStateIfCurrent を使う（後から始まった新しい処理の状態を上書きしない）。
-import {
-  BLOCKED_URL_PATTERNS,
-  MIN_PAGE_CHARS,
-  SUPPORTED_URL_PATTERN,
-} from "../shared/constants";
+import { MIN_PAGE_CHARS } from "../shared/constants";
 import {
   type ContentRequest,
   type ContentResponse,
@@ -21,7 +17,8 @@ import {
   loadingState,
 } from "../shared/messages";
 import { redactSecrets } from "../shared/geminiError";
-import { sanitizePage } from "../shared/pageMeta";
+import { parseContentResponse } from "../shared/messageGuard";
+import { isSupportedUrl, sanitizePage } from "../shared/pageMeta";
 import { getApiKey, getJobState, getSettings, hasConsent, setJobState } from "../shared/storage";
 import { JobCancelledError } from "./cancel";
 import { GeminiError, generateArtifact } from "./gemini";
@@ -35,11 +32,6 @@ class JobError extends Error {
     this.name = "JobError";
     this.code = code;
   }
-}
-
-export function isSupportedUrl(url: string | undefined): boolean {
-  if (!url || !SUPPORTED_URL_PATTERN.test(url)) return false;
-  return !BLOCKED_URL_PATTERNS.some((pattern) => pattern.test(url));
 }
 
 function errorState(code: ErrorCode, message: string): JobState {
@@ -60,8 +52,10 @@ export function toErrorState(error: unknown, secrets: string[] = []): JobState {
 const idleState = (): JobState => ({ status: "idle" });
 
 async function sendToTab(tabId: number, request: ContentRequest): Promise<ContentResponse> {
-  const response = (await chrome.tabs.sendMessage(tabId, request)) as ContentResponse | undefined;
-  return response ?? { ok: false, message: "ページから応答がありませんでした。" };
+  // コンテンツスクリプトの応答は、型の宣言を信用せず、実行時に形を確かめる（src/shared/messageGuard.ts）。
+  const raw: unknown = await chrome.tabs.sendMessage(tabId, request);
+  if (raw === undefined || raw === null) return { ok: false, message: "ページから応答がありませんでした。" };
+  return parseContentResponse(raw) ?? { ok: false, message: "ページからの応答の形式が正しくありません。" };
 }
 
 async function injectContentScript(tabId: number): Promise<void> {

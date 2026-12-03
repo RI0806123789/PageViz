@@ -25,12 +25,32 @@
       }
     },
     {
-      "files": ["src/viewer/**"],
+      "files": ["src/content/**"],
       "rules": {
         "no-restricted-globals": [
           "error",
-          { "name": "chrome", "message": "viewer は sandbox のページで、拡張機能 API に届かない（CSP とマニフェストの sandbox）。親との連携は postMessage だけ。" },
-          { "name": "browser", "message": "viewer は sandbox のページで、拡張機能 API に届かない。" }
+          { "name": "localStorage", "message": "コンテンツスクリプトの localStorage は、ホストページのもの（ページから読み書きできる）。拡張機能のデータは、chrome.storage（src/shared/storage.ts）に置く。" },
+          { "name": "sessionStorage", "message": "コンテンツスクリプトの sessionStorage は、ホストページのもの（ページから読み書きできる）。拡張機能のデータは、chrome.storage.session（src/shared/storage.ts）に置く。" }
+        ]
+      }
+    },
+    {
+      "files": ["src/popup/**", "src/options/**", "src/ui/**"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          { "name": "localStorage", "message": "ポップアップ・設定画面のデータは、chrome.storage（src/shared/storage.ts）に置く（localStorage は、拡張機能のストレージの保護・消去の対象にならない）。" },
+          { "name": "sessionStorage", "message": "ポップアップ・設定画面の処理状態は、chrome.storage.session（src/shared/storage.ts）に置く。" }
+        ]
+      }
+    },
+    {
+      "files": ["src/viewer/**", "src/shell/**"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          { "name": "chrome", "message": "viewer と shell は、マニフェストの sandbox.pages にある sandbox のページで、拡張機能 API に届かない（CSP とマニフェストの sandbox）。親との連携は postMessage・MessageChannel だけ。" },
+          { "name": "browser", "message": "viewer と shell は sandbox のページで、拡張機能 API に届かない。" }
         ]
       }
     },

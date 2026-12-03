@@ -9,7 +9,8 @@
 //
 // 送信元の判定は、sender.tab の有無ではなく、拡張機能のオリジン（chrome-extension://<id>/）で行う。
 // popup.html は、E2E ではタブとして開かれ、sender.tab が付くため。
-import type { BackgroundRequest, ContentEvent, ContentRequest } from "./messages";
+import { isRecord } from "./guards";
+import type { BackgroundRequest, ContentEvent, ContentRequest, ContentResponse } from "./messages";
 
 /** chrome.runtime.MessageSender のうち、検証に使う部分（テストで、同じ形の値を作れるように）。 */
 export interface MessageSenderLike {
@@ -21,9 +22,6 @@ export interface MessageSenderLike {
 
 // streamId は、サービスワーカーが作る短い文字列（<tabId>-<UUID>。jobs.ts の createStreamId）。異常に長いものは受け付けない。
 const MAX_STREAM_ID_CHARS = 200;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** タブの ID は、0 以上の整数。 */
 export const isTabId = (value: unknown): value is number =>
@@ -118,4 +116,28 @@ export function parseContentRequest(message: unknown): ContentRequest | null {
     default:
       return null;
   }
+}
+
+/**
+ * コンテンツスクリプト → サービスワーカーの応答。形が正しくなければ null。
+ * 応答は、ホストページと同じプロセスで動くコンテンツスクリプトが作るので、型の宣言を信用せず、実行時に確かめる。
+ * 余計なプロパティは捨てて、ContentResponse の形だけの、新しい値を返す。
+ */
+export function parseContentResponse(message: unknown): ContentResponse | null {
+  if (!isRecord(message)) return null;
+  if (message.ok === false) {
+    return typeof message.message === "string" ? { ok: false, message: message.message } : null;
+  }
+  if (message.ok !== true) return null;
+  if ("page" in message) {
+    const { page } = message;
+    if (!isRecord(page)) return null;
+    const { title, url, text, truncated } = page;
+    return typeof title === "string" && typeof url === "string" && typeof text === "string" && typeof truncated === "boolean"
+      ? { ok: true, page: { title, url, text, truncated } }
+      : null;
+  }
+  const { closed } = message;
+  if (closed === undefined) return { ok: true };
+  return typeof closed === "boolean" ? { ok: true, closed } : null;
 }

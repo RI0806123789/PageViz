@@ -1,6 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { MAX_PAGE_CHARS, MAX_PAGE_TITLE_CHARS, MAX_PAGE_URL_CHARS } from "./constants";
-import { sanitizePage, sanitizeTitle, sanitizeUrl } from "./pageMeta";
+import { isSupportedUrl, sanitizePage, sanitizeTitle, sanitizeUrl } from "./pageMeta";
+
+describe("isSupportedUrl", () => {
+  it.each(["https://example.com/a", "http://localhost:3000/"])("%s は対象", (url) => {
+    expect(isSupportedUrl(url)).toBe(true);
+  });
+
+  it.each([
+    "chrome://version",
+    "chrome-extension://abc/popup.html",
+    "about:blank",
+    "file:///C:/a.html",
+    "https://chromewebstore.google.com/detail/x",
+    "https://chromewebstore.google.com",
+    "http://chromewebstore.google.com/detail/x",
+    "https://chrome.google.com/webstore/detail/x",
+    "http://chrome.google.com/webstore",
+    "",
+    undefined,
+  ])("%s は対象外", (url) => {
+    expect(isSupportedUrl(url)).toBe(false);
+  });
+});
 
 describe("sanitizePage（サービスワーカーでの再整形）", () => {
   const base = { title: "題", url: "https://example.com/a", text: "本文", truncated: false };

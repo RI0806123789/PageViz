@@ -8,6 +8,7 @@ import {
   parseBackgroundRequest,
   parseContentEvent,
   parseContentRequest,
+  parseContentResponse,
 } from "./messageGuard";
 
 const ID = "abcdefghijklmnopabcdefghijklmnop";
@@ -145,6 +146,46 @@ describe("parseContentRequest", () => {
       { type: "UNKNOWN" },
     ]) {
       expect([bad, parseContentRequest(bad)]).toEqual([bad, null]);
+    }
+  });
+});
+
+describe("parseContentResponse", () => {
+  const page = { title: "題", url: "https://example.com/", text: "本文", truncated: false };
+
+  it("抽出の成功・表示の成功・失敗を、正しい形で受け付ける", () => {
+    expect(parseContentResponse({ ok: true, page })).toEqual({ ok: true, page });
+    expect(parseContentResponse({ ok: true })).toEqual({ ok: true });
+    expect(parseContentResponse({ ok: true, closed: true })).toEqual({ ok: true, closed: true });
+    expect(parseContentResponse({ ok: true, closed: false })).toEqual({ ok: true, closed: false });
+    expect(parseContentResponse({ ok: false, message: "失敗" })).toEqual({ ok: false, message: "失敗" });
+  });
+
+  it("余計なプロパティは捨てる", () => {
+    expect(parseContentResponse({ ok: true, page: { ...page, extra: 1 }, extra: 2 })).toEqual({ ok: true, page });
+    expect(parseContentResponse({ ok: false, message: "m", extra: 1 })).toEqual({ ok: false, message: "m" });
+  });
+
+  it("形が壊れた応答は null", () => {
+    for (const bad of [
+      null,
+      undefined,
+      "ok",
+      [],
+      {},
+      { ok: "true" },
+      { ok: 1 },
+      { ok: false },
+      { ok: false, message: 1 },
+      { ok: true, page: null },
+      { ok: true, page: "x" },
+      { ok: true, page: undefined },
+      { ok: true, page: { ...page, title: 1 } },
+      { ok: true, page: { ...page, truncated: "no" } },
+      { ok: true, page: { title: "題" } },
+      { ok: true, closed: "yes" },
+    ]) {
+      expect([bad, parseContentResponse(bad)]).toEqual([bad, null]);
     }
   });
 });
