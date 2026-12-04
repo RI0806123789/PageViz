@@ -1,18 +1,33 @@
 // ポップアップ / サービスワーカー / コンテンツスクリプト間のメッセージ定義。
+import { isRecord } from "./guards";
 
-export type ErrorCode =
-  | "NO_CONSENT" // 同意が未取得（ポップアップが同意画面を出す）
-  | "NO_API_KEY" // API キー未設定（ポップアップが設定画面へ誘導する）
-  | "UNSUPPORTED_PAGE" // chrome:// など拡張機能が動作しないページ
-  | "EMPTY_PAGE" // 本文がほとんどない
-  | "EXTRACT_FAILED"
-  | "API_ERROR"
-  | "TIMEOUT"
-  | "RENDER_FAILED"
-  | "UNKNOWN";
+// エラーコードの唯一の定義。型（ErrorCode）も、保存した状態の検証（parseJobState）も、ここから導く。
+// コードを足すときは、この配列だけを直す（検証の一覧が別にあって、足し忘れて、保存した状態が「待機」に
+// 消されることがない）。意味は、各コードの後ろの注釈。
+export const ERROR_CODES = [
+  "NO_CONSENT", // 同意が未取得（ポップアップが同意画面を出す）
+  "NO_API_KEY", // API キー未設定（ポップアップが設定画面へ誘導する）
+  "UNSUPPORTED_PAGE", // chrome:// など拡張機能が動作しないページ
+  "EMPTY_PAGE", // 本文がほとんどない
+  "EXTRACT_FAILED",
+  "API_ERROR",
+  "TIMEOUT",
+  "RENDER_FAILED",
+  "UNKNOWN",
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
 
-// 生成中の段階。ポップアップの円形プログレスバーが、この段階をもとに進み具合を示す。
-export type LoadingStage = "prepare" | "extract" | "generate" | "render";
+// 生成中の段階（進む順）。ポップアップの円形プログレスバーが、この段階をもとに進み具合を示す。
+export const LOADING_STAGES = ["prepare", "extract", "generate", "render"] as const;
+export type LoadingStage = (typeof LOADING_STAGES)[number];
+
+export function isErrorCode(value: unknown): value is ErrorCode {
+  return typeof value === "string" && (ERROR_CODES as readonly string[]).includes(value);
+}
+
+export function isLoadingStage(value: unknown): value is LoadingStage {
+  return typeof value === "string" && (LOADING_STAGES as readonly string[]).includes(value);
+}
 
 export type JobState =
   | { status: "idle" }
@@ -20,6 +35,33 @@ export type JobState =
   | { status: "loading"; stage: LoadingStage; startedAt: number; stageStartedAt: number }
   | { status: "done" }
   | { status: "error"; code: ErrorCode; message: string };
+
+/**
+ * ストレージ・メッセージの応答など、境界から届いた値を、処理状態として読む。形が正しくなければ null。
+ * 余計なプロパティは捨てて、JobState の形だけの、新しい値を返す。
+ */
+export function parseJobState(value: unknown): JobState | null {
+  if (!isRecord(value)) return null;
+  switch (value.status) {
+    case "idle":
+      return { status: "idle" };
+    case "done":
+      return { status: "done" };
+    case "loading": {
+      const { stage, startedAt, stageStartedAt } = value;
+      if (!isLoadingStage(stage)) return null;
+      if (typeof startedAt !== "number" || !Number.isFinite(startedAt)) return null;
+      if (typeof stageStartedAt !== "number" || !Number.isFinite(stageStartedAt)) return null;
+      return { status: "loading", stage, startedAt, stageStartedAt };
+    }
+    case "error":
+      return isErrorCode(value.code) && typeof value.message === "string"
+        ? { status: "error", code: value.code, message: value.message }
+        : null;
+    default:
+      return null;
+  }
+}
 
 // 生成中の状態を作る。段階が進むときは、全体の開始時刻を引き継ぐ。
 // 最初の段階（startedAt を省く）では、全体の開始と段階の開始が同じ時刻になるよう、時刻を 1 回だけ読む。
@@ -35,8 +77,16 @@ export type BackgroundRequest =
   | { type: "CANCEL"; tabId: number } // 生成中の「中止」
   | { type: "GET_STATE"; tabId: number };
 
+// メッセージの type の一覧（型の union と、ずれていないことを、コンパイル時に確かめる）。
+// 設計図（PageViz-flow.drawio）に、すべてのメッセージが書かれているかを、scripts/drawio.test.mjs が、この一覧で確かめる。
+type AssertNever<T extends never> = T;
+export const BACKGROUND_REQUEST_TYPES = ["START", "RESTORE", "CANCEL", "GET_STATE"] as const;
+export type BackgroundRequestTypesComplete = AssertNever<Exclude<BackgroundRequest["type"], (typeof BACKGROUND_REQUEST_TYPES)[number]>>;
+
 // コンテンツスクリプト → サービスワーカー
 export type ContentEvent = { type: "OVERLAY_CLOSED"; streamId?: string };
+export const CONTENT_EVENT_TYPES = ["OVERLAY_CLOSED"] as const;
+export type ContentEventTypesComplete = AssertNever<Exclude<ContentEvent["type"], (typeof CONTENT_EVENT_TYPES)[number]>>;
 
 // サービスワーカー → コンテンツスクリプト
 // 表示は 2 通り。
@@ -53,6 +103,8 @@ export type ContentRequest =
   | { type: "RENDER_CHUNK"; streamId: string; html: string } // 完結した <section> 1 つ分（直前までの続き）
   | { type: "RENDER_END"; streamId: string; html: string; truncated: boolean } // 残り。truncated: 途中で打ち切られた
   | { type: "RESTORE"; streamId?: string; immediate?: boolean }; // streamId つきは、その表示のときだけ取り除く
+export const CONTENT_REQUEST_TYPES = ["EXTRACT", "PING", "RENDER", "RENDER_START", "RENDER_CHUNK", "RENDER_END", "RESTORE"] as const;
+export type ContentRequestTypesComplete = AssertNever<Exclude<ContentRequest["type"], (typeof CONTENT_REQUEST_TYPES)[number]>>;
 
 export interface ExtractedPage {
   title: string;

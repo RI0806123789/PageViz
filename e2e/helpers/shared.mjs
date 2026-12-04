@@ -53,3 +53,44 @@ export const tabIdOf = (sw, urlPattern) =>
 
 /** 拡張機能のページ（ポップアップなど）から、サービスワーカーへメッセージを送る。 */
 export const sendMessage = (page, message) => page.evaluate((m) => chrome.runtime.sendMessage(m), message);
+
+// ---------- 検証用のページとサーバー ----------
+
+/** html を、どのパスにも、そのまま返す、HTTP サーバーの処理（runSuite の serve に渡す）。 */
+export const serveHtml = (html) => (_req, res) => {
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+  res.end(html);
+};
+
+/** 画面が 1280×800 の Chromium で走らせる（runSuite の launch に渡す）。 */
+export const DESKTOP_LAUNCH = { viewport: { width: 1280, height: 800 } };
+
+/**
+ * 背景が薄い橙色で、縦に長い（3000px）、検証用の記事のページ。塗り替えの前後を、背景の画素で見分ける。
+ * @param {string} headingAttrs 見出し（<h1>）に足す属性（例: 'id="h"'）
+ */
+export const tallArticle = (headingAttrs = "") => `<!doctype html><html lang="ja"><head><title>t</title>
+<style>html,body{margin:0;background:#ffe4b5;height:3000px}</style></head><body>
+<main><h1${headingAttrs ? ` ${headingAttrs}` : ""}>見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
+
+// ---------- 拡張機能のページから、メッセージを送る ----------
+
+/** 拡張機能のページ（ポップアップ）を開き、サービスワーカーへメッセージを送る関数を返す。 */
+export async function openSender(context, id) {
+  const sender = await context.newPage();
+  await sender.goto(`chrome-extension://${id}/popup.html`);
+  return { sender, send: (message) => sendMessage(sender, message) };
+}
+
+// ---------- オーバーレイ（#pageviz-root）の有無 ----------
+
+/** ページに、オーバーレイのホストがあるか。 */
+export const hasOverlay = (page) => page.evaluate(() => !!document.getElementById("pageviz-root"));
+
+/** オーバーレイが取り除かれるまで待つ（解除は、逆向きの演出の後に取り除くので、待つ）。取り除かれたら true、時間切れなら false。 */
+export const overlayGone = (page, timeout = 4000) =>
+  page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout }).then(() => true, () => false);
+
+/** オーバーレイが現れるまで待つ。現れたら true、時間切れなら false。 */
+export const overlayShown = (page, timeout = 4000) =>
+  page.waitForFunction(() => !!document.getElementById("pageviz-root"), null, { timeout }).then(() => true, () => false);

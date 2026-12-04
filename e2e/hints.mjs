@@ -8,15 +8,10 @@
 //   H. 生成物の <link>（HTML に書かれたもの）と、スクリプトが作った <link>
 import dgram from "node:dgram";
 import http from "node:http";
-import { findViewerFrame, mockGemini, seedStorage, sendMessage, sleep, tabIdOf } from "./helpers/shared.mjs";
+import { DESKTOP_LAUNCH, findViewerFrame, mockGemini, openSender, seedStorage, serveHtml, sleep, tabIdOf } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title></head><body><main><h1>見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
-const serve = (_req, res) => {
-  res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-  res.end(ARTICLE);
-};
-
 // 外のサーバー。別のポート（＝別のオリジン）。接続の数と、要求を数える。
 const probe = { connections: 0, requests: [] };
 const probeServer = http.createServer((req, res) => {
@@ -47,11 +42,9 @@ const artifact = (head, script = "") =>
   `<!doctype html><html><head><title>t</title>${head}</head><body><main><section><h1 id="real">結果</h1></section></main>${script ? `<script>${script}</script>` : ""}</body></html>`;
 
 try {
-  await runSuite("hints", { serve, launch: { viewport: { width: 1280, height: 800 } } }, async ({ context, sw, id, check, url, origin }) => {
+  await runSuite("hints", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url, origin }) => {
     await seedStorage(sw);
-    const sender = await context.newPage();
-    await sender.goto(`chrome-extension://${id}/popup.html`);
-    const send = (msg) => sendMessage(sender, msg);
+    const { send } = await openSender(context, id);
 
     // 生成物を表示して、ヒントが働くのを待ち、外のサーバーに届いたものを返す。
     const trial = async (html, wait = 2500) => {

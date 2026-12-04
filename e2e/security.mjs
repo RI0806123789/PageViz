@@ -17,7 +17,7 @@
 //      開く依頼にすり替える・SVG の <a xlink:href> や空の href で viewer を移動させる（#47）
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { focusOverlayElement } from "./helpers/shadow.mjs";
-import { findViewerFrame, mockGemini, seedStorage, sendMessage, sleep, tabIdOf } from "./helpers/shared.mjs";
+import { DESKTOP_LAUNCH, findViewerFrame, hasOverlay, mockGemini, openSender, overlayGone, seedStorage, sleep, tabIdOf } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title></head><body><main><h1>見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
@@ -56,11 +56,9 @@ const serve = (req, res) => {
   res.end(req.url?.startsWith("/clobber") ? CLOBBER_PAGE : req.url?.startsWith("/hidden") ? HIDDEN_PAGE : ARTICLE);
 };
 
-await runSuite("security", { serve, launch: { viewport: { width: 1280, height: 800 } } }, async ({ context, sw, id, check, url, origin }) => {
+await runSuite("security", { serve, launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url, origin }) => {
   await seedStorage(sw);
-  const sender = await context.newPage();
-  await sender.goto(`chrome-extension://${id}/popup.html`);
-  const send = (msg) => sendMessage(sender, msg);
+  const { send } = await openSender(context, id);
 
   const viewerOf = async (page) => {
     for (let i = 0; i < 80; i++) {
@@ -78,7 +76,7 @@ await runSuite("security", { serve, launch: { viewport: { width: 1280, height: 8
   };
   const restore = async (page, tabId) => {
     await send({ type: "RESTORE", tabId });
-    await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).catch(() => {});
+    await overlayGone(page);
   };
 
   // ---------- A. ホストページが、viewer に割り込む ----------
@@ -164,7 +162,7 @@ setTimeout(() => { for (const attempt of attempts) { try { attempt(); } catch (e
     console.log("INFO  攻撃の後の、子フレームの URL:", JSON.stringify(frameUrls));
     check("B: どのフレームも、外部の http(s) ページに置き換わっていない（フィッシング表示にならない）", frameUrls.every((u) => !u.startsWith("http")), JSON.stringify(frameUrls));
     check("B: 新しいタブ（ポップアップ）も、開かれない", context.pages().filter((p) => p.url().includes("/leak")).length === 0);
-    check("B: オーバーレイが残っている（フィッシング用の別ページに、置き換えられていない）", await page.evaluate(() => !!document.getElementById("pageviz-root")));
+    check("B: オーバーレイが残っている（フィッシング用の別ページに、置き換えられていない）", await hasOverlay(page));
     await restore(page, tabId);
     await page.close();
   }
@@ -666,7 +664,7 @@ ${["write", "close", "open", "body", "head", "documentElement", "baseURI", "addE
       await page.evaluate(() => { document.getElementById("pageviz-root").inert = true; });
       await sleep(200);
       await page.mouse.click(1280 - 14 - 40, 14 + 12); // 右上の「元の表示に戻す」
-      const gone = await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).then(() => true, () => false);
+      const gone = await overlayGone(page);
       const state = await waitIdle(tabId);
       check("G: inert にされた後も、閉じるボタンで解除でき、状態が「待機」になる", gone && state.status === "idle", JSON.stringify({ gone, state }));
       await page.close();
@@ -684,7 +682,7 @@ ${["write", "close", "open", "body", "head", "documentElement", "baseURI", "addE
       const before = await stateOf(tabId);
       await page.evaluate(`(${detach.toString()})()`);
       const state = await waitIdle(tabId);
-      const host = await page.evaluate(() => !!document.getElementById("pageviz-root"));
+      const host = await hasOverlay(page);
       check(`G: ページがホストを「${name}」と、表示を終わりにして、状態が「待機」になる`, before.status === "done" && state.status === "idle" && !host, JSON.stringify({ before, state, host }));
       await page.close();
     }
@@ -704,7 +702,7 @@ ${["write", "close", "open", "body", "head", "documentElement", "baseURI", "addE
       const shown = await settleOn(page, GREEN);
       check("G: 結果が表示される", near(shown, GREEN), JSON.stringify(shown));
       await page.mouse.click(1280 - 14 - 40, 14 + 12);
-      const gone = await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).then(() => true, () => false);
+      const gone = await overlayGone(page);
       const state = await waitIdle(tabId);
       check("G: 閉じるボタンで解除でき、状態が「待機」になる", gone && state.status === "idle", JSON.stringify({ gone, state }));
       await page.close();

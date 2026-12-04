@@ -8,8 +8,10 @@ import {
   API_TOTAL_TIMEOUT_MS,
   GEMINI_ENDPOINT,
 } from "../shared/constants";
+import { INVALID_API_KEY_FORMAT_MESSAGE, isValidApiKeyFormat } from "../shared/apiKey";
 import { createFetchGuard } from "../shared/fetchGuard";
 import { type ApiErrorBody, describeApiError, parseApiError } from "../shared/geminiError";
+import { assertNever } from "../shared/guards";
 import { JobCancelledError } from "./cancel";
 import { stripCodeFence } from "./codeFence";
 import type { ErrorCode, ExtractedPage } from "../shared/messages";
@@ -120,6 +122,8 @@ function timeoutMessage(kind: TimeoutKind, limits: GenerateTimeouts): string {
       return `Gemini の応答が ${seconds(limits.idleMs)} 秒以上止まったため中断しました。ネットワークを確認して、再実行してください。`;
     case "total":
       return `生成が ${seconds(limits.totalMs)} 秒を超えたため中断しました。ページを短くするか、より速いモデルをお試しください。`;
+    default:
+      return assertNever(kind, "待ち時間の種類");
   }
 }
 
@@ -281,6 +285,9 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     ...options.sizeLimits,
   };
   if (signal?.aborted) throw new JobCancelledError();
+  // 全角文字や途中の空白があるキーは、ヘッダーにできず、fetch が通信する前に TypeError を投げる。
+  // それを、下の catch が「ネットワークに接続できない」と取り違えないよう、送る前に確かめる（src/shared/apiKey.ts）。
+  if (!isValidApiKeyFormat(apiKey)) throw new GeminiError("API_ERROR", INVALID_API_KEY_FORMAT_MESSAGE);
 
   // 待ち時間は 3 つ。全体の上限と、「最初の応答まで」→（データが届くたびに）「次のデータまで」に張り替える待ち。
   // 届き続けている間は、全体の上限まで打ち切らない。外からの中止の信号も、この通信の打ち切りにつながる。

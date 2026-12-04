@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ACTION_LABEL } from "../shared/constants";
-import { type BackgroundRequest, type JobState, jobStorageKey, loadingState } from "../shared/messages";
+import { type BackgroundRequest, type JobState, jobStorageKey, loadingState, parseJobState } from "../shared/messages";
 import { giveConsent } from "../shared/storage";
 import { ConsentView } from "./ConsentView";
 import { Header } from "../ui/Header";
@@ -8,8 +8,13 @@ import { GenerationProgress } from "./GenerationProgress";
 
 const IDLE: JobState = { status: "idle" };
 
-function send(request: BackgroundRequest): Promise<JobState> {
-  return chrome.runtime.sendMessage(request) as Promise<JobState>;
+// サービスワーカーの応答は、型の宣言を信用せず、実行時に形を確かめる。読めない応答は、通信の失敗として扱う
+// （呼び出し側の catch が、エラーの表示にする）。
+async function send(request: BackgroundRequest): Promise<JobState> {
+  const response: unknown = await chrome.runtime.sendMessage(request);
+  const state = parseJobState(response);
+  if (!state) throw new Error("サービスワーカーの応答の形式が正しくありません。");
+  return state;
 }
 
 export function App() {
@@ -77,7 +82,8 @@ export function App() {
     const key = jobStorageKey(tabId);
     const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area !== "session" || !(key in changes)) return;
-      const next = (changes[key]?.newValue as JobState | undefined) ?? IDLE;
+      // 取り除かれた（newValue がない）・形が壊れている状態は、待機として扱う（storage.ts の getJobState と同じ）。
+      const next = parseJobState(changes[key]?.newValue) ?? IDLE;
       if (cancellingRef.current && next.status !== "idle") return;
       hasLiveUpdateRef.current = true;
       applyJob(next);

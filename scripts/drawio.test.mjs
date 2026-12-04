@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import * as messages from "../src/shared/messages";
 
 // vitest は、リポジトリの直下で動く（jsdom 環境では、import.meta.url が file: として扱えないため、cwd から探す）。
 const xml = fs.readFileSync(path.join(process.cwd(), "PageViz-flow.drawio"), "utf8");
@@ -92,6 +93,74 @@ describe("PageViz-flow.drawio の構造", () => {
       "messageGuard", // メッセージの送信元・形の検証
     ]) {
       expect([keyword, text.includes(keyword)]).toEqual([keyword, true]);
+    }
+  });
+
+  // ---------- ソースとの同期（#51）: 一覧は、ソースの定数から読む。図に、書き写した一覧を持たない ----------
+
+  const text = [...doc.querySelectorAll("mxCell")].map((c) => c.getAttribute("value") ?? "").join("\n");
+  // 名前が、別の名前の一部（RENDER が RENDER_START の一部、など）で、一致したことにならないよう、前後の語の文字を除く。
+  const mentions = (name) => new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`).test(text);
+
+  it("すべてのエラーコード（ERROR_CODES）が、図に書かれている", () => {
+    expect(messages.ERROR_CODES.filter((code) => !mentions(code))).toEqual([]);
+  });
+
+  it("すべての生成中の段階（LOADING_STAGES）が、図に書かれている（【準備】【抽出】【生成】【表示】）", () => {
+    // 段階を増やしたら、ここにも足す（足さなければ、この検査が失敗して、図の更新を促す）。
+    const labels = { prepare: "準備", extract: "抽出", generate: "生成", render: "表示" };
+    expect(Object.keys(labels)).toEqual([...messages.LOADING_STAGES]);
+    expect(messages.LOADING_STAGES.filter((stage) => !text.includes(`【${labels[stage]}】`))).toEqual([]);
+  });
+
+  it("すべてのメッセージの type（ポップアップ・サービスワーカー・コンテンツスクリプト）が、図に書かれている", () => {
+    const types = [...messages.BACKGROUND_REQUEST_TYPES, ...messages.CONTENT_REQUEST_TYPES, ...messages.CONTENT_EVENT_TYPES];
+    expect(types.length).toBeGreaterThanOrEqual(12); // 読み取れていること（空の一覧で、素通りしない）
+    expect(types.filter((type) => !mentions(type))).toEqual([]);
+  });
+
+  it("すべての viewer とのメッセージ（VIEWER_*）が、図に書かれている", () => {
+    const names = Object.keys(messages).filter((key) => key.startsWith("VIEWER_"));
+    expect(names.length).toBeGreaterThanOrEqual(8); // 読み取れていること（空の一覧で、素通りしない）
+    expect(names.filter((name) => !mentions(name))).toEqual([]);
+  });
+
+  it("図に書かれた .ts・.tsx のファイル名と src/ の下のディレクトリが、実在する（名前の変更・削除で、図が古くならない）", () => {
+    const files = new Set();
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else files.add(entry.name);
+      }
+    };
+    walk(path.join(process.cwd(), "src"));
+    const written = [...text.matchAll(/(?<![A-Za-z0-9_.])([A-Za-z][A-Za-z0-9_]*\.tsx?)(?![A-Za-z0-9_])/g)].map((m) => m[1]);
+    expect(written.length).toBeGreaterThan(5);
+    expect(written.filter((name) => !files.has(name))).toEqual([]);
+
+    const dirs = [...text.matchAll(/(?<![A-Za-z0-9_/])(src\/[a-z]+)(?![A-Za-z0-9_])/g)].map((m) => m[1]);
+    expect(dirs.length).toBeGreaterThan(3);
+    expect(dirs.filter((dir) => !fs.existsSync(path.join(process.cwd(), dir)))).toEqual([]);
+  });
+
+  it("責務ごとに分けたモジュール（#51）が、図に書かれている", () => {
+    for (const name of [
+      "jobs.ts",
+      "jobCoordinator.ts",
+      "jobError.ts",
+      "overlay.ts",
+      "overlayDom.ts",
+      "topLayer.ts",
+      "hostGuard.ts",
+      "viewerChannel.ts",
+      "modelSelection.ts",
+      "hints.ts",
+      "linkFilter.ts",
+      "primordials.ts",
+      "natives.ts",
+    ]) {
+      expect([name, text.includes(name)]).toEqual([name, true]);
     }
   });
 });

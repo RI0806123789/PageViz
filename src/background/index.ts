@@ -6,6 +6,7 @@ import {
   parseBackgroundRequest,
   parseContentEvent,
 } from "../shared/messageGuard";
+import { assertNever } from "../shared/guards";
 import { getJobState } from "../shared/storage";
 import { seedDevApiKey } from "./dev-key";
 import {
@@ -52,6 +53,8 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
           return respond(cancelJob(request.tabId), sendResponse);
         case "GET_STATE":
           return respond(getJobState(request.tabId), sendResponse);
+        default:
+          return assertNever(request, "ポップアップからの依頼");
       }
     }
   }

@@ -1,0 +1,618 @@
+// 処理の制御の本体（jobCoordinator.ts）。chrome.* にも、モジュールの外の状態にも触れないので、
+// 偽の deps で、独立したインスタンスを作って確かめる（競合・中止・タブの閉鎖・サービスワーカーの再起動後）。
+// chrome.* の実物との結線は、jobs.test.ts と E2E（e2e/extension.mjs・cancel.mjs）が確かめる。
+import { describe, expect, it, vi } from "vitest";
+import type { ContentRequest, JobState } from "../shared/messages";
+import { JobCancelledError } from "./cancel";
+import { GeminiError } from "./gemini";
+import { type JobCoordinator, type JobDeps, createJobCoordinator } from "./jobCoordinator";
+
+const TAB = 1;
+const PAGE_URL = "https://example.com/page";
+const API_KEY = "dummy-api-key-12345";
+
+type SentMessage = { tabId: number; request: ContentRequest };
+
+/** 偽の保存先・偽のページと、それにつなげた coordinator。restart() は、同じ保存先で、新しい coordinator を作る（サービスワーカーの再起動）。 */
+function makeHarness({
+  generateArtifact: generateOverride,
+  sendToTab: sendOverride,
+  injectContentScript: injectOverride,
+  ...overrides
+}: Partial<JobDeps> = {}) {
+  const states = new Map<number, JobState>();
+  const pageUrls = new Map<number, string>();
+  const writes: Array<{ tabId: number; state: JobState }> = [];
+  const sent: SentMessage[] = [];
+  const config = {
+    consent: true,
+    apiKey: API_KEY as string | null,
+    tabUrl: PAGE_URL as string | undefined,
+    extractText: "あ".repeat(150),
+    extractUrl: PAGE_URL,
+  };
+  let streamCounter = 0;
+
+  const deps = {
+    getJobState: async (tabId: number): Promise<JobState> => states.get(tabId) ?? { status: "idle" },
+    loadPageUrl: async (tabId: number) => pageUrls.get(tabId),
+    removePageUrl: async (tabId: number): Promise<void> => {
+      pageUrls.delete(tabId);
+    },
+    hasConsent: async () => config.consent,
+    getModel: async () => "gemini-test-model",
+    getTabUrl: async () => config.tabUrl,
+    createStreamId: (tabId: number) => `${tabId}-s${++streamCounter}`,
+    now: () => 1000,
+    ...overrides,
+    // 呼び出しを数えたり、1 回だけ差し替えたりするものは、差し替えても、常に spy で包む
+    setJobState: vi.fn(async (tabId: number, state: JobState): Promise<void> => {
+      writes.push({ tabId, state });
+      if (state.status === "idle") states.delete(tabId);
+      else states.set(tabId, state);
+    }),
+    getApiKey: vi.fn(async () => config.apiKey),
+    injectContentScript: vi.fn<JobDeps["injectContentScript"]>(injectOverride ?? (async () => undefined)),
+    savePageUrl: vi.fn(async (tabId: number, url: string): Promise<void> => {
+      pageUrls.set(tabId, url);
+    }),
+    sendToTab: vi.fn<JobDeps["sendToTab"]>(
+      sendOverride ??
+        (async (tabId, request) => {
+          sent.push({ tabId, request });
+          if (request.type === "EXTRACT") {
+            return {
+              ok: true,
+              page: { title: "題", url: config.extractUrl, text: config.extractText, truncated: false },
+            };
+          }
+          return { ok: true };
+        }),
+    ),
+    generateArtifact: vi.fn<JobDeps["generateArtifact"]>(
+      generateOverride ?? (async () => ({ streamed: false, html: "<p>ok</p>" })),
+    ),
+  } satisfies JobDeps;
+
+  const coordinator: JobCoordinator = createJobCoordinator(deps);
+  return {
+    coordinator,
+    deps,
+    states,
+    pageUrls,
+    writes,
+    sent,
+    config,
+    restart: (): JobCoordinator => createJobCoordinator(deps),
+    /** 送った依頼の種類（順序どおり） */
+    types: (): string[] => sent.map((message) => message.request.type),
+    /** 書いた状態の段階（loading は stage、それ以外は status）。順序どおり。 */
+    stages: (): string[] => writes.map(({ state }) => (state.status === "loading" ? state.stage : state.status)),
+  };
+}
+
+/** 外から解放できる待機（処理を、途中の段階で止めておくため）。 */
+function gate() {
+  let open: () => void = () => undefined;
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { promise, open };
+}
+
+// マイクロタスク・タイマーを流す
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** 中止の信号で拒否する生成（本物の generateArtifact と同じく、打ち切られたら JobCancelledError を投げる）。 */
+const hangUntilAborted: JobDeps["generateArtifact"] = (options) =>
+  new Promise((_resolve, reject) => {
+    options.signal?.addEventListener("abort", () => reject(new JobCancelledError()));
+  });
+
+describe("正常な流れ", () => {
+  it("段階が prepare → extract → generate → render → done の順に書かれる", async () => {
+    const h = makeHarness();
+    expect(await h.coordinator.startJob(TAB)).toEqual({ status: "done" });
+    expect(h.stages()).toEqual(["prepare", "extract", "generate", "render", "done"]);
+    expect(h.states.get(TAB)).toEqual({ status: "done" });
+  });
+
+  it("モデル・API キー・本文・中止の信号を、生成に渡す", async () => {
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+    const options = h.deps.generateArtifact.mock.calls[0]![0];
+    expect(options).toMatchObject({ apiKey: API_KEY, model: "gemini-test-model" });
+    expect(options.page.text).toBe("あ".repeat(150));
+    expect(options.signal?.aborted).toBe(false);
+  });
+
+  it("一括の表示（単位を切り出せなかった）は、RENDER に、処理の識別子を付けて送る", async () => {
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+    expect(h.sent.map((message) => message.request)).toEqual([
+      { type: "EXTRACT" },
+      { type: "RENDER", html: "<p>ok</p>", streamId: `${TAB}-s1` },
+    ]);
+  });
+
+  it("逐次の表示は、RENDER_START → RENDER_CHUNK → RENDER_END の順に、同じ識別子で送る", async () => {
+    const h = makeHarness({
+      generateArtifact: async (options) => {
+        await options.onUnit?.("<main><section>1</section>", 0);
+        await options.onUnit?.("<section>2</section>", 1);
+        return { streamed: true, tail: "</main>", truncated: true };
+      },
+    });
+    expect(await h.coordinator.startJob(TAB)).toEqual({ status: "done" });
+    expect(h.sent.slice(1).map((message) => message.request)).toEqual([
+      { type: "RENDER_START", streamId: `${TAB}-s1`, html: "<main><section>1</section>" },
+      { type: "RENDER_CHUNK", streamId: `${TAB}-s1`, html: "<section>2</section>" },
+      { type: "RENDER_END", streamId: `${TAB}-s1`, html: "</main>", truncated: true },
+    ]);
+  });
+
+  it("表示したページの URL を、# 以前だけ、done より先に保存する", async () => {
+    const h = makeHarness();
+    h.config.tabUrl = `${PAGE_URL}#section-2`;
+    await h.coordinator.startJob(TAB);
+    expect(h.pageUrls.get(TAB)).toBe(PAGE_URL);
+    const saveOrder = h.deps.savePageUrl.mock.invocationCallOrder[0]!;
+    const doneWrite = h.deps.setJobState.mock.calls.findIndex(([, state]) => state.status === "done");
+    expect(saveOrder).toBeLessThan(h.deps.setJobState.mock.invocationCallOrder[doneWrite]!);
+  });
+
+  it("タブごとに独立している（別のタブの処理は、互いの状態を壊さない）", async () => {
+    const h = makeHarness();
+    await Promise.all([h.coordinator.startJob(1), h.coordinator.startJob(2)]);
+    expect(h.states.get(1)).toEqual({ status: "done" });
+    expect(h.states.get(2)).toEqual({ status: "done" });
+    expect(h.sent.filter((message) => message.request.type === "RENDER").map((message) => message.tabId).sort((a, b) => a - b)).toEqual([
+      1, 2,
+    ]);
+  });
+
+  it("別の coordinator は、状態を共有しない（実行中の処理も、世代番号も、別）", async () => {
+    const stop = gate();
+    const a = makeHarness({ generateArtifact: async () => (await stop.promise, { streamed: false as const, html: "a" }) });
+    const b = makeHarness();
+    const running = a.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(a.stages()).toContain("generate"));
+    expect(await b.coordinator.startJob(TAB)).toEqual({ status: "done" }); // a の実行中に、影響されない
+    stop.open();
+    expect(await running).toEqual({ status: "done" });
+  });
+});
+
+describe("前提条件", () => {
+  it("同意がなければ、NO_CONSENT を返し、状態として残さない（前回のエラーも消す）", async () => {
+    const h = makeHarness();
+    h.config.consent = false;
+    h.states.set(TAB, { status: "error", code: "UNKNOWN", message: "前回の失敗" });
+    expect(await h.coordinator.startJob(TAB)).toMatchObject({ status: "error", code: "NO_CONSENT" });
+    expect(h.states.has(TAB)).toBe(false);
+    expect(h.deps.getApiKey).not.toHaveBeenCalled();
+    expect(h.deps.generateArtifact).not.toHaveBeenCalled();
+  });
+
+  it("API キーがなければ、NO_API_KEY を返し、状態として残さない", async () => {
+    const h = makeHarness();
+    h.config.apiKey = null;
+    expect(await h.coordinator.startJob(TAB)).toMatchObject({ status: "error", code: "NO_API_KEY" });
+    expect(h.states.has(TAB)).toBe(false);
+    expect(h.deps.injectContentScript).not.toHaveBeenCalled();
+  });
+
+  it("対応しないページ（chrome:// など）は、UNSUPPORTED_PAGE を、状態として残す。注入も生成もしない", async () => {
+    const h = makeHarness();
+    h.config.tabUrl = "chrome://extensions/";
+    expect(await h.coordinator.startJob(TAB)).toMatchObject({ status: "error", code: "UNSUPPORTED_PAGE" });
+    expect(h.states.get(TAB)).toMatchObject({ status: "error", code: "UNSUPPORTED_PAGE" });
+    expect(h.deps.injectContentScript).not.toHaveBeenCalled();
+    expect(h.deps.generateArtifact).not.toHaveBeenCalled();
+  });
+
+  it("タブの URL が取れなければ（タブがない）、UNSUPPORTED_PAGE", async () => {
+    const h = makeHarness();
+    h.config.tabUrl = undefined;
+    expect(await h.coordinator.startJob(TAB)).toMatchObject({ status: "error", code: "UNSUPPORTED_PAGE" });
+  });
+});
+
+describe("失敗（元のページを壊さない）", () => {
+  it("コンテンツスクリプトを注入できなければ、UNSUPPORTED_PAGE", async () => {
+    const h = makeHarness({
+      injectContentScript: async () => {
+        throw new Error("Cannot access");
+      },
+    });
+    expect(await h.coordinator.startJob(TAB)).toMatchObject({ status: "error", code: "UNSUPPORTED_PAGE" });
+    expect(h.deps.generateArtifact).not.toHaveBeenCalled();
+  });
+
+  it("本文の抽出で、通信が失敗したら・失敗の応答が来たら、EXTRACT_FAILED", async () => {
+    const rejected = makeHarness({
+      sendToTab: async () => {
+        throw new Error("Receiving end does not exist");
+      },
+    });
+    expect(await rejected.coordinator.startJob(TAB)).toMatchObject({ status: "error", code: "EXTRACT_FAILED" });
+
+    const failed = makeHarness({ sendToTab: async () => ({ ok: false, message: "読めません" }) });
+    expect(await failed.coordinator.startJob(TAB)).toMatchObject({ status: "error", code: "EXTRACT_FAILED" });
+  });
+
+  it("本文が短ければ（100 字未満）、EMPTY_PAGE。生成へ進まない", async () => {
+    const h = makeHarness();
+    h.config.extractText = "あ".repeat(99);
+    expect(await h.coordinator.startJob(TAB)).toMatchObject({ status: "error", code: "EMPTY_PAGE" });
+    expect(h.deps.generateArtifact).not.toHaveBeenCalled();
+  });
+
+  it("本文がちょうど 100 字なら、図解へ進む（境界）", async () => {
+    const h = makeHarness();
+    h.config.extractText = "あ".repeat(100);
+    expect(await h.coordinator.startJob(TAB)).toEqual({ status: "done" });
+  });
+
+  it("抽出結果の URL が対象外（javascript: など）なら、生成へ進まない（応答を再検証する）", async () => {
+    const h = makeHarness();
+    h.config.extractUrl = "javascript:alert(1)";
+    expect(await h.coordinator.startJob(TAB)).toMatchObject({ status: "error", code: "UNSUPPORTED_PAGE" });
+    expect(h.deps.generateArtifact).not.toHaveBeenCalled();
+  });
+
+  it("生成の失敗は、状態のエラーにする。メッセージに混ざった API キーは伏せる。表示を出していなければ、RESTORE は送らない", async () => {
+    const h = makeHarness({
+      generateArtifact: async () => {
+        throw new GeminiError("API_ERROR", `HTTP 400: bad ${API_KEY}`);
+      },
+    });
+    const state = await h.coordinator.startJob(TAB);
+    expect(state).toMatchObject({ status: "error", code: "API_ERROR" });
+    expect(JSON.stringify(state)).not.toContain(API_KEY);
+    expect(JSON.stringify(h.states.get(TAB))).not.toContain(API_KEY);
+    expect(h.types()).not.toContain("RESTORE");
+  });
+
+  it("予期しない例外は、UNKNOWN にする", async () => {
+    const h = makeHarness({
+      generateArtifact: async () => {
+        throw new TypeError("boom");
+      },
+    });
+    expect(await h.coordinator.startJob(TAB)).toMatchObject({ status: "error", code: "UNKNOWN" });
+  });
+
+  it("一括の表示が失敗したら、RENDER_FAILED。出しかけた表示を、識別子つきで取り除く", async () => {
+    const h = makeHarness({
+      sendToTab: async (tabId, request) => {
+        h.sent.push({ tabId, request });
+        if (request.type === "EXTRACT") {
+          return { ok: true, page: { title: "題", url: PAGE_URL, text: "あ".repeat(150), truncated: false } };
+        }
+        if (request.type === "RENDER") return { ok: false, message: "CSP" };
+        return { ok: true };
+      },
+    });
+    expect(await h.coordinator.startJob(TAB)).toMatchObject({ status: "error", code: "RENDER_FAILED" });
+    expect(h.sent.filter((message) => message.request.type === "RESTORE").map((message) => message.request)).toEqual([
+      { type: "RESTORE", streamId: `${TAB}-s1` },
+      { type: "RESTORE", streamId: `${TAB}-s1` },
+    ]);
+  });
+
+  it("逐次の表示の途中で、生成が失敗したら、重ねた表示を取り除いて、エラーにする（届いた分を残さない）", async () => {
+    const h = makeHarness({
+      generateArtifact: async (options) => {
+        await options.onUnit?.("<main><section>1</section>", 0);
+        await tick(); // 送信（RENDER_START）が進む
+        throw new GeminiError("API_ERROR", "通信が途切れました。");
+      },
+    });
+    expect(await h.coordinator.startJob(TAB)).toMatchObject({ status: "error", code: "API_ERROR" });
+    expect(h.types()).toContain("RENDER_START");
+    expect(h.sent.at(-1)?.request).toEqual({ type: "RESTORE", streamId: `${TAB}-s1` });
+    expect(h.states.get(TAB)).toMatchObject({ status: "error", code: "API_ERROR" });
+  });
+});
+
+describe("二重開始・中止", () => {
+  it("実行中に、もう一度始めても、二重には始めない（最初の状態を返す）", async () => {
+    const stop = gate();
+    const h = makeHarness({ generateArtifact: async () => (await stop.promise, { streamed: false as const, html: "x" }) });
+    const first = h.coordinator.startJob(TAB);
+    const second = await h.coordinator.startJob(TAB);
+    expect(second).toMatchObject({ status: "loading", stage: "prepare" });
+    await vi.waitFor(() => expect(h.stages()).toContain("generate"));
+    stop.open();
+    expect(await first).toEqual({ status: "done" });
+    expect(h.deps.generateArtifact).toHaveBeenCalledTimes(1);
+  });
+
+  it("「中止」は、通信を打ち切り、待機に戻す。元のページには、何もしない（表示を出していないので RESTORE も送らない）", async () => {
+    const h = makeHarness({ generateArtifact: hangUntilAborted });
+    const running = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.stages()).toContain("generate"));
+    const signal = h.deps.generateArtifact.mock.calls[0]![0].signal;
+
+    expect(await h.coordinator.cancelJob(TAB)).toEqual({ status: "idle" });
+    expect(signal?.aborted).toBe(true);
+    expect(await running).toEqual({ status: "idle" }); // 中止された処理自身は、エラーを書かない
+    expect(h.states.has(TAB)).toBe(false);
+    expect(h.types()).not.toContain("RESTORE");
+  });
+
+  it("中止された処理が、遅れて成功しても、状態を書かない（done で上書きしない）", async () => {
+    const late = gate();
+    const h = makeHarness({
+      generateArtifact: async () => (await late.promise, { streamed: false as const, html: "<p>late</p>" }),
+    });
+    const running = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.stages()).toContain("generate"));
+
+    await h.coordinator.cancelJob(TAB);
+    late.open(); // 打ち切れない処理が、中止の後に成功する
+    expect(await running).toEqual({ status: "idle" });
+    expect(h.states.has(TAB)).toBe(false);
+    expect(h.stages()).not.toContain("done");
+    expect(h.types()).not.toContain("RENDER"); // 表示もしない
+  });
+
+  it("中止の直後に再実行しても、古い処理が、新しい処理の状態を壊さない", async () => {
+    const h = makeHarness();
+    h.deps.generateArtifact.mockImplementationOnce(hangUntilAborted);
+    const first = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.stages()).toContain("generate"));
+
+    const cancel = h.coordinator.cancelJob(TAB);
+    const second = h.coordinator.startJob(TAB);
+    expect(await cancel).toEqual({ status: "idle" });
+    expect(await first).toEqual({ status: "idle" });
+    expect(await second).toEqual({ status: "done" });
+    expect(h.states.get(TAB)).toEqual({ status: "done" });
+  });
+
+  it("止まったサービスワーカーが残した「処理中」（孤立）は、待たずに新しく始め、書きかけの表示を取り除く", async () => {
+    const h = makeHarness();
+    h.states.set(TAB, { status: "loading", stage: "render", startedAt: 1, stageStartedAt: 1 });
+    expect(await h.coordinator.startJob(TAB)).toEqual({ status: "done" });
+    expect(h.sent[0]?.request).toEqual({ type: "RESTORE", immediate: true });
+  });
+
+  it("孤立した「処理中」でも、まだ表示を出していない段階（prepare・extract）は、RESTORE を送らない", async () => {
+    const h = makeHarness();
+    h.states.set(TAB, { status: "loading", stage: "extract", startedAt: 1, stageStartedAt: 1 });
+    await h.coordinator.startJob(TAB);
+    expect(h.sent[0]?.request).toEqual({ type: "EXTRACT" });
+  });
+
+  it("孤立した「処理中」を「中止」すると、書きかけの表示を取り除く。実行中の処理があるときは、余計な RESTORE を送らない", async () => {
+    const orphan = makeHarness();
+    orphan.states.set(TAB, { status: "loading", stage: "generate", startedAt: 1, stageStartedAt: 1 });
+    expect(await orphan.coordinator.cancelJob(TAB)).toEqual({ status: "idle" });
+    expect(orphan.states.has(TAB)).toBe(false);
+    expect(orphan.sent.map((message) => message.request)).toEqual([{ type: "RESTORE", immediate: true }]);
+
+    const live = makeHarness({ generateArtifact: hangUntilAborted });
+    const running = live.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(live.stages()).toContain("generate"));
+    await live.coordinator.cancelJob(TAB);
+    await running;
+    expect(live.types()).not.toContain("RESTORE");
+  });
+
+  it("「元の表示に戻す」（restoreJob）は、RESTORE を送り、待機に戻す。ページへ届かなくても、状態は戻す", async () => {
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+    expect(await h.coordinator.restoreJob(TAB)).toEqual({ status: "idle" });
+    expect(h.sent.at(-1)?.request).toEqual({ type: "RESTORE" });
+    expect(h.states.has(TAB)).toBe(false);
+
+    const unreachable = makeHarness({
+      sendToTab: async (_tabId, request) => {
+        if (request.type === "RESTORE") throw new Error("Receiving end does not exist");
+        if (request.type === "EXTRACT") {
+          return { ok: true, page: { title: "題", url: PAGE_URL, text: "あ".repeat(150), truncated: false } };
+        }
+        return { ok: true };
+      },
+    });
+    await unreachable.coordinator.startJob(TAB);
+    expect(await unreachable.coordinator.restoreJob(TAB)).toEqual({ status: "idle" });
+    expect(unreachable.states.has(TAB)).toBe(false);
+  });
+});
+
+describe("handleOverlayClosed（ページ上の「元の表示に戻す」）", () => {
+  it("表示済みの処理が閉じられたら、待機に戻す", async () => {
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+    await h.coordinator.handleOverlayClosed(TAB, `${TAB}-s1`);
+    expect(h.states.has(TAB)).toBe(false);
+  });
+
+  it("実行中の処理と、識別子が違う通知（古い処理の通知）は、無視する。新しい処理を壊さない", async () => {
+    const stop = gate();
+    const h = makeHarness({ generateArtifact: async () => (await stop.promise, { streamed: false as const, html: "x" }) });
+    const running = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.stages()).toContain("generate"));
+
+    await h.coordinator.handleOverlayClosed(TAB, "1-old");
+    expect(h.states.get(TAB)).toMatchObject({ status: "loading", stage: "generate" });
+    stop.open();
+    expect(await running).toEqual({ status: "done" });
+  });
+
+  it("実行中の処理と識別子が一致すれば、その処理を打ち切り、待機に戻す", async () => {
+    const h = makeHarness({ generateArtifact: hangUntilAborted });
+    const running = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.stages()).toContain("generate"));
+
+    await h.coordinator.handleOverlayClosed(TAB, `${TAB}-s1`);
+    expect(await running).toEqual({ status: "idle" });
+    expect(h.states.has(TAB)).toBe(false);
+  });
+
+  it("識別子がない通知は、表示を出し始めた処理のときだけ、有効", async () => {
+    const stop = gate();
+    const h = makeHarness({ generateArtifact: async () => (await stop.promise, { streamed: false as const, html: "x" }) });
+    const running = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.stages()).toContain("generate"));
+    await h.coordinator.handleOverlayClosed(TAB); // まだ表示を出していない（render: none）
+    expect(h.states.get(TAB)).toMatchObject({ status: "loading" });
+    stop.open();
+    await running;
+  });
+});
+
+describe("タブの閉鎖", () => {
+  it("閉じたら、実行中の処理を打ち切り、状態とページ URL の記録を消す", async () => {
+    const h = makeHarness({ generateArtifact: hangUntilAborted });
+    h.pageUrls.set(TAB, PAGE_URL);
+    const running = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.stages()).toContain("generate"));
+
+    await h.coordinator.handleTabRemoved(TAB);
+    expect(await running).toEqual({ status: "idle" });
+    expect(h.states.has(TAB)).toBe(false);
+    expect(h.pageUrls.has(TAB)).toBe(false);
+  });
+
+  it("閉じた後に、打ち切れない処理が遅れて終わっても、孤立した状態を作り直さない", async () => {
+    const late = gate();
+    const h = makeHarness({
+      generateArtifact: async () => (await late.promise, { streamed: false as const, html: "<p>late</p>" }),
+    });
+    const running = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.stages()).toContain("generate"));
+    await h.coordinator.handleTabRemoved(TAB);
+
+    late.open();
+    await running;
+    expect(h.states.has(TAB)).toBe(false);
+    expect(h.pageUrls.has(TAB)).toBe(false);
+  });
+
+  it("閉じたタブの ID が再利用されても、新しい処理は、普通に始められる", async () => {
+    const h = makeHarness();
+    await h.coordinator.handleTabRemoved(TAB);
+    expect(await h.coordinator.startJob(TAB)).toEqual({ status: "done" });
+  });
+});
+
+describe("handleTabUpdated（ページの移動・読み込み）", () => {
+  it("別のページへ移動したら、処理を打ち切り、直前の処理の表示だけを取り除いて、待機に戻す", async () => {
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+    await h.coordinator.handleTabUpdated(TAB, { url: "https://example.com/other" });
+    expect(h.sent.at(-1)?.request).toEqual({ type: "RESTORE", streamId: `${TAB}-s1`, immediate: true });
+    expect(h.states.has(TAB)).toBe(false);
+  });
+
+  it("# 以前が同じ（同じページ内の移動）なら、状態も表示も維持する", async () => {
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+    const before = h.sent.length;
+    await h.coordinator.handleTabUpdated(TAB, { url: `${PAGE_URL}#next` });
+    await h.coordinator.handleTabUpdated(TAB, { url: `${PAGE_URL}?q=1` }); // クエリが違えば、別のページ
+    expect(h.sent.length).toBe(before + 1);
+    expect(h.states.has(TAB)).toBe(false);
+  });
+
+  it("同じページ内の #hash 移動だけでは、done を維持する（status: loading が付いても）", async () => {
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+    const before = h.sent.length;
+    await h.coordinator.handleTabUpdated(TAB, { url: `${PAGE_URL}#a`, status: "loading" });
+    await h.coordinator.handleTabUpdated(TAB, { status: "loading" }); // 同じ URL への replaceState
+    expect(h.sent.length).toBe(before);
+    expect(h.states.get(TAB)).toEqual({ status: "done" });
+  });
+
+  it("サービスワーカーの再起動後も、保存したページ URL で、同じページ内の移動か、別のページかを見分ける", async () => {
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+
+    const restarted = h.restart(); // メモリの記録が失われる
+    await restarted.handleTabUpdated(TAB, { url: `${PAGE_URL}#again` });
+    expect(h.states.get(TAB)).toEqual({ status: "done" }); // 維持
+
+    const restartedAgain = h.restart();
+    await restartedAgain.handleTabUpdated(TAB, { url: "https://example.com/elsewhere" });
+    expect(h.states.has(TAB)).toBe(false); // 別のページ
+  });
+
+  it("前回の URL が分からず、状態も待機なら、取り除くものがないので、何も送らない", async () => {
+    const h = makeHarness();
+    await h.coordinator.handleTabUpdated(TAB, { url: "https://example.com/x" });
+    expect(h.sent).toEqual([]);
+  });
+
+  it("url のない loading は、エラーの状態なら待機に戻し、処理中・done は、その場で判断しない", async () => {
+    const error = makeHarness();
+    error.states.set(TAB, { status: "error", code: "UNKNOWN", message: "x" });
+    await error.coordinator.handleTabUpdated(TAB, { status: "loading" });
+    expect(error.states.has(TAB)).toBe(false);
+
+    const done = makeHarness();
+    await done.coordinator.startJob(TAB);
+    await done.coordinator.handleTabUpdated(TAB, { status: "loading" });
+    expect(done.states.get(TAB)).toEqual({ status: "done" });
+  });
+
+  it("complete で、content.js が応答しなければ（読み込み直された）、待機に戻す。応答があれば、維持する", async () => {
+    const alive = makeHarness();
+    await alive.coordinator.startJob(TAB);
+    await alive.coordinator.handleTabUpdated(TAB, { status: "complete" });
+    expect(alive.types().at(-1)).toBe("PING");
+    expect(alive.states.get(TAB)).toEqual({ status: "done" });
+
+    const reloaded = makeHarness();
+    await reloaded.coordinator.startJob(TAB);
+    reloaded.deps.sendToTab.mockImplementationOnce(async (tabId, request) => {
+      reloaded.sent.push({ tabId, request });
+      throw new Error("Receiving end does not exist");
+    });
+    await reloaded.coordinator.handleTabUpdated(TAB, { status: "complete" });
+    expect(reloaded.types().at(-1)).toBe("PING");
+    expect(reloaded.states.has(TAB)).toBe(false);
+  });
+
+  it("注入していない状態（待機・エラー・準備中）では、complete で生存確認をしない（応答がないのが当然）", async () => {
+    const idle = makeHarness();
+    await idle.coordinator.handleTabUpdated(TAB, { status: "complete" });
+    expect(idle.sent).toEqual([]);
+
+    const error = makeHarness();
+    error.states.set(TAB, { status: "error", code: "UNSUPPORTED_PAGE", message: "x" });
+    await error.coordinator.handleTabUpdated(TAB, { status: "complete" });
+    expect(error.sent).toEqual([]);
+    expect(error.states.get(TAB)).toMatchObject({ status: "error" });
+
+    const preparing = makeHarness({ injectContentScript: () => new Promise<void>(() => undefined) });
+    void preparing.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(preparing.stages()).toContain("prepare"));
+    await preparing.coordinator.handleTabUpdated(TAB, { status: "complete" });
+    expect(preparing.sent).toEqual([]); // PING を送らない
+    expect(preparing.states.get(TAB)).toMatchObject({ status: "loading", stage: "prepare" });
+  });
+
+  it("生存確認の間に、新しい処理が始まっていたら、それに任せる（待機に戻さない）", async () => {
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+    const ping = gate();
+    h.deps.sendToTab.mockImplementationOnce(async (tabId, request) => {
+      h.sent.push({ tabId, request });
+      await ping.promise;
+      throw new Error("Receiving end does not exist");
+    });
+    const verifying = h.coordinator.handleTabUpdated(TAB, { status: "complete" });
+    await vi.waitFor(() => expect(h.types().at(-1)).toBe("PING"));
+
+    const next = h.coordinator.startJob(TAB); // 確かめている間に、再実行
+    ping.open();
+    await verifying;
+    expect(await next).toEqual({ status: "done" });
+    expect(h.states.get(TAB)).toEqual({ status: "done" });
+  });
+});
