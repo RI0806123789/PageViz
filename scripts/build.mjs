@@ -1,7 +1,7 @@
 // 拡張機能のビルドスクリプト。
 // - popup / options（React）は通常の Vite ビルド（複数 HTML エントリ）
-// - background / content / viewer は単一ファイルの IIFE にまとめる
-//   （コンテンツスクリプトは ES モジュールとして読み込めないため）
+// - background / content / viewer / shell は単一ファイルの IIFE にまとめる
+//   （コンテンツスクリプトは ES モジュールとして読み込めないため。shell は、viewer を子フレームにする殻。#4）
 //
 // 開発ビルド（--dev / --watch）のときだけ、.env の GEMINI_API_KEY を background に埋め込む。
 // 配布用ビルドでは埋め込まず、成果物にキーが混入していたら失敗させる。
@@ -35,7 +35,7 @@ const keysToKeepOut = [devApiKey, (process.env.GEMINI_API_KEY ?? "").trim()].fil
 // --watch（npm run dev）中に UI ファイルだけを編集したときも background.js 等が消えないようにする。
 rmSync(join(root, "dist"), { recursive: true, force: true });
 
-// 1. UI ページ（public/ の manifest.json と viewer.html もここでコピーされる）
+// 1. UI ページ（public/ の manifest.json・viewer.html・shell.html もここでコピーされる）
 await build({
   root,
   configFile: false,

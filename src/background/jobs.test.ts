@@ -5,63 +5,9 @@ import {
   handleOverlayClosed,
   handleTabRemoved,
   handleTabUpdated,
-  isSupportedUrl,
   restoreJob,
   startJob,
-  toErrorState,
 } from "./jobs";
-import { GeminiError } from "./gemini";
-
-describe("isSupportedUrl", () => {
-  it.each(["https://example.com/a", "http://localhost:3000/"])("%s は対象", (url) => {
-    expect(isSupportedUrl(url)).toBe(true);
-  });
-
-  it.each([
-    "chrome://version",
-    "chrome-extension://abc/popup.html",
-    "about:blank",
-    "file:///C:/a.html",
-    "https://chromewebstore.google.com/detail/x",
-    "https://chromewebstore.google.com",
-    "http://chromewebstore.google.com/detail/x",
-    "https://chrome.google.com/webstore/detail/x",
-    "http://chrome.google.com/webstore",
-    "",
-    undefined,
-  ])("%s は対象外", (url) => {
-    expect(isSupportedUrl(url)).toBe(false);
-  });
-});
-
-describe("toErrorState（API キーの伏せ字）", () => {
-  // 偽のキー（8 文字以上。短い値は、ふつうの語を壊すので、伏せない）
-  const key = "dummy-api-key-12345";
-
-  it("予期しない例外のメッセージに、API キーが混ざっていても、状態（storage.session に保存・ポップアップに表示）には残さない", () => {
-    const state = toErrorState(new Error(`fetch failed: https://example.com/?key=${key}`), [key]);
-
-    expect(state).toMatchObject({ status: "error", code: "UNKNOWN" });
-    expect(JSON.stringify(state)).not.toContain(key);
-  });
-
-  it("API 由来のエラー（GeminiError）のメッセージも、二重に通す", () => {
-    const state = toErrorState(new GeminiError("API_ERROR", `HTTP 400: bad ${key}`), [key]);
-
-    expect(state).toMatchObject({ status: "error", code: "API_ERROR" });
-    expect(JSON.stringify(state)).not.toContain(key);
-  });
-
-  it("キーがなければ（前提確認の前に失敗したとき）、メッセージはそのまま", () => {
-    expect(toErrorState(new Error("boom"))).toMatchObject({ status: "error", code: "UNKNOWN" });
-    expect(JSON.stringify(toErrorState(new Error("boom")))).toContain("boom");
-  });
-
-  it("Error でない値が投げられても、落ちない", () => {
-    expect(toErrorState(`文字列 ${key}`, [key])).toMatchObject({ status: "error", code: "UNKNOWN" });
-    expect(JSON.stringify(toErrorState(`文字列 ${key}`, [key]))).not.toContain(key);
-  });
-});
 
 describe("seedDevApiKey", () => {
   it("__DEV_API_KEY__ が未定義の環境（Vitest など）で呼んでも ReferenceError にならない", async () => {

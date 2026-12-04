@@ -3,6 +3,7 @@
 import { MAX_PAGE_CHARS } from "../shared/constants";
 import type { ExtractedPage } from "../shared/messages";
 import { sanitizeTitle, sanitizeUrl } from "../shared/pageMeta";
+import { sliceSafe } from "../shared/text";
 import {
   childNodesOf,
   cloneDeep,
@@ -516,23 +517,14 @@ function pickCleanedRoot(doc: Document): Element | null {
   return cleanClone(fallback);
 }
 
-// サロゲートペアを途中で切断しないスライス。
-function safeSlice(text: string, end: number): string {
-  if (end <= 0) return "";
-  if (end >= text.length) return text;
-  const last = text.charCodeAt(end - 1);
-  const safeEnd = last >= 0xd800 && last <= 0xdbff ? end - 1 : end;
-  return text.slice(0, safeEnd);
-}
-
 function truncate(text: string, maxChars: number): { text: string; truncated: boolean } {
   if (maxChars <= 0) return { text: "", truncated: text.length > 0 };
   if (text.length <= maxChars) return { text, truncated: false };
-  const cut = safeSlice(text, maxChars);
+  const cut = sliceSafe(text, maxChars);
   const lastBreak = cut.lastIndexOf("\n\n");
   // 段落の切れ目が十分手前にあれば、そこで切る。
   const end = lastBreak > maxChars * 0.8 ? lastBreak : cut.length;
-  return { text: safeSlice(cut, end).trimEnd(), truncated: true };
+  return { text: sliceSafe(cut, end).trimEnd(), truncated: true };
 }
 
 export function extractPage(doc: Document, maxChars: number = MAX_PAGE_CHARS): ExtractedPage {

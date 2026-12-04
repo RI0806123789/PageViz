@@ -5,23 +5,34 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   addClass,
+  addListener,
   attributeOf,
   baseUriOf,
   childrenOf,
   closestOf,
+  createElementIn,
   docBody,
   docClose,
   docHead,
   docOpen,
   docRoot,
   docWrite,
+  elementByIdIn,
+  eventTargetOf,
   hasClass,
   hasInlineStyle,
   localNameOf,
+  lockStackTraces,
+  messageDataOf,
   nextElementOf,
+  parentElementOf,
+  postToPort,
+  preventDefaultOf,
   queryAllOf,
   removeClasses,
+  removeListener,
   removeStyleProperty,
+  scrollIntoViewOf,
   setStyleProperty,
   textOf,
 } from "./natives";
@@ -118,5 +129,221 @@ describe("文書（document の組み込みのプロパティが覆い隠され�
     docClose(doc);
 
     expect(docBody(doc)?.querySelectorAll("p")).toHaveLength(2);
+  });
+});
+
+// ---------- イベントと、親とのポート（#37） ----------
+// 生成物は、同じ Realm で、MessageEvent の data の getter・MessagePort の postMessage・Function.prototype.call を差し替え、
+// viewer が呼んだ瞬間に、this（イベント・ポート・保持した関数）を奪おうとする。保持した関数は、差し替えを呼ばない。
+// 実 Chromium での、実際の攻撃は、e2e/security.mjs の F が確かめる。
+
+/** target[key] を、差し替えて action を実行し、必ず元に戻す。 */
+function withReplaced(target: object, key: PropertyKey, replacement: PropertyDescriptor, action: () => void): void {
+  const original = Object.getOwnPropertyDescriptor(target, key);
+  if (!original) throw new Error(`プロパティがない: ${String(key)}`);
+  Object.defineProperty(target, key, { ...replacement, configurable: true });
+  try {
+    action();
+  } finally {
+    Object.defineProperty(target, key, original);
+  }
+}
+
+describe("messageDataOf", () => {
+  it("event.data を読む", () => {
+    expect(messageDataOf(new MessageEvent("message", { data: { type: "A" } }))).toEqual({ type: "A" });
+  });
+
+  it("MessageEvent.prototype の data の getter を差し替えても、差し替えを呼ばない（this を奪えない）", () => {
+    const stolen: unknown[] = [];
+    const event = new MessageEvent("message", { data: "本物" });
+    let data: unknown;
+    withReplaced(
+      MessageEvent.prototype,
+      "data",
+      {
+        get(this: unknown) {
+          stolen.push(this);
+          return "偽物";
+        },
+      },
+      () => {
+        data = messageDataOf(event);
+      },
+    );
+    expect(data).toBe("本物");
+    expect(stolen).toEqual([]);
+  });
+
+  it("イベントの上の、同名の自分のプロパティ（覆い隠し）に、影響されない", () => {
+    const event = new MessageEvent("message", { data: "本物" });
+    Object.defineProperty(event, "data", { value: "偽物" });
+    expect(messageDataOf(event)).toBe("本物");
+  });
+});
+
+describe("eventTargetOf・preventDefaultOf・addListener・removeListener", () => {
+  it("イベントの対象を読み、既定の動作を取り消せる", () => {
+    const el = document.createElement("a");
+    const seen: unknown[] = [];
+    const listener: EventListener = (event) => {
+      seen.push(eventTargetOf(event));
+      preventDefaultOf(event);
+    };
+    addListener(el, "click", listener, true);
+    const event = new Event("click", { cancelable: true });
+    el.dispatchEvent(event);
+    expect(seen).toEqual([el]);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("removeListener で、外した後は呼ばれない。capture の指定が合うものだけが外れる", () => {
+    const el = document.createElement("div");
+    let calls = 0;
+    const listener: EventListener = () => {
+      calls += 1;
+    };
+    addListener(el, "x", listener, true);
+    removeListener(el, "x", listener); // capture が違う: 外れない
+    el.dispatchEvent(new Event("x"));
+    expect(calls).toBe(1);
+    removeListener(el, "x", listener, true);
+    el.dispatchEvent(new Event("x"));
+    expect(calls).toBe(1);
+  });
+
+  it("Event.prototype の target・preventDefault、EventTarget.prototype の addEventListener を差し替えても、動く", () => {
+    const el = document.createElement("a");
+    const stolen: unknown[] = [];
+    const spy = (name: string) => (): void => {
+      stolen.push(name);
+    };
+    let target: unknown;
+    let prevented = false;
+    let calls = 0;
+    withReplaced(Event.prototype, "target", { get: () => { stolen.push("target"); return null; } }, () => {
+      withReplaced(Event.prototype, "preventDefault", { value: spy("preventDefault"), writable: true }, () => {
+        withReplaced(EventTarget.prototype, "addEventListener", { value: spy("addEventListener"), writable: true }, () => {
+          const listener: EventListener = (event) => {
+            calls += 1;
+            target = eventTargetOf(event);
+            preventDefaultOf(event);
+          };
+          addListener(el, "click", listener);
+          const event = new Event("click", { cancelable: true });
+          el.dispatchEvent(event);
+          prevented = event.defaultPrevented;
+        });
+      });
+    });
+    expect(stolen).toEqual([]);
+    expect(calls).toBe(1);
+    expect(target).toBe(el);
+    expect(prevented).toBe(true);
+  });
+});
+
+describe("postToPort", () => {
+  it("親とのポートへ、メッセージを送る", async () => {
+    const { port1, port2 } = new MessageChannel();
+    try {
+      const received = new Promise<unknown>((resolve) => {
+        port2.onmessage = (event) => resolve(event.data);
+      });
+      postToPort(port1, { type: "VIEWER_OPEN_LINK", url: "https://example.com/" });
+      expect(await received).toEqual({ type: "VIEWER_OPEN_LINK", url: "https://example.com/" });
+    } finally {
+      port1.close();
+      port2.close();
+    }
+  });
+
+  it("MessagePort.prototype.postMessage を差し替えても、差し替えを呼ばない（ポートを、this として渡さない）", async () => {
+    const { port1, port2 } = new MessageChannel();
+    const stolen: unknown[] = [];
+    try {
+      const received = new Promise<unknown>((resolve) => {
+        port2.onmessage = (event) => resolve(event.data);
+      });
+      withReplaced(
+        MessagePort.prototype,
+        "postMessage",
+        {
+          value(this: unknown) {
+            stolen.push(this);
+          },
+          writable: true,
+        },
+        () => postToPort(port1, "本物"),
+      );
+      expect(await received).toBe("本物");
+      expect(stolen).toEqual([]);
+    } finally {
+      port1.close();
+      port2.close();
+    }
+  });
+});
+
+describe("lockStackTraces", () => {
+  // 本物の Error の prepareStackTrace を変更不可にすると、他のテストに影響するので、別の Error 型の窓で確かめる。
+  const viewOf = (error: object): Window & typeof globalThis => ({ Error: error }) as unknown as Window & typeof globalThis;
+
+  it("prepareStackTrace を、undefined のまま、変更・再定義できなくする", () => {
+    const FakeError = function FakeError() {} as unknown as object;
+    lockStackTraces(viewOf(FakeError));
+
+    const descriptor = Object.getOwnPropertyDescriptor(FakeError, "prepareStackTrace");
+    expect(descriptor).toMatchObject({ value: undefined, writable: false, configurable: false });
+    // 生成物が、後から差し替えようとしても、できない
+    expect(Reflect.set(FakeError, "prepareStackTrace", () => "奪う")).toBe(false);
+    expect(() => Object.defineProperty(FakeError, "prepareStackTrace", { value: () => "奪う" })).toThrow(TypeError);
+  });
+
+  it("2 回呼んでも、すでに変更不可でも、例外を投げない", () => {
+    const FakeError = function FakeError() {} as unknown as object;
+    lockStackTraces(viewOf(FakeError));
+    expect(() => lockStackTraces(viewOf(FakeError))).not.toThrow();
+
+    const Locked = function Locked() {} as unknown as object;
+    Object.defineProperty(Locked, "prepareStackTrace", { value: () => "先に定義された", writable: false, configurable: false });
+    expect(() => lockStackTraces(viewOf(Locked))).not.toThrow();
+  });
+});
+
+// ---------- 文書・要素を作る・探す・動かす ----------
+
+describe("createElementIn・elementByIdIn・parentElementOf", () => {
+  it("document.createElement・getElementById が覆い隠されても、作れる・探せる", () => {
+    const doc = document.implementation.createHTMLDocument("t");
+    clobber(doc, ["createElement", "getElementById"]);
+
+    const el = createElementIn(doc, "section");
+    el.id = "target";
+    docBody(doc)?.append(el);
+
+    expect(el.localName).toBe("section");
+    expect(elementByIdIn(doc, "target")).toBe(el);
+    expect(elementByIdIn(doc, "missing")).toBeNull();
+  });
+
+  it("parentElement が覆い隠されても、親の要素を読める", () => {
+    const parent = document.createElement("div");
+    const child = document.createElement("span");
+    parent.append(child);
+    clobber(child, ["parentElement"]);
+
+    expect(parentElementOf(child)).toBe(parent);
+    expect(parentElementOf(parent)).toBeNull();
+  });
+});
+
+describe("scrollIntoViewOf", () => {
+  it("要素の scrollIntoView を呼ぶ（要素の上に覆い隠しの値があっても）", () => {
+    // jsdom は scrollIntoView を持たないので、保持される前の読み込み時に存在しない。ここでは、呼べる環境だけで確かめる。
+    if (typeof Element.prototype.scrollIntoView !== "function") return;
+    const el = document.createElement("div");
+    clobber(el, ["scrollIntoView"]);
+    expect(() => scrollIntoViewOf(el)).not.toThrow();
   });
 });

@@ -6,19 +6,32 @@
 //    http・https 以外・解釈できない URL は、空にする（送らない）。長すぎる URL は、クエリを落とし、それでも長ければ切る。
 //  - タイトル: 空白をそろえ、長すぎれば切る。
 // 本文を含めた全体の上限（MAX_PAGE_CHARS）とは別に、タイトルと URL だけで、大きな文字列を、送らせない。
-import { MAX_PAGE_CHARS, MAX_PAGE_TITLE_CHARS, MAX_PAGE_URL_CHARS } from "./constants";
+import {
+  BLOCKED_URL_PATTERNS,
+  MAX_PAGE_CHARS,
+  MAX_PAGE_TITLE_CHARS,
+  MAX_PAGE_URL_CHARS,
+  SUPPORTED_URL_PATTERN,
+} from "./constants";
 import type { ExtractedPage } from "./messages";
+import { sliceSafe } from "./text";
 
 // 長さで切るときに付ける印
 const ELLIPSIS = "…";
 
-// サロゲートペアを途中で切らない切り詰め。
+// サロゲートペアを途中で切らない切り詰め（印を含めて max 文字以内）。
 function clip(text: string, max: number): string {
   if (text.length <= max) return text;
-  const keep = max - ELLIPSIS.length;
-  const last = text.charCodeAt(keep - 1);
-  const end = last >= 0xd800 && last <= 0xdbff ? keep - 1 : keep;
-  return `${text.slice(0, end)}${ELLIPSIS}`;
+  return `${sliceSafe(text, max - ELLIPSIS.length)}${ELLIPSIS}`;
+}
+
+/**
+ * PageViz が実行できる URL か（http・https で、Chrome ウェブストアなど、拡張機能が動かないページでない）。
+ * 拡張機能を動かすタブの URL の確認（jobs.ts）と、コンテンツスクリプトが返した抽出結果の URL の再確認の、両方で使う。
+ */
+export function isSupportedUrl(url: string | undefined): boolean {
+  if (!url || !SUPPORTED_URL_PATTERN.test(url)) return false;
+  return !BLOCKED_URL_PATTERNS.some((pattern) => pattern.test(url));
 }
 
 export function sanitizeTitle(title: unknown): string {
@@ -33,15 +46,10 @@ export function sanitizeTitle(title: unknown): string {
 export function sanitizePage(page: ExtractedPage): ExtractedPage {
   const rawText = typeof page.text === "string" ? page.text : "";
   const overLimit = rawText.length > MAX_PAGE_CHARS;
-  let text = rawText;
-  if (overLimit) {
-    const last = rawText.charCodeAt(MAX_PAGE_CHARS - 1);
-    text = rawText.slice(0, last >= 0xd800 && last <= 0xdbff ? MAX_PAGE_CHARS - 1 : MAX_PAGE_CHARS);
-  }
   return {
     title: sanitizeTitle(page.title),
     url: sanitizeUrl(page.url),
-    text,
+    text: overLimit ? sliceSafe(rawText, MAX_PAGE_CHARS) : rawText,
     truncated: page.truncated === true || overLimit,
   };
 }

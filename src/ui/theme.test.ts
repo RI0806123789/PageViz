@@ -5,22 +5,45 @@ import { describe, expect, it } from "vitest";
 import { EASE_CURVE } from "../shared/constants";
 
 // ファイルは Vite の ?raw で文字列として読む（Node の型定義を足さずに済む）。
+// 対象は、PageViz 自身の画面を定義するファイル。ファイル名を 1 つずつ並べると、ファイルを分けたとき・足したときに、
+// 追加漏れで素通りする（#51: overlay.ts を分割したとき、CSS は overlayDom.ts に移る）ので、フォルダの形（グロブ）で指定する。
+// 名前を決め打ちで確かめるのは、下の REQUIRED_FILES（読めていないと、検査が空になる）。
 const SOURCES = import.meta.glob(
   [
-    "./ui.css",
-    "./Logo.tsx",
-    "./Header.tsx",
-    "../content/overlay.ts",
-    "../popup/App.tsx",
-    "../popup/ConsentView.tsx",
-    "../popup/GenerationProgress.tsx",
-    "../options/Options.tsx",
+    "./*.{css,tsx}", // src/ui
+    "../popup/*.tsx",
+    "../options/*.tsx",
+    "../content/overlay*.ts", // overlay.ts・overlayDom.ts（Shadow DOM の CSS）
+    "../content/topLayer.ts",
+    "../content/hostGuard.ts",
+    "../content/viewerChannel.ts",
+    "../shell/*.ts", // 殻（shell.html の中のスクリプト）
+    "../../public/shell.html",
     "../../assets/icon.svg",
+    "!**/*.test.*",
   ],
   { query: "?raw", import: "default", eager: true },
 ) as Record<string, string>;
 
 const FILES = Object.keys(SOURCES);
+
+// 必ず含まれていてほしいファイル（グロブが何も拾えなくなったとき・ファイルが移ったときに、検査が空になるのを防ぐ）。
+const REQUIRED_FILES = [
+  "./ui.css",
+  "./Logo.tsx",
+  "./Header.tsx",
+  "../popup/App.tsx",
+  "../popup/ConsentView.tsx",
+  "../popup/GenerationProgress.tsx",
+  "../options/Options.tsx",
+  "../content/overlay.ts",
+  "../content/overlayDom.ts",
+  "../shell/index.ts",
+  "../../public/shell.html",
+  "../../assets/icon.svg",
+];
+// ページ上のオーバーレイの定義（CSS・動き）をもつファイル
+const OVERLAY_FILES = FILES.filter((file) => /\/overlay[^/]*\.ts$/.test(file));
 
 type Rgb = [number, number, number];
 
@@ -164,8 +187,12 @@ export function findChromaticColors(source: string): string[] {
 
 describe("グレースケールの配色", () => {
   it("検査対象のファイルがすべて読み込めている（空の検査で素通りしない）", () => {
-    expect(FILES).toHaveLength(9);
+    expect(FILES).toEqual(expect.arrayContaining(REQUIRED_FILES));
     for (const file of FILES) expect(SOURCES[file]!.length, `${file} の内容が空`).toBeGreaterThan(50);
+  });
+
+  it("テストファイルは、対象に含めない", () => {
+    expect(FILES.filter((file) => /\.test\./.test(file))).toEqual([]);
   });
 
   it.each(FILES)("%s に有彩色の色リテラルがない", (file) => {
@@ -207,7 +234,10 @@ describe("動きの緩急", () => {
   });
 
   it("ページ上のオーバーレイは、曲線を直書きせず、共有の定数を使う", () => {
-    expect(SOURCES["../content/overlay.ts"]).not.toMatch(/cubic-bezier\(/);
+    expect(OVERLAY_FILES.length).toBeGreaterThanOrEqual(2);
+    for (const file of OVERLAY_FILES) expect(SOURCES[file], `${file} に曲線の直書き`).not.toMatch(/cubic-bezier\(/);
+    // CSS の transition は overlayDom.ts、アニメーションの timing は overlay.ts
     expect(SOURCES["../content/overlay.ts"]).toContain("EASE_CURVE");
+    expect(SOURCES["../content/overlayDom.ts"]).toContain("EASE_CURVE");
   });
 });

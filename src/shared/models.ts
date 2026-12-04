@@ -2,8 +2,10 @@
 // API キーを認証した結果として一覧を取得し、設定画面のプルダウンに出す。
 // モデル名の打ち間違い（例: 「gemini-」の付け忘れ）を防ぎ、保存済みのモデルが
 // このキーで使えるかも確認できる。
+import { INVALID_API_KEY_FORMAT_MESSAGE, isValidApiKeyFormat } from "./apiKey";
 import { GEMINI_ENDPOINT } from "./constants";
 import { createFetchGuard } from "./fetchGuard";
+import { isRecord } from "./guards";
 import { describeApiError, parseApiError } from "./geminiError";
 
 export interface ModelInfo {
@@ -87,8 +89,6 @@ export function pickDefaultModel(models: ModelInfo[], preferred?: string): strin
 
 const MAX_PAGES = 5;
 const REQUEST_TIMEOUT_MS = 15_000;
-// HTTP ヘッダーとして安全に送れる印字可能 ASCII 文字（全角文字や途中の空白があると fetch が TypeError を投げるため事前に弾く）
-const VALID_HEADER_KEY = /^[\x21-\x7e]+$/;
 
 export interface ListModelsOptions {
   signal?: AbortSignal;
@@ -97,8 +97,9 @@ export interface ListModelsOptions {
 /** 認証（API キーの確認）を兼ねて、使えるモデルの一覧を取得する。 */
 export async function listModels(apiKey: string, options?: ListModelsOptions): Promise<ModelInfo[]> {
   const key = typeof apiKey === "string" ? apiKey.trim() : "";
-  if (!key || !VALID_HEADER_KEY.test(key)) {
-    throw new ModelListError("API キーが無効です。空白や全角文字が含まれていないか確認してください。");
+  // 全角文字や途中の空白があると、fetch が通信する前に TypeError を投げるため、事前に弾く（src/shared/apiKey.ts）。
+  if (!isValidApiKeyFormat(key)) {
+    throw new ModelListError(INVALID_API_KEY_FORMAT_MESSAGE);
   }
   if (options?.signal?.aborted) {
     throw new DOMException("aborted", "AbortError");
@@ -131,10 +132,10 @@ export async function listModels(apiKey: string, options?: ListModelsOptions): P
       } catch {
         throw new ModelListError("Gemini API から不正な形式の応答が返されました。");
       }
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      if (!isRecord(parsed)) {
         throw new ModelListError("Gemini API から不正な形式の応答が返されました。");
       }
-      const body = parsed as { models?: unknown; nextPageToken?: unknown };
+      const body = parsed;
       if (body.models !== undefined && !Array.isArray(body.models)) {
         throw new ModelListError("Gemini API から不正な形式の応答が返されました。");
       }

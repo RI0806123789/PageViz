@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ERROR_CODES,
+  LOADING_STAGES,
   VIEWER_INIT,
   VIEWER_OPEN_LINK,
   VIEWER_PLAY,
@@ -8,9 +10,12 @@ import {
   VIEWER_STREAM_CHUNK,
   VIEWER_STREAM_END,
   VIEWER_STREAM_START,
+  isErrorCode,
   isExtractResponse,
+  isLoadingStage,
   isViewerReady,
   loadingState,
+  parseJobState,
   parseViewerInit,
   parseViewerMessage,
   parseViewerOpenLink,
@@ -159,5 +164,64 @@ describe("isExtractResponse", () => {
     expect(isExtractResponse(broken)).toBe(false);
     const text = JSON.parse('{"ok":true,"page":"x"}') as Parameters<typeof isExtractResponse>[0];
     expect(isExtractResponse(text)).toBe(false);
+  });
+});
+
+describe("ERROR_CODES・LOADING_STAGES（単一の定義）", () => {
+  it("型の元になる一覧に、重複がない", () => {
+    expect(new Set(ERROR_CODES).size).toBe(ERROR_CODES.length);
+    expect(new Set(LOADING_STAGES).size).toBe(LOADING_STAGES.length);
+  });
+
+  it("段階は、進む順", () => {
+    expect([...LOADING_STAGES]).toEqual(["prepare", "extract", "generate", "render"]);
+  });
+
+  it("isErrorCode・isLoadingStage は、一覧にある値だけを受け付ける", () => {
+    for (const code of ERROR_CODES) expect(isErrorCode(code)).toBe(true);
+    for (const stage of LOADING_STAGES) expect(isLoadingStage(stage)).toBe(true);
+    for (const bad of ["", "unknown", "error", 1, null, undefined, {}]) {
+      expect(isErrorCode(bad)).toBe(false);
+      expect(isLoadingStage(bad)).toBe(false);
+    }
+  });
+});
+
+describe("parseJobState", () => {
+  it("一覧にあるすべてのエラーコード・段階を、受け付ける（一覧と検証が、食い違わない）", () => {
+    for (const code of ERROR_CODES) {
+      expect(parseJobState({ status: "error", code, message: "m" })).toEqual({ status: "error", code, message: "m" });
+    }
+    for (const stage of LOADING_STAGES) {
+      const state = { status: "loading", stage, startedAt: 1, stageStartedAt: 2 };
+      expect(parseJobState(state)).toEqual(state);
+    }
+  });
+
+  it("idle・done を受け付け、余計なプロパティは捨てる", () => {
+    expect(parseJobState({ status: "idle", extra: 1 })).toEqual({ status: "idle" });
+    expect(parseJobState({ status: "done", extra: 1 })).toEqual({ status: "done" });
+  });
+
+  it("形が壊れた値は null", () => {
+    for (const bad of [
+      null,
+      undefined,
+      "idle",
+      [],
+      {},
+      { status: "unknown" },
+      { status: 1 },
+      { status: "loading" },
+      { status: "loading", stage: "nope", startedAt: 1, stageStartedAt: 1 },
+      { status: "loading", stage: "prepare", startedAt: "1", stageStartedAt: 1 },
+      { status: "loading", stage: "prepare", startedAt: 1, stageStartedAt: Number.NaN },
+      { status: "loading", stage: "prepare", startedAt: Number.POSITIVE_INFINITY, stageStartedAt: 1 },
+      { status: "error", code: "NOPE", message: "m" },
+      { status: "error", code: "UNKNOWN" },
+      { status: "error", code: "UNKNOWN", message: 1 },
+    ]) {
+      expect([bad, parseJobState(bad)]).toEqual([bad, null]);
+    }
   });
 });
