@@ -4,20 +4,20 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="lane_popup" value="ポップアップ（src/popup）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
+        <mxCell id="lane_popup" value="ポップアップ（src/popup）&lt;br&gt;&lt;span style=&quot;font-size:11px;font-weight:normal&quot;&gt;設定画面（src/options）の認証・モデル選択の判断は modelSelection.ts&lt;/span&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
           <mxGeometry x="20" y="70" width="320" height="1560" as="geometry" />
         </mxCell>
-        <mxCell id="lane_sw" value="サービスワーカー（src/background）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
+        <mxCell id="lane_sw" value="サービスワーカー（src/background）&lt;br&gt;&lt;span style=&quot;font-size:11px;font-weight:normal&quot;&gt;jobs.ts（結線）→ jobCoordinator.ts（処理の流れ・状態）／jobError.ts（エラーの分類）／gemini.ts&lt;/span&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
           <mxGeometry x="340" y="70" width="360" height="1560" as="geometry" />
         </mxCell>
-        <mxCell id="lane_cs" value="コンテンツスクリプト（src/content）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
+        <mxCell id="lane_cs" value="コンテンツスクリプト（src/content）&lt;br&gt;&lt;span style=&quot;font-size:11px;font-weight:normal&quot;&gt;overlay.ts（表示の状態）→ overlayDom.ts／topLayer.ts／hostGuard.ts／viewerChannel.ts&lt;/span&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
           <mxGeometry x="700" y="70" width="340" height="1560" as="geometry" />
         </mxCell>
         <mxCell id="lane_ai" value="Gemini API" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
           <mxGeometry x="1040" y="70" width="260" height="1560" as="geometry" />
         </mxCell>
-        <mxCell id="p_start" value="【開始】&lt;br&gt;「ページを図解する」を押す" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
-          <mxGeometry x="40" y="150" width="280" height="60" as="geometry" />
+        <mxCell id="p_start" value="【開始】&lt;br&gt;「ページを図解する」を押す&lt;br&gt;（ポップアップを開くと、GET_STATE で現在の状態を取得）" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="40" y="150" width="280" height="80" as="geometry" />
         </mxCell>
         <mxCell id="p_consent" value="同意画面を表示&lt;br&gt;（同意したら保存して START を再送）&lt;br&gt;エラーコード: NO_CONSENT" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="255" width="280" height="70" as="geometry" />
@@ -30,6 +30,9 @@
         </mxCell>
         <mxCell id="p_loading" value="円形プログレスバーと「中止」を表示&lt;br&gt;（段階を storage.session から購読。&lt;br&gt;「中止」押下で CANCEL を送信）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="590" width="280" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p_unknown" value="エラー表示&lt;br&gt;予期しない例外（API キーは伏せる）&lt;br&gt;UNKNOWN" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="40" y="700" width="280" height="70" as="geometry" />
         </mxCell>
         <mxCell id="p_short" value="エラー表示&lt;br&gt;「本文を取得できません／図解できるだけの本文が見つかりませんでした」&lt;br&gt;EXTRACT_FAILED / EMPTY_PAGE" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="825" width="280" height="70" as="geometry" />
@@ -73,7 +76,7 @@
         <mxCell id="d5" value="有効な HTML を受信？" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="400" y="1042" width="240" height="76" as="geometry" />
         </mxCell>
-        <mxCell id="s_render" value="【表示】逐次: RENDER_START／CHUNK／END&lt;br&gt;（&amp;lt;section&amp;gt; がなければ RENDER で一括）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="s_render" value="【表示】逐次: RENDER_START／RENDER_CHUNK／RENDER_END&lt;br&gt;（&amp;lt;section&amp;gt; がなければ RENDER で一括）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="400" y="1160" width="240" height="80" as="geometry" />
         </mxCell>
         <mxCell id="d6" value="表示に成功？" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="1">
@@ -88,8 +91,11 @@
         <mxCell id="c_extract" value="本文を抽出&lt;br&gt;不要要素（ナビ・広告など）と、CSS で見えない文字を除去&lt;br&gt;見出し・リスト・表を構造化&lt;br&gt;6 万字で切り詰め" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="760" y="700" width="260" height="80" as="geometry" />
         </mxCell>
-        <mxCell id="c_render" value="オーバーレイを重ねる（iframe: sandbox・no-referrer）&lt;br&gt;shell.html（CSP frame-src）の子フレームで&lt;br&gt;viewer.html が AI 生成の HTML/JS を実行&lt;br&gt;（&amp;lt;head&amp;gt; の直後に、図解の部品集の CSS を注入）&lt;br&gt;接続: トークン（URL の #）＋ MessageChannel&lt;br&gt;VIEWER_INIT／READY／RENDER／STREAM_*／PLAY&lt;br&gt;利用者のクリックしたリンクだけ VIEWER_OPEN_LINK（#アンカーは文書内スクロール）&lt;br&gt;（失敗時はオーバーレイを除去）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="c_render" value="オーバーレイを重ねる（iframe: sandbox・no-referrer）&lt;br&gt;shell.html（CSP frame-src）の子フレームで&lt;br&gt;viewer.html が AI 生成の HTML/JS を実行&lt;br&gt;（&amp;lt;head&amp;gt; の直後に、図解の部品集の CSS を注入）&lt;br&gt;接続: トークン（URL の #）＋ MessageChannel&lt;br&gt;viewer とのメッセージは、上の一覧のとおり&lt;br&gt;利用者のクリックしたリンクだけ VIEWER_OPEN_LINK（#アンカーは文書内スクロール）&lt;br&gt;（失敗時はオーバーレイを除去）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="760" y="1160" width="260" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="note_msgs" value="メッセージの一覧（src/shared/messages.ts）:&lt;br&gt;ポップアップ → サービスワーカー:&lt;br&gt;　START／RESTORE／CANCEL／GET_STATE&lt;br&gt;サービスワーカー → コンテンツスクリプト:&lt;br&gt;　EXTRACT／PING（生存確認。読み込み直しの検出）&lt;br&gt;　RENDER／RENDER_START／RENDER_CHUNK／RENDER_END／RESTORE&lt;br&gt;コンテンツスクリプト → サービスワーカー:&lt;br&gt;　OVERLAY_CLOSED&lt;br&gt;コンテンツスクリプト ⇔ viewer（ポートの上）:&lt;br&gt;　VIEWER_INIT／VIEWER_READY／VIEWER_RENDER／VIEWER_PLAY&lt;br&gt;　VIEWER_STREAM_START／VIEWER_STREAM_CHUNK／VIEWER_STREAM_END&lt;br&gt;　VIEWER_OPEN_LINK（viewer → 親）&lt;br&gt;&lt;br&gt;viewer の防御（src/viewer）:&lt;br&gt;・hints.ts: 外への通信（リソースヒント・WebRTC）を塞ぐ&lt;br&gt;　linkFilter.ts: 生成物から &lt;link&gt; を取り除く&lt;br&gt;・primordials.ts・natives.ts: 組み込みを先に保持する&lt;br&gt;　（DOM Clobbering・差し替えへの備え）" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;spacingLeft=8;fillColor=#fff9e6;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="760" y="790" width="260" height="365" as="geometry" />
         </mxCell>
         <mxCell id="note_draw" value="二段の表示:&lt;br&gt;① 上から下へ、白いキャンバスを塗り替え&lt;br&gt;　（図表は描画前の状態で待機）&lt;br&gt;② 塗り替えが終わったら VIEWER_PLAY&lt;br&gt;　→ 画面に入った図表から順に描く&lt;br&gt;&lt;br&gt;合図が来ない・失敗・タブが裏でも、&lt;br&gt;保険のタイマーで完成形にする&lt;br&gt;「視覚効果を減らす」では即・完成形&lt;br&gt;&lt;br&gt;逐次: 最初の &amp;lt;section&amp;gt; が届いてから&lt;br&gt;塗り替えを始め、続きは追記（document.write）&lt;br&gt;途中の失敗は RESTORE で元のページへ" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;spacingLeft=8;fillColor=#fff9e6;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="760" y="1310" width="260" height="215" as="geometry" />
@@ -194,6 +200,9 @@
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="e30" value="CANCEL" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=11;exitX=1;exitY=0.8;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="p_loading" target="s_call">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e31" value="どの段階でも（例外）" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=11;dashed=1;strokeColor=#666666;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="s_extract" target="p_unknown">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="title" value="PageViz 処理フロー（「ページを図解する」〜「元の表示に戻す」）" style="text;html=1;align=left;verticalAlign=middle;fontSize=20;fontStyle=1;" vertex="1" parent="1">

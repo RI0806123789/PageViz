@@ -76,7 +76,7 @@ export function GenerationProgress({ job, onCancel }: { job: LoadingJob; onCance
         })}
       </ol>
 
-      <p className="muted">進み具合は目安です。通常は 10 秒前後かかります。</p>
+      <p className="muted">進み具合は目安です。ページによっては、1 分以上かかることがあります。</p>
 
       <button type="button" className="cancel" onClick={onCancel}>
         中止
