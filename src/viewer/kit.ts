@@ -1,4 +1,4 @@
-// 図解の部品集（#16 段階 2）。viewer が、生成物の <head> の直後に注入する CSS。
+// 図解の部品集（#16 段階 2）。viewer が、生成物の先頭に、固定の前置きとして書き込む CSS（DOCUMENT_PREAMBLE。#47）。
 // モデルには、クラス名とアイコン名を書かせるだけにし、見た目をこちらで固定する（見た目を安定させ、出力を短くする）。
 //
 // - body 以外は @layer viz-kit の中に置く。層に入っていない CSS（生成物の <style>）が、順序によらず優先されるので、
@@ -115,27 +115,28 @@ export const KIT_CSS = `${UNLAYERED}@layer viz-kit{${BASE}${COMPONENTS}${ICON_RU
 
 export const KIT_STYLE_ID = "viz-kit";
 
-// HTML コメント（<!-- ... -->）を飛ばして、対象の開始タグの終了位置を探す。
-function findTagEndOutsideComments(html: string, tagPattern: string): number | null {
-  const token = new RegExp(`<!--[\\s\\S]*?-->|(${tagPattern})`, "gi");
-  for (let match = token.exec(html); match; match = token.exec(html)) {
-    if (match[1] !== undefined) return match.index + match[0].length;
-  }
-  return null;
-}
+// 生成物の先頭に置く、固定の前置き（#47）: doctype・<html>・<head> の開きと、リンクの開き方・部品集。
+//
+// 以前は、生成物の HTML の中から、<head>（なければ <html>、<!doctype>）の開始タグを、文字列として探し、その直後に入れていた。
+// HTML のパーサーは、文字列の探索とは別の規則で読むので、次のように、入れたものが、要素にならなかった（JavaScript は不要）:
+//   - <title><head></title>: <title> の中は RCDATA（文字だけ）。中の <head> の直後に入れた <meta> と <style> は、
+//     タイトルの文字に吸収されて、消える。その後ろの、生成物の <meta http-equiv="x-dns-prefetch-control" content="on"> が、
+//     先に、本物の要素になり、<a href> のホスト名の先読み（DNS の問い合わせ）が、有効になった。
+//   - <textarea>・<style>・<script>・<noscript>・<xmp>・<plaintext> や、短縮コメント（<!-->・<!--->）、
+//     <head> より前に置いた <meta> も、同じ。文字列の探索は、これらを正しく読み分けられない。
+// 探して入れるのをやめ、**生成物より前に、固定の前置きを書く**。前置きは、パーサーが最初の状態（データ）で読むので、
+// 生成物に、読み方を変えられない。生成物の <!doctype>・<html>・<head> は、前置きの後では、重複した開始タグとして、
+// 無視される（<html> の属性は、足される）。本文の側の <meta http-equiv="x-dns-prefetch-control" content="on"> は、
+// 前置きの「off」の後なので、有効にできない（Chromium は、いったん off にした後の on を無視する。**未検証**
+// なので、前置きを先頭に置くことで、順序でも保つ）。
+//
+// 前置きがあるので、生成物に <!doctype> がなくても、標準モードで読まれる（以前は、先頭に生の文字が来ると、互換モードになった）。
+// <base target="_blank"> は、入れない（以前は、リンクを新しいタブで開くために入れていた）。ポップアップは、sandbox で許さず、
+// リンクは、利用者本人のクリックだけを、親が仲介して開く（viewer/index.ts）。base-uri 'none' で、生成物の <base> も無効。
+// x-dns-prefetch-control: ページ内のリンクなどの、ホスト名の先読み（DNS の問い合わせ）を止める（viewer/hints.ts）。
+export const DOCUMENT_PREAMBLE = `<!doctype html><html><head><meta http-equiv="x-dns-prefetch-control" content="off"><style id="${KIT_STYLE_ID}">${KIT_CSS}</style>`;
 
-// 生成物の HTML の先頭（<head> の直後）に、リンクの開き方（新しいタブ）と部品集を入れる。
-// <head> がなければ、<html> の直後、<!doctype> の直後の順に探す（doctype より前に書くと、互換モードになるため）。
-// HTML コメント内の文字列（<!-- <head> --> 等）や <header> には誤一致させない。
+/** 生成物（HTML）を書き込む文字列にする: 固定の前置き + 生成物。探索をしないので、文字数に比例する時間で終わる。 */
 export function prepareDocument(html: string): string {
-  // <base target="_blank"> は、入れない（以前は、リンクを新しいタブで開くために入れていた）。ポップアップは、sandbox で許さず、
-  // リンクは、利用者本人のクリックだけを、親が仲介して開く（viewer/index.ts）。base-uri 'none' で、生成物の <base> も無効。
-  // x-dns-prefetch-control: ページ内のリンクなどの、ホスト名の先読み（DNS の問い合わせ）を止める（viewer/hints.ts）。
-  const inject = `<meta http-equiv="x-dns-prefetch-control" content="off"><style id="${KIT_STYLE_ID}">${KIT_CSS}</style>`;
-  const attr = `(?:\\s(?:[^>"']|"[^"]*"|'[^']*')*)?`;
-  for (const pattern of [`<head${attr}>`, `<html${attr}>`, `<!doctype[^>]*>`]) {
-    const offset = findTagEndOutsideComments(html, pattern);
-    if (offset !== null) return `${html.slice(0, offset)}${inject}${html.slice(offset)}`;
-  }
-  return `${inject}${html}`;
+  return DOCUMENT_PREAMBLE + html;
 }

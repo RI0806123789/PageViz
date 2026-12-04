@@ -128,6 +128,7 @@ const getSvgStyle = accessor(SVGElement.prototype, "style");
 
 const nativeClosest = uncurryThis(Element.prototype.closest as (this: Element, selector: string) => Element | null);
 const nativeGetAttribute = uncurryThis(Element.prototype.getAttribute);
+const nativeGetAttributeNS = uncurryThis(Element.prototype.getAttributeNS);
 const nativeQueryAll = uncurryThis(Element.prototype.querySelectorAll as (this: Element, selector: string) => NodeListOf<Element>);
 const nativeScrollIntoView = uncurryThis(Element.prototype.scrollIntoView as (this: Element) => void);
 const tokenAdd = uncurryThis(DOMTokenList.prototype.add as (this: DOMTokenList, token: string) => void);
@@ -144,6 +145,24 @@ export const textOf = (node: Node): string => (getTextContent(node) as string | 
 
 export const closestOf = (el: Element, selector: string): Element | null => nativeClosest(el, selector);
 export const attributeOf = (el: Element, name: string): string | null => nativeGetAttribute(el, name);
+/** 名前空間つきの属性（SVG の xlink:href など）。 */
+export const attributeNsOf = (el: Element, namespace: string, name: string): string | null =>
+  nativeGetAttributeNS(el, namespace, name);
+
+// 要素かどうかの判定（#47）。`value instanceof Element` は、Element[Symbol.hasInstance] を差し替えられると、
+// 偽の結果（常に false）を返し、リンクの移動の阻止が、素通りした。要素の getter（localName）は、要素でない値に
+// 呼ぶと、ブラウザが TypeError を投げる（内部のブランド検査）。これは、生成物が差し替えられない。
+const getLocalNameStrict = getterOf(Element.prototype, "localName");
+export function isElement(value: unknown): value is Element {
+  if (typeof value !== "object" || value === null) return false;
+  if (getLocalNameStrict === null) return value instanceof Element; // この環境には、ない（念のため）
+  try {
+    getLocalNameStrict(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
 export const queryAllOf = (el: Element, selector: string): Element[] => Array.from(nativeQueryAll(el, selector));
 export function scrollIntoViewOf(el: Element): void {
   nativeScrollIntoView(el);

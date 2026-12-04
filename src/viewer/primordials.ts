@@ -30,10 +30,19 @@ export function uncurryThis<This, Args extends unknown[], Result>(
 /** Reflect.apply（読み込み時のもの）。 */
 export const reflectApply: typeof Reflect.apply = reflectApplyNative;
 
-/** プロトタイプのアクセサの getter を、取り出す（なければ null）。 */
+const { getPrototypeOf: getPrototypeOfNative } = Reflect;
+
+/**
+ * プロトタイプのアクセサの getter を、取り出す（なければ null）。そのプロトタイプ自身になければ、親をたどる
+ * （Chromium では、自身にある。jsdom は、URL の href などを、親のプロトタイプに持つ）。
+ */
 export function getterOf(proto: object, key: PropertyKey): ((self: unknown) => unknown) | null {
-  const get = getDescriptorNative(proto, key)?.get;
-  return get ? uncurryThis(get as (this: unknown) => unknown) : null;
+  for (let current: object | null = proto; current !== null; current = getPrototypeOfNative(current)) {
+    const descriptor = getDescriptorNative(current, key);
+    if (!descriptor) continue;
+    return descriptor.get ? uncurryThis(descriptor.get as (this: unknown) => unknown) : null;
+  }
+  return null;
 }
 
 /** 値を、文字列にする（String(value) と同じ規則。String は、読み込み時のもの）。 */
@@ -62,4 +71,48 @@ export function equalsAsciiIgnoreCase(text: string, from: number, to: number, wo
     if (lower !== stringCharCodeAt(word, i)) return false;
   }
   return true;
+}
+
+// ---------- URL（リンクのクリックの扱いで使う。#47） ----------
+// 生成物は、window.URL・URL.prototype の href・protocol の getter を差し替えて、内部のアンカー（#sec1）の
+// クリックを、任意の外部 URL を開く依頼にすり替えられた（new URL(…) の結果を、偽の値にできる）。
+// URL のコンストラクターと、アクセサの getter は、読み込み時に、取り出したものを使う。
+
+const URLNative = URL;
+const getUrlHref = getterOf(URL.prototype, "href");
+const getUrlProtocol = getterOf(URL.prototype, "protocol");
+
+export interface ParsedUrl {
+  href: string;
+  protocol: string;
+}
+
+/** URL を解釈する（読み込み時の URL・getter を使う）。解釈できなければ null。base は、相対 URL を解決する基準。 */
+export function parseUrl(input: string, base?: string): ParsedUrl | null {
+  try {
+    const url = new URLNative(input, base);
+    return {
+      href: toText(getUrlHref ? getUrlHref(url) : url.href),
+      protocol: toText(getUrlProtocol ? getUrlProtocol(url) : url.protocol),
+    };
+  } catch {
+    return null;
+  }
+}
+
+const decodeUriComponentNative = decodeURIComponent;
+/** decodeURIComponent（読み込み時のもの）。不正な % があれば、例外（URIError）。 */
+export const decodeUriComponent = (text: string): string => decodeUriComponentNative(text);
+
+const CODE_SPACE = 32;
+/**
+ * 先頭と末尾の、C0 制御文字と空白（U+0000〜U+0020）を取り除く。URL の解釈（WHATWG URL）と同じ範囲
+ * （String.prototype.trim は、全角空白・NBSP なども取り除くので、使わない。差し替えにも備える）。
+ */
+export function trimUrlSpaces(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && stringCharCodeAt(text, start) <= CODE_SPACE) start += 1;
+  while (end > start && stringCharCodeAt(text, end - 1) <= CODE_SPACE) end -= 1;
+  return stringSlice(text, start, end);
 }
