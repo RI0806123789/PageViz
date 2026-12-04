@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, findViewerFrame, seedStorage, sendMessage, tabIdOf } from "./helpers/shared.mjs";
+import { DESKTOP_LAUNCH, REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, findViewerFrame, openSender, overlayGone, seedStorage, serveHtml, tabIdOf, tallArticle } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
@@ -14,9 +14,7 @@ const ORIGINAL = [255, 228, 181];
 const WHITE = [255, 255, 255];
 const BLUE = [11, 61, 145];
 
-const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title>
-<style>html,body{margin:0;background:#ffe4b5;height:3000px}</style></head><body>
-<main><h1>見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
+const ARTICLE = tallArticle();
 
 // 図表の見本。svg は左上に 1:1 で置く（画素の位置が、図の座標と一致する）。
 //   線: (100,50)→(700,50) 太さ 12 / 棒: 幅 100・下端 300 の 3 本 / 文字 / 表
@@ -43,12 +41,7 @@ const LONG = figurePage(
   </svg>`,
 );
 
-const serve = (_req, res) => {
-  res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-  res.end(ARTICLE);
-};
-
-await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 } } }, async ({ context, sw, id, check, url, origin, shots }) => {
+await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url, origin, shots }) => {
   await seedStorage(sw);
   const setResult = (html) =>
     sw.evaluate((h) => {
@@ -56,9 +49,7 @@ await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 }
         new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: h }] }, finishReason: "STOP" }] }));
     }, html);
 
-  const sender = await context.newPage();
-  await sender.goto(`chrome-extension://${id}/popup.html`);
-  const send = (msg) => sendMessage(sender, msg);
+  const { send } = await openSender(context, id);
 
   const { pixel } = await createPixelReader(context);
 
@@ -192,7 +183,7 @@ await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 }
     check("A: 描画の後: カードの背景が、作者の指定どおり（#f5f5f5）に見える", near(cardDone, [245, 245, 245], 3), `カード=${cardDone}`);
     check("A: 例外が出ない", errors.length === 0, errors.join(" / "));
     await send({ type: "RESTORE", tabId });
-    await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 3000 }).catch(() => {});
+    await overlayGone(page, 3000);
     await page.close();
   }
 
@@ -241,9 +232,7 @@ await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 }
     await viewer?.waitForFunction(() => document.querySelector(".pv-on") !== null, null, { timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(250); // 描画の途中
     await send({ type: "RESTORE", tabId });
-    const gone = await page
-      .waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 3000 })
-      .then(() => true, () => false);
+    const gone = await overlayGone(page, 3000);
     check("D: 描画の途中で解除しても、オーバーレイが取り除かれる", gone);
     check("D: 描画の途中で解除しても、元のページに戻る", near(await pixel(page, 640, 400), ORIGINAL));
     check("D: 描画の途中で解除しても、スクロール固定が解除される", (await page.evaluate(() => document.documentElement.style.overflow)) === "");
@@ -443,7 +432,7 @@ await runSuite("draw", { serve, launch: { viewport: { width: 1280, height: 800 }
       `pages=${context.pages().length}/${pagesBefore}, scrollY=${scrollY}`);
 
     await send({ type: "RESTORE", tabId });
-    await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 3000 }).catch(() => {});
+    await overlayGone(page, 3000);
     await page.close();
   }
 });

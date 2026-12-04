@@ -1,19 +1,14 @@
 // E2E: 生成中の「中止」。Gemini への通信の打ち切り、元のページが無変更であること、
 // そして、中止の後に止まっていた処理が、状態や表示を壊さない（競合しない）ことを検証する。
 // 事前に: npm run build && npx playwright install chromium
-import { seedStorage, sleep, tabIdOf } from "./helpers/shared.mjs";
+import { DESKTOP_LAUNCH, hasOverlay, openSender, overlayGone, seedStorage, serveHtml, sleep, tabIdOf } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title><style>html,body{margin:0;background:#ffe4b5}</style></head><body>
 <main><h1 id="h">見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
 const MOCK_HTML = `<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#0b3d91}</style></head><body><h1>結果</h1></body></html>`;
 
-const serve = (_q, res) => {
-  res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-  res.end(ARTICLE);
-};
-
-await runSuite("cancel", { serve, launch: { viewport: { width: 1280, height: 800 } } }, async ({ context, sw, id, check, url, origin }) => {
+await runSuite("cancel", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url, origin }) => {
   await seedStorage(sw);
 
   // Gemini API の呼び出しを、サービスワーカー内で差し替える。
@@ -42,9 +37,7 @@ await runSuite("cancel", { serve, launch: { viewport: { width: 1280, height: 800
   const configure = (mode, seq = null) => sw.evaluate(([m, s]) => { self.__mode = m; self.__seq = s; self.__calls = 0; self.__aborted = 0; }, [mode, seq]);
   const counters = () => sw.evaluate(() => ({ calls: self.__calls, aborted: self.__aborted }));
 
-  const sender = await context.newPage();
-  await sender.goto(`chrome-extension://${id}/popup.html`);
-  const send = (msg) => sender.evaluate((m) => chrome.runtime.sendMessage(m), msg);
+  const { send } = await openSender(context, id);
 
   const open = async () => {
     const page = await context.newPage();
@@ -70,7 +63,6 @@ await runSuite("cancel", { serve, launch: { viewport: { width: 1280, height: 800
     }
     return false;
   };
-  const hasOverlay = (page) => page.evaluate(() => !!document.getElementById("pageviz-root"));
   const h1Text = (page) => page.evaluate(() => document.getElementById("h")?.textContent);
 
   // ---------- A. 通信中に中止 ----------
@@ -134,7 +126,7 @@ await runSuite("cancel", { serve, launch: { viewport: { width: 1280, height: 800
     check("[再実行] 古い処理が、新しい処理の表示を取り除かない", await hasOverlay(page));
 
     await send({ type: "RESTORE", tabId });
-    await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).catch(() => {});
+    await overlayGone(page);
     await page.close();
   }
 
@@ -152,7 +144,7 @@ await runSuite("cancel", { serve, launch: { viewport: { width: 1280, height: 800
     check("中止の後に、あらためて実行すると done になる", again.status === "done", JSON.stringify(again));
     check("あらためて実行した結果が表示される", await hasOverlay(page));
     await send({ type: "RESTORE", tabId });
-    await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).catch(() => {});
+    await overlayGone(page);
     await page.close();
   }
 
@@ -183,7 +175,7 @@ await runSuite("cancel", { serve, launch: { viewport: { width: 1280, height: 800
     check("[遷移] 移動した先のページで、すぐに実行できる（done になる）", again.status === "done", JSON.stringify(again));
     check("[遷移] 移動した先のページに結果が表示される", await hasOverlay(page));
     await send({ type: "RESTORE", tabId });
-    await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).catch(() => {});
+    await overlayGone(page);
     await page.close();
   }
   {
@@ -222,7 +214,7 @@ await runSuite("cancel", { serve, launch: { viewport: { width: 1280, height: 800
 
     // 別パスへの SPA 遷移では、状態が idle に戻り、残っていたオーバーレイも除去される
     await page.evaluate(() => history.pushState({}, "", "/spa-next"));
-    const gone = await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).then(() => true, () => false);
+    const gone = await overlayGone(page);
     check("[SPA 遷移] 別パスへの pushState で旧ページのオーバーレイが除去される", gone);
     check("[SPA 遷移] 別パスへの pushState で状態が idle に戻る", (await send({ type: "GET_STATE", tabId })).status === "idle");
     await page.close();

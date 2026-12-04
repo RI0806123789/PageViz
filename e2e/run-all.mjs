@@ -7,32 +7,32 @@
 //
 // 事前に: npm run build && npx playwright install chromium
 //
-// --retry=<回数>: 失敗したスイートを、その回数まで、もう一度走らせる（既定 0）。ui・theme は、待機の
-//   タイムアウトで間欠的に失敗することがある（CLAUDE.md の「既知の不安定さ」）。再実行で通ったときは、
-//   表に「何回目で」と示すので、不安定さを隠すことはない。
+// --retry=<回数>: 失敗したスイートを、その回数まで、もう一度走らせる（既定 0。上限は runArgs.mjs の MAX_RETRIES）。
+//   待機のタイムアウトで、間欠的に失敗することがある（CLAUDE.md の「サービスワーカーの初期化待機」・CI の「未検証」）。
+//   再実行で通ったときは、表に「何回目で」と示すので、不安定さを隠すことはない。
+// 引数は厳格に解釈する（helpers/runArgs.mjs）。知らないオプション・整数でない値・知らないスイート名は、
+//   黙って無視せず、終了コード 2 で止める。
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { formatSeconds, parseSummary, renderTable } from "./helpers/report.mjs";
+import { parseRunArgs } from "./helpers/runArgs.mjs";
 
 // 実行の順。単体の確認が軽いものから、重いものへ。
 const SUITES = ["extension", "ui", "animation", "draw", "stream", "cancel", "security", "hints", "theme"];
 
-const args = process.argv.slice(2);
-const flag = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split("=")[1];
-const names = args.filter((a) => !a.startsWith("--"));
-const retries = Math.max(0, Number(flag("retry") ?? 0) || 0);
-const timeoutMs = Math.max(1, Number(flag("timeout") ?? 300) || 300) * 1000;
-
-if (args.includes("--list")) {
+let options;
+try {
+  options = parseRunArgs(process.argv.slice(2), SUITES);
+} catch (error) {
+  // 打ち間違いは、黙って受け入れず、止める（終了コード 2。他のスイートを走らせない）
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(2);
+}
+const { retries, timeoutMs, selected } = options;
+if (options.list) {
   console.log(SUITES.join("\n"));
   process.exit(0);
 }
-const unknown = names.filter((n) => !SUITES.includes(n));
-if (unknown.length > 0) {
-  console.error(`知らないスイート: ${unknown.join(", ")}（使えるもの: ${SUITES.join(", ")}）`);
-  process.exit(2);
-}
-const selected = names.length > 0 ? SUITES.filter((s) => names.includes(s)) : SUITES;
 
 // 子プロセスと、その子孫（Playwright が起動した Chromium など）を、まとめて終わらせる。
 // child.kill() は、スイートの node だけを止め、Chromium が残る（その間、パイプも開いたままで、close が届かない。#50）。

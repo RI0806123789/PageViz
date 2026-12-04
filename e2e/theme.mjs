@@ -5,7 +5,7 @@
 // 事前に: npm run build && npx playwright install chromium
 import fs from "node:fs";
 import path from "node:path";
-import { ARTIFACT_PALETTE, consentValue, findViewerFrame, mockGemini, sendMessage, tabIdOf } from "./helpers/shared.mjs";
+import { ARTIFACT_PALETTE, consentValue, findViewerFrame, mockGemini, overlayGone, sendMessage, serveHtml, tabIdOf } from "./helpers/shared.mjs";
 import { createPixelReader, hexToRgb } from "./helpers/pixels.mjs";
 import { overlayElement } from "./helpers/shadow.mjs";
 import { DIST, runSuite } from "./helpers/suite.mjs";
@@ -28,13 +28,8 @@ html,body{margin:0;min-height:100%;background:var(--bg)}
 ${BANDS.map((name) => `.${name}{height:80px;background:var(--${name})}`).join("")}
 </style></head><body>${BANDS.map((name) => `<div class="${name}"></div>`).join("")}</body></html>`;
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title><style>html,body{margin:0;background:#fff}</style></head><body><main><h1>見出し</h1><p>${"検証用の本文です。".repeat(30)}</p></main></body></html>`;
-const serve = (_q, r) => {
-  r.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-  r.end(ARTICLE);
-};
-
 // ライト・ダークのそれぞれで、別の Chromium を起動する（colorScheme は、起動の設定）。
-await runSuite("theme", { serve, launch: false }, async ({ launch, check, url, origin, shots }) => {
+await runSuite("theme", { serve: serveHtml(ARTICLE), launch: false }, async ({ launch, check, url, origin, shots }) => {
 OUT = shots;
 for (const scheme of ["light", "dark"]) {
   const { context, sw, id } = await launch({
@@ -166,7 +161,7 @@ for (const scheme of ["light", "dark"]) {
 
     // ---- 打ち切りの通知と、閉じるボタン（オーバーレイの Shadow DOM の中）: 画素に色がない ----
     await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
-    await article.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 5000 }).catch(() => {});
+    await overlayGone(article, 5000);
     // 途中で打ち切られた応答（finishReason: MAX_TOKENS）。届いた <section> までを表示し、画面の下に通知を出す。
     const truncatedBody = JSON.stringify({
       candidates: [{
