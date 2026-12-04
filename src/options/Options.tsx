@@ -1,6 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { DEFAULT_MODEL } from "../shared/constants";
-import { type ModelInfo, ModelListError, listModels, pickDefaultModel } from "../shared/models";
+import { type ModelInfo, ModelListError, listModels } from "../shared/models";
 import {
   clearApiKey,
   getApiKey,
@@ -11,17 +11,16 @@ import {
   setApiKey,
 } from "../shared/storage";
 import { Header } from "../ui/Header";
-
-interface Notice {
-  kind: "ok" | "warn" | "error";
-  text: string;
-}
-
-/** 一覧の取得の結果。取得した一覧と、それに合わせて選んだモデル（使えるモデルがなければ、保存済みのもの、または空）。 */
-interface ModelListResult {
-  list: ModelInfo[];
-  selected: string;
-}
+import {
+  type ModelListResult,
+  type Notice,
+  buildModelOptions,
+  chooseModelForListing,
+  decideModelToSave,
+  describeModelHint,
+  failureNotice,
+  summarizeModelList,
+} from "./modelSelection";
 
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
@@ -67,31 +66,11 @@ export function Options() {
 
   // 一覧を画面に反映する。保存済みのモデルがこのキーで使えない場合は、勝手に差し替えず、警告する。
   const applyModels = useCallback((list: ModelInfo[], saved: string | null, authenticated: boolean): string => {
+    const { selected, notice: next } = summarizeModelList(list, saved, authenticated);
     setModels(list);
-    if (list.length === 0) {
-      const nextSelected = saved ?? "";
-      setSelectedModel(nextSelected);
-      setNotice({
-        kind: "warn",
-        text: `${authenticated ? "認証しましたが、" : ""}この API キーで図解に使えるモデルが見つかりませんでした。API キーの権限やプランを確認してください。`,
-      });
-      return nextSelected;
-    }
-
-    const nextSelected = saved ?? pickDefaultModel(list, DEFAULT_MODEL) ?? "";
-    setSelectedModel(nextSelected);
-    if (saved && !list.some((model) => model.id === saved)) {
-      setNotice({
-        kind: "warn",
-        text: `保存済みのモデル「${saved}」は、この API キーで使えるモデルの一覧にありません。下の一覧から選び直して、保存してください。`,
-      });
-    } else {
-      setNotice({
-        kind: "ok",
-        text: `${authenticated ? "認証しました。" : ""}使えるモデルは ${list.length} 個です。`,
-      });
-    }
-    return nextSelected;
+    setSelectedModel(selected);
+    setNotice(next);
+    return selected;
   }, []);
 
   const failWith = useCallback((error: unknown) => {
@@ -165,10 +144,7 @@ export function Options() {
       } catch (error) {
         if (mountedRef.current) {
           setReady(true); // 読み込めなかった場合も、操作はできるようにする（エラーを出している）
-          setNotice({
-            kind: "error",
-            text: `設定の読み込みに失敗しました: ${error instanceof Error ? error.message : String(error)}`,
-          });
+          setNotice(failureNotice("設定の読み込みに失敗しました", error));
         }
       }
     })();
@@ -225,10 +201,7 @@ export function Options() {
       setNotice({ kind: "warn", text: "API キーを入力してください。" });
       return null;
     }
-    // 利用者が、プルダウンで選び直していれば、その選択を優先する（保存済みのモデルを渡すと、選んだものが破棄される。#50）。
-    // 選び直していない（初期値のまま）なら、保存済みのモデル（なければ null）。
-    const chosen = selectedModel !== (savedModel ?? DEFAULT_MODEL) && selectedModel !== "" ? selectedModel : savedModel;
-    return fetchModelsForKey(key, chosen, true, typed || undefined);
+    return fetchModelsForKey(key, chooseModelForListing(selectedModel, savedModel), true, typed || undefined);
   };
 
   const save = async (event: FormEvent) => {
@@ -247,28 +220,12 @@ export function Options() {
       ({ list, selected } = result);
     }
 
-    if (list !== null && list.length === 0) {
-      setNotice({
-        kind: "warn",
-        text: "使えるモデルがないため保存できません。別の API キーで認証してください。",
-      });
+    const decision = decideModelToSave(list, selected);
+    if (!decision.ok) {
+      setNotice(decision.notice);
       return;
     }
-
-    const model = selected.trim() || (list === null ? DEFAULT_MODEL : pickDefaultModel(list, DEFAULT_MODEL) ?? "");
-    if (!model) {
-      setNotice({ kind: "warn", text: "保存するモデルを選択してください。" });
-      return;
-    }
-    // 一覧が分かっているときは、一覧にないモデル（このキーで使えないと分かっている、保存済みのもの）を保存しない。
-    // 勝手に差し替えもしない（利用者が、一覧から選び直す）。
-    if (list !== null && !list.some((item) => item.id === model)) {
-      setNotice({
-        kind: "warn",
-        text: `モデル「${model}」は、この API キーで使えるモデルの一覧にないため、保存できません。下の一覧から選び直して、保存してください。`,
-      });
-      return;
-    }
+    const { model } = decision;
 
     setSaving(true);
     try {
@@ -280,10 +237,7 @@ export function Options() {
       setNotice({ kind: "ok", text: "保存しました。" });
     } catch (error) {
       if (!mountedRef.current) return;
-      setNotice({
-        kind: "error",
-        text: `設定の保存に失敗しました: ${error instanceof Error ? error.message : String(error)}`,
-      });
+      setNotice(failureNotice("設定の保存に失敗しました", error));
     } finally {
       if (mountedRef.current) setSaving(false);
     }
@@ -304,10 +258,7 @@ export function Options() {
       setNotice({ kind: "ok", text: "API キーを削除しました。" });
     } catch (error) {
       if (!mountedRef.current) return;
-      setNotice({
-        kind: "error",
-        text: `API キーの削除に失敗しました: ${error instanceof Error ? error.message : String(error)}`,
-      });
+      setNotice(failureNotice("API キーの削除に失敗しました", error));
     } finally {
       if (mountedRef.current) setSaving(false);
     }
@@ -323,28 +274,15 @@ export function Options() {
       setNotice({ kind: "ok", text: "同意を取り消しました。次回の実行時に再度確認します。" });
     } catch (error) {
       if (!mountedRef.current) return;
-      setNotice({
-        kind: "error",
-        text: `同意の取り消しに失敗しました: ${error instanceof Error ? error.message : String(error)}`,
-      });
+      setNotice(failureNotice("同意の取り消しに失敗しました", error));
     } finally {
       if (mountedRef.current) setSaving(false);
     }
   };
 
-  // プルダウンの選択肢。保存済みのモデルが一覧にないときは、その旨を添えて残す。
+  // プルダウンの選択肢。保存済みのモデルが一覧にないときは、その旨を添えて残す（modelSelection.ts）。
   const hasUsableModels = models !== null && models.length > 0;
-  const options: { id: string; label: string }[] = models ? [...models] : [];
-  if (models && models.length > 0 && selectedModel && !models.some((model) => model.id === selectedModel)) {
-    options.unshift({ id: selectedModel, label: `${selectedModel}（一覧にありません）` });
-  }
-  if (models && models.length === 0) {
-    options.push({ id: selectedModel, label: selectedModel ? `${selectedModel}（利用可能なモデルなし）` : "利用可能なモデルがありません" });
-  }
-  if (!models) {
-    const current = selectedModel || savedModel || DEFAULT_MODEL;
-    options.push({ id: current, label: `${current}（未確認）` });
-  }
+  const options = buildModelOptions(models, selectedModel, savedModel);
 
   return (
     <div className="panel">
@@ -397,11 +335,7 @@ export function Options() {
               ))}
             </select>
             <span className="hint">
-              {hasUsableModels
-                ? "この API キーで使えるモデルです。応答の速さを重視するなら、flash や flash-lite がおすすめです。"
-                : models !== null
-                  ? "この API キーで利用できるモデルが見つかりませんでした。"
-                  : "API キーを認証すると、使えるモデルが一覧に表示され、選べるようになります。"}
+              {describeModelHint(models)}
             </span>
           </label>
         </section>
