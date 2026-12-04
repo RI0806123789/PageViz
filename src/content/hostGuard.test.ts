@@ -1,0 +1,154 @@
+// ホスト要素の改変への備え（hostGuard.ts。#46）。MutationObserver は、jsdom でも動く。
+// ページに実際に隠されるか・押せなくなるか、は、E2E（e2e/security.mjs の G）が確かめる。
+import { type Mock, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type HostGuardOptions, guardHost, restoreHostAttributes } from "./hostGuard";
+
+// MutationObserver の通知は、マイクロタスクで届く
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("restoreHostAttributes", () => {
+  const expected = new Map([
+    ["id", "pageviz-root"],
+    ["style", "position: fixed;"],
+    ["popover", "manual"],
+  ]);
+
+  function makeHost(): HTMLElement {
+    const host = document.createElement("div");
+    for (const [name, value] of expected) host.setAttribute(name, value);
+    return host;
+  }
+
+  it("変わっていなければ、何もしない（false）", () => {
+    const host = makeHost();
+    expect(restoreHostAttributes(host, expected)).toBe(false);
+  });
+
+  it("書き換えられた値を、持つべき値に戻す", () => {
+    const host = makeHost();
+    host.setAttribute("style", "display: none !important;");
+    expect(restoreHostAttributes(host, expected)).toBe(true);
+    expect(host.getAttribute("style")).toBe("position: fixed;");
+  });
+
+  it("外された属性（popover）を、付け直す", () => {
+    const host = makeHost();
+    host.removeAttribute("popover");
+    expect(restoreHostAttributes(host, expected)).toBe(true);
+    expect(host.getAttribute("popover")).toBe("manual");
+  });
+
+  it("足された属性（hidden・inert・class など）を、取り除く", () => {
+    const host = makeHost();
+    host.setAttribute("hidden", "");
+    host.setAttribute("inert", "");
+    host.className = "x";
+    expect(restoreHostAttributes(host, expected)).toBe(true);
+    expect(host.getAttributeNames().sort()).toEqual(["id", "popover", "style"]);
+  });
+});
+
+describe("guardHost", () => {
+  let host: HTMLElement;
+  let frame: HTMLIFrameElement;
+  let controller: AbortController;
+  let active: boolean;
+  let onLost: Mock<() => void>;
+  let onAttributesRestored: Mock<() => void>;
+
+  function start(overrides: Partial<HostGuardOptions> = {}): void {
+    guardHost({
+      host,
+      frame,
+      hostAttributes: new Map(host.getAttributeNames().map((name) => [name, host.getAttribute(name) ?? ""])),
+      signal: controller.signal,
+      isActive: () => active,
+      onLost,
+      onAttributesRestored,
+      ...overrides,
+    });
+  }
+
+  beforeEach(() => {
+    host = document.createElement("div");
+    host.id = "pageviz-root";
+    host.setAttribute("popover", "manual");
+    frame = document.createElement("iframe");
+    host.append(frame);
+    document.documentElement.append(host);
+    controller = new AbortController();
+    active = true;
+    onLost = vi.fn();
+    onAttributesRestored = vi.fn();
+  });
+
+  afterEach(() => {
+    controller.abort();
+    host.remove();
+  });
+
+  it("何も起きなければ、何も呼ばない", async () => {
+    start();
+    await flush();
+    expect(onLost).not.toHaveBeenCalled();
+    expect(onAttributesRestored).not.toHaveBeenCalled();
+  });
+
+  it("属性を書き換えられたら、戻して、知らせる（popover を外されたときの載せ直しのため）", async () => {
+    start();
+    host.removeAttribute("popover");
+    host.setAttribute("hidden", "");
+    await flush();
+    expect(host.getAttribute("popover")).toBe("manual");
+    expect(host.hasAttribute("hidden")).toBe(false);
+    expect(onAttributesRestored).toHaveBeenCalled();
+    expect(onLost).not.toHaveBeenCalled();
+  });
+
+  it("文書から取り外されたら、結果を失ったと知らせる", async () => {
+    start();
+    host.remove();
+    await flush();
+    expect(onLost).toHaveBeenCalledTimes(1);
+  });
+
+  it("別の要素へ移されても、結果を失ったと知らせる（親が <html> でなくなる）", async () => {
+    start();
+    const other = document.createElement("div");
+    document.body.append(other);
+    other.append(host);
+    await flush();
+    expect(onLost).toHaveBeenCalled();
+    other.remove();
+  });
+
+  it("同じ場所への付け直しで iframe が読み込み直されたら（2 回目の load）、結果を失ったと知らせる", () => {
+    start();
+    frame.dispatchEvent(new Event("load")); // 最初の読み込み（殻）は、失われたのではない
+    expect(onLost).not.toHaveBeenCalled();
+    frame.dispatchEvent(new Event("load"));
+    expect(onLost).toHaveBeenCalledTimes(1);
+  });
+
+  it("見張る状態でなければ（引き戻し中・別の表示に置き換わった）、何も呼ばない", async () => {
+    active = false;
+    start();
+    host.removeAttribute("popover");
+    frame.dispatchEvent(new Event("load"));
+    frame.dispatchEvent(new Event("load"));
+    host.remove();
+    await flush();
+    expect(onLost).not.toHaveBeenCalled();
+    expect(onAttributesRestored).not.toHaveBeenCalled();
+  });
+
+  it("見張りが終わった（abort）後は、何も呼ばない", async () => {
+    start();
+    controller.abort();
+    host.remove();
+    frame.dispatchEvent(new Event("load"));
+    frame.dispatchEvent(new Event("load"));
+    await flush();
+    expect(onLost).not.toHaveBeenCalled();
+  });
+});
