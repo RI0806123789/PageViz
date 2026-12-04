@@ -31,11 +31,10 @@ import {
   type ViewerReadyMessage,
   parseViewerInit,
   parseViewerMessage,
-  parseViewerOpenLink,
 } from "../shared/messages";
 import { type Drawing, startDrawing } from "./draw";
-import { type AnchorTarget, clickedAnchor, clickedLinkUrl } from "./guard";
-import { disableWebRtc, filterWrite, guardLinkSinks, resetWrites } from "./hints";
+import { type AnchorTarget, clickedAnchor, clickedLinkUrl, isLinkClick, openableUrl } from "./guard";
+import { disableWebRtc, filterWrite, guardLinkSinks, resetWrites, setDocumentWritable } from "./hints";
 import { equalsAsciiIgnoreCase } from "./primordials";
 import { prepareDocument } from "./kit";
 import {
@@ -99,36 +98,56 @@ function scrollToAnchor({ raw, decoded }: AnchorTarget): void {
 // リンクのクリック。生成物の中では、リンクによる移動を、すべて止める（スクリプトが起こした a.click() も）。
 // 同一文書内の #アンカー はその場でスクロールし、http・https の絶対 URL だけを親に伝える（親が、新しいタブで開く）。
 // isTrusted は、イベントごとの、変更できないプロパティ（[LegacyUnforgeable]）なので、そのまま読んでよい。
+//
+// リンクだと分かったら、まず preventDefault する（#47）。以降の処理（URL の解釈・アンカーの探索・親への送信）が、
+// 失敗しても、止まらなくても、移動は、すでに止まっている。以前は、リンクを URL に解釈できたときだけ止めていて、
+// 解釈の途中の例外（差し替えた組み込みが投げる）で、止める前に、処理が終わった。
 function onLinkClick(event: MouseEvent): void {
   const target = eventTargetOf(event);
-  const anchor = clickedAnchor(target);
-  if (anchor !== null) {
-    preventDefaultOf(event);
-    if (!event.isTrusted) return;
-    scrollToAnchor(anchor);
-    return;
-  }
-  const url = clickedLinkUrl(target, baseUriOf(document));
-  if (url === null) return;
+  if (!isLinkClick(target)) return;
   preventDefaultOf(event);
   if (!event.isTrusted) return;
-  const message = parseViewerOpenLink({ type: VIEWER_OPEN_LINK, url });
-  if (message && port) postToPort(port, message);
+  try {
+    const anchor = clickedAnchor(target);
+    if (anchor !== null) {
+      scrollToAnchor(anchor);
+      return;
+    }
+    const url = clickedLinkUrl(target, baseUriOf(document));
+    const openable = url === null ? null : openableUrl(url);
+    if (openable !== null && port) postToPort(port, { type: VIEWER_OPEN_LINK, url: openable });
+  } catch {
+    // 無視する（移動は、すでに止めてある）
+  }
 }
 
-// 文書を開いて、書き始める。先頭に、図解の部品集（kit.ts）を入れる。
-// <link> の取り除き（filterWrite）は、部品集を入れた後の、書き込む直前の文字列にかける。前の表示の生成物が、
-// String.prototype を差し替えていると、部品集を入れる処理（文字列の加工）の結果に、<link> を混ぜられるため。
+// 中ボタンのクリック（新しいタブで開く既定の動作）も、リンクなら止める。
+function onLinkAuxClick(event: MouseEvent): void {
+  if (isLinkClick(eventTargetOf(event))) preventDefaultOf(event);
+}
+
+// 文書を開いて、書き始める。先頭に、固定の前置き（kit.ts。doctype・<head>・DNS の先読みを止める meta・部品集）を付ける。
+// <link> の取り除き（filterWrite）は、前置きを付けた後の、書き込む直前の文字列にかける。前の表示の生成物が、
+// String.prototype を差し替えていると、前置きを付ける処理（文字列の加工）の結果に、<link> を混ぜられるため。
 // document.open() は、文書のイベントリスナーを消す。書き込む前に、リンクのリスナーを付け直す
 // （生成物のスクリプトより、先に登録されるので、生成物は、これを外せない）。
+// リスナーは、document ではなく window の capture に付ける（#47）。window の capture のリスナーは、イベントの経路の
+// いちばん先頭で動くので、生成物が、window や document の capture のリスナーで stopPropagation() しても、先に動く。
+// 生成物自身は、document.open()（使えなくしてある。hints.ts）でも、リスナーを消せない。
 function openDocument(html: string): void {
   resetWrites(); // <link> の取り除き（書き込みをまたぐ分）を、最初から（hints.ts）
   docOpen(document);
-  addListener(document, "click", onLinkClick as EventListener, true);
-  addListener(document, "auxclick", (event) => {
-    if (clickedLinkUrl(eventTargetOf(event), baseUriOf(document)) !== null) preventDefaultOf(event);
-  }, true);
+  setDocumentWritable(true);
+  addListener(window, "click", onLinkClick as EventListener, true);
+  addListener(window, "auxclick", onLinkAuxClick as EventListener, true);
   docWrite(document, filterWrite(prepareDocument(html)));
+}
+
+// 文書を閉じる。閉じる前に、生成物の document.write を使えなくする（閉じた文書への write は、暗黙に open して、
+// 文書とリスナーを消すため。hints.ts の 4）。
+function closeDocument(): void {
+  setDocumentWritable(false);
+  docClose(document);
 }
 
 function onPortMessage(event: MessageEvent): void {
@@ -150,7 +169,7 @@ function onPortMessage(event: MessageEvent): void {
       if (!streaming) return;
       streaming = false;
       docWrite(document, filterWrite(message.html));
-      docClose(document);
+      closeDocument();
       drawing?.extend();
       drawing?.finish();
       return;
@@ -166,7 +185,7 @@ function onPortMessage(event: MessageEvent): void {
         if (message.animate) drawing = startDrawing(document, { streaming: true });
       } else {
         streaming = false;
-        docClose(document);
+        closeDocument();
         if (message.animate) drawing = startDrawing(document);
       }
     }

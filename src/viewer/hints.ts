@@ -21,7 +21,15 @@
 //        &#60;link で、文字列の検査をすり抜けられる）。
 //        足された後に外す方法は、間に合わない（prerender の要求は、足された瞬間に出る）ので、使わない。
 //   2. RTCPeerConnection を、使えなくする（disableWebRtc）。
-//   3. kit.ts が、<meta http-equiv="x-dns-prefetch-control" content="off"> を入れる（ページ内の DNS の先読みを止める。効果は、未検証）。
+//   3. kit.ts が、<meta http-equiv="x-dns-prefetch-control" content="off"> を、生成物より前に書く前置きに入れる
+//      （ページ内の DNS の先読みを止める。効果は、未検証）。
+//   4. 文書を開き直す操作（document.open・document.close と、閉じた後の document.write）を、生成物に使わせない（#47）。
+//      document.open() は、HTML の仕様どおり、文書の中身と、文書・window のイベントリスナーを、すべて消す（Blink では、
+//      前置きの meta の効果も失われうる）。生成物のスクリプトが、document.open() の後に、自分の <meta> や <a href> を書くと、
+//      3 の DNS の先読みの抑止も、viewer が登録したリンクの阻止（click リスナー）も、なくなった。閉じた文書（document.close()
+//      の後）への document.write() も、暗黙に document.open() を呼ぶので、同じ。viewer 自身は、読み込み時に保持した
+//      関数（natives.ts）を使うので、影響しない。document.write は、viewer が文書を開いてから閉じるまで（setDocumentWritable）だけ
+//      使える（生成物の <script> が、書き込みの途中で実行されて、自分の続きを書くのは、そのまま使える）。
 //
 // 守りの処理そのものを、生成物に、迂回させない（#4・#40。実 Chromium で、変更前のビルドで、次のどれもが通った）:
 //   - 組み込みの差し替え（Function.prototype.call で、元の setter を盗む、String.prototype.indexOf・toLowerCase、
@@ -249,6 +257,15 @@ export const resetWrites = (): void => {
   scriptWriteFilter.reset();
 };
 
+// viewer が、文書を開いてから、閉じるまでの間か（生成物の document.write が使えるのは、この間だけ。上の 4）。
+// 閉じる前に、false にする（close() の中で、DOMContentLoaded などのリスナーが動いて、document.write で、閉じた文書を
+// 暗黙に開き直せるため）。
+let documentWritable = false;
+/** viewer が、文書を開いた（true）・閉じる（false）ときに呼ぶ。 */
+export const setDocumentWritable = (writable: boolean): void => {
+  documentWritable = writable;
+};
+
 type AnyFunction = (this: unknown, ...args: unknown[]) => unknown;
 const NS_HTML = "http://www.w3.org/1999/xhtml";
 
@@ -453,11 +470,18 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
       }
       return reflectApply(original, this, args);
     });
+  // 文書を開き直す操作（上の 4）。open() は、引数なしでも、3 引数（window.open と同じ）でも、使えなくする。
+  // viewer 自身は、読み込み時に保持した関数（natives.ts）を使う。
+  for (const name of ["open", "close"]) {
+    replaceMethod(view.Document?.prototype, name, () => disabled(`document.${name}`));
+  }
   // 生成物が、自分で、document.write・writeln を呼ぶ経路。viewer 自身の書き込みとは別の流れ（scriptWriteFilter）で扱う
   // （viewer 自身は、置き換える前の関数を使い、取り除きは、filterWrite で、自分で行う）。
+  // 文書が閉じた後は、使えなくする（暗黙の document.open() で、文書とリスナーが消えるため。上の 4）。
   for (const name of ["write", "writeln"]) {
     replaceMethod(view.Document?.prototype, name, (original) =>
       function (this: unknown, ...texts: unknown[]) {
+        if (!documentWritable) throw domException(`document.${name} は、文書が閉じた後は、使えません。`, "InvalidStateError");
         let joined = "";
         for (let i = 0; i < texts.length; i += 1) joined += toText(texts[i]);
         return reflectApply(original, this, [scriptWriteFilter.push(joined)]);

@@ -5,7 +5,16 @@
 // lint の例外: unbound-method。生成物の手口を再現するため、組み込みのメソッドを、退避して差し替え、元に戻す（それが目的）。
 /* oxlint-disable typescript/unbound-method */
 import { describe, expect, it } from "vitest";
-import { createLinkFilter, disableWebRtc, filterWrite, guardLinkSinks, isLinkName, resetWrites, stripLinkTags } from "./hints";
+import {
+  createLinkFilter,
+  disableWebRtc,
+  filterWrite,
+  guardLinkSinks,
+  isLinkName,
+  resetWrites,
+  setDocumentWritable,
+  stripLinkTags,
+} from "./hints";
 
 // 取り除いた場所には、空白を 1 つ置く（< の直後が空白なら、タグにならない）。
 const GAP = " ";
@@ -199,12 +208,14 @@ describe("#50: <script>・<style> の中の比較式・末尾の不等号・書�
 
   it("生成物の document.write の保留は、viewer の書き込みに、巻き込まれない", () => {
     resetWrites();
+    setDocumentWritable(true);
     const { view, calls, documentProto } = fakeView();
     guardLinkSinks(view);
     (documentProto as { write: (...a: unknown[]) => unknown }).write("<p>a</p><lin"); // 保留される
     expect(filterWrite("k>x</p>")).toBe("k>x</p>"); // viewer の書き込みには、混ざらない
     expect(calls.write).toEqual([["<p>a</p>"]]);
     resetWrites();
+    setDocumentWritable(false);
   });
 
   it("線形時間（<script> の中に、<link を大量に並べても）", () => {
@@ -298,7 +309,7 @@ function fakeView() {
     enumerable: true,
   });
   const documentProto: Record<string, unknown> = {};
-  for (const name of ["createElement", "createElementNS", "write", "writeln", "execCommand"]) documentProto[name] = recorder(name);
+  for (const name of ["createElement", "createElementNS", "write", "writeln", "execCommand", "open", "close"]) documentProto[name] = recorder(name);
   const elementProto: Record<string, unknown> = {};
   for (const name of [
     "insertAdjacentHTML",
@@ -532,16 +543,71 @@ describe("guardLinkSinks（<link> を作る経路を、足される前に塞ぐ�
   });
 
   it("document.write・writeln: 引数をつなげて、<link> を取り除く（書き込みをまたぐ分も）", () => {
+    setDocumentWritable(true);
+    try {
+      const { view, calls, documentProto } = fakeView();
+      guardLinkSinks(view);
+      const doc = documentProto as { write: Fn; writeln: Fn };
+
+      doc.write("<p>a</p>", "<link rel=prerender href=x>", "<p>b</p>");
+      doc.writeln('<link rel="prerender" href="http://e/?');
+      doc.write('d=1"><p>c</p>');
+
+      expect(calls.write).toEqual([[`<p>a</p>${GAP}<p>b</p>`], [`${GAP}<p>c</p>`]]);
+      expect(calls.writeln).toEqual([[""]]);
+    } finally {
+      setDocumentWritable(false);
+      resetWrites();
+    }
+  });
+
+  // 文書を開き直す操作（#47）。document.open() は、文書の中身と、文書・window のリスナーを、すべて消す。
+  // 閉じた文書への document.write() も、暗黙に document.open() を呼ぶので、同じ。
+  it("document.open・close: 引数なしでも、3 引数でも、NotSupportedError で拒否し、元の関数を呼ばない", () => {
+    const { view, calls, documentProto } = fakeView();
+    guardLinkSinks(view);
+    const doc = documentProto as { open: Fn; close: Fn };
+    for (const args of [[], ["https://secret.probe.example/", "_self", ""], ["text/html", "replace"]]) {
+      expect(() => doc.open(...args)).toThrowError(expect.objectContaining({ name: "NotSupportedError" }));
+    }
+    expect(() => doc.close()).toThrowError(expect.objectContaining({ name: "NotSupportedError" }));
+    expect(calls.open).toBeUndefined();
+    expect(calls.close).toBeUndefined();
+  });
+
+  it("document.open・close・write の置き換えは、変更不可（生成物が、元に戻したり、別の関数で上書きしたりできない）", () => {
+    const { view, documentProto } = fakeView();
+    guardLinkSinks(view);
+    for (const name of ["open", "close", "write", "writeln"]) {
+      const descriptor = Object.getOwnPropertyDescriptor(documentProto, name)!;
+      expect([name, descriptor.writable, descriptor.configurable]).toEqual([name, false, false]);
+    }
+  });
+
+  it("document.write・writeln: 文書が閉じている間は、InvalidStateError で拒否し、元の関数（暗黙の open）を呼ばない", () => {
+    resetWrites();
     const { view, calls, documentProto } = fakeView();
     guardLinkSinks(view);
     const doc = documentProto as { write: Fn; writeln: Fn };
 
-    doc.write("<p>a</p>", "<link rel=prerender href=x>", "<p>b</p>");
-    doc.writeln('<link rel="prerender" href="http://e/?');
-    doc.write('d=1"><p>c</p>');
+    setDocumentWritable(false);
+    expect(() => doc.write("<meta http-equiv=x-dns-prefetch-control content=on>")).toThrowError(
+      expect.objectContaining({ name: "InvalidStateError" }),
+    );
+    expect(() => doc.writeln("<a href=https://secret.probe.example/>x</a>")).toThrowError(
+      expect.objectContaining({ name: "InvalidStateError" }),
+    );
+    expect(calls.write).toBeUndefined();
+    expect(calls.writeln).toBeUndefined();
 
-    expect(calls.write).toEqual([[`<p>a</p>${GAP}<p>b</p>`], [`${GAP}<p>c</p>`]]);
-    expect(calls.writeln).toEqual([[""]]);
+    // viewer が、文書を開いている間は、通る（<script> の、書き込みの途中での document.write）。閉じたら、また拒否する
+    setDocumentWritable(true);
+    doc.write("<p>x</p>");
+    expect(calls.write).toEqual([["<p>x</p>"]]);
+    setDocumentWritable(false);
+    expect(() => doc.write("<p>y</p>")).toThrowError(expect.objectContaining({ name: "InvalidStateError" }));
+    expect(calls.write).toEqual([["<p>x</p>"]]);
+    resetWrites();
   });
 
   it("生成物が Function.prototype.call・apply を差し替えても、元の関数は、差し替えた関数に渡らない", () => {

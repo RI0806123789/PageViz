@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ARTIFACT_COLOR_ROLES, ARTIFACT_PALETTE } from "../shared/constants";
 import { ICONS, ICON_NAMES, iconSvg } from "../shared/icons";
-import { KIT_CSS, KIT_STYLE_ID, prepareDocument } from "./kit";
+import { DOCUMENT_PREAMBLE, KIT_CSS, KIT_STYLE_ID, prepareDocument } from "./kit";
 
 // data: の URL（アイコンのマスク）を除いた CSS。色の検査は、この部分で行う。
 const cssWithoutData = KIT_CSS.replace(/url\("data:[^"]*"\)/g, "url()");
@@ -137,54 +137,75 @@ describe("アイコン", () => {
   });
 });
 
-describe("prepareDocument（生成物の先頭に、部品集を入れる）", () => {
-  // 注入する先頭: DNS の先読みを止める meta（viewer/hints.ts）→ 部品集の <style>
-  const injected = `<meta http-equiv="x-dns-prefetch-control" content="off"><style id="${KIT_STYLE_ID}">`;
+// 実際の HTML パーサー（jsdom の parse5。仕様どおりの木の構築）で読み、前置きが、本物の要素になるかを確かめる。
+// 文字列の探索で入れていた以前の実装は、RCDATA・短縮コメントなどで、入れたものが、要素にならなかった（#47）。
+const parse = (html: string): Document => new DOMParser().parseFromString(prepareDocument(html), "text/html");
+const META_OFF = 'meta[http-equiv="x-dns-prefetch-control"][content="off"]';
 
-  it("ページ内の DNS の先読みを止める meta を、部品集とともに入れる（効果は、実 Chromium では未検証）", () => {
-    const out = prepareDocument("<html><head></head></html>");
-    expect(out).toContain('<meta http-equiv="x-dns-prefetch-control" content="off">');
-    expect(out.indexOf("x-dns-prefetch-control")).toBeLessThan(out.indexOf(KIT_STYLE_ID));
+describe("prepareDocument（生成物の先頭に、固定の前置きを置く）", () => {
+  it("生成物より前に、前置き（doctype・<html>・<head>・DNS の先読みを止める meta・部品集）を置く", () => {
+    const out = prepareDocument("<p>x</p>");
+    expect(out.startsWith(DOCUMENT_PREAMBLE)).toBe(true);
+    expect(out.endsWith("<p>x</p>")).toBe(true);
+    expect(DOCUMENT_PREAMBLE.startsWith("<!doctype html><html><head>")).toBe(true);
+    expect(DOCUMENT_PREAMBLE).toContain('<meta http-equiv="x-dns-prefetch-control" content="off">');
+    expect(DOCUMENT_PREAMBLE.indexOf("x-dns-prefetch-control")).toBeLessThan(DOCUMENT_PREAMBLE.indexOf(KIT_STYLE_ID));
   });
 
   it("<base> は入れない（リンクは、利用者本人のクリックだけを、親が仲介して開く。生成物の <base> も、CSP の base-uri 'none' で無効）", () => {
-    expect(prepareDocument("<html><head></head></html>")).not.toMatch(/<base\b/i);
+    expect(DOCUMENT_PREAMBLE).not.toMatch(/<base\b/i);
   });
 
-  it("<head> の直後に入れ、生成物の <style> より前に置く（生成物の CSS は層の外なので、どのみち優先される）", () => {
-    const out = prepareDocument('<!doctype html><html><head><style>h1{color:red}</style></head><body></body></html>');
-    expect(out.startsWith(`<!doctype html><html><head>${injected}`)).toBe(true);
-    expect(out.indexOf(KIT_STYLE_ID)).toBeLessThan(out.indexOf("h1{color:red}"));
-  });
-
-  it("属性つきの <head> にも入れ、<header> には誤一致しない", () => {
-    expect(prepareDocument('<html><head lang="ja"><title>t</title></head>').startsWith(`<html><head lang="ja">${injected}`)).toBe(true);
-    const noHead = prepareDocument("<html><body><header>見出し</header></body></html>");
-    expect(noHead.startsWith(`<html>${injected}`)).toBe(true);
-    expect(noHead).toContain("<header>見出し</header>");
-  });
-
-  it("<head> も <html> もなければ、<!doctype> の直後に入れる（前に置くと互換モードになる）", () => {
-    expect(prepareDocument("<!DOCTYPE html><p>x</p>").startsWith(`<!DOCTYPE html>${injected}`)).toBe(true);
-  });
-
-  it("何もなければ、先頭に入れる", () => {
-    expect(prepareDocument("<p>x</p>").startsWith(injected)).toBe(true);
-  });
-
-  it("部品集は 1 回だけ入れる。逐次の表示で、後から届く単位に $ などが含まれても壊れない", () => {
+  it("生成物の中身に、$ などが含まれても壊れない（逐次の表示で、後から届く単位も同じ）", () => {
     const out = prepareDocument("<html><head></head><body><p>$& $1 $$</p></body></html>");
     expect(out.split(`id="${KIT_STYLE_ID}"`)).toHaveLength(2);
     expect(out).toContain("<p>$& $1 $$</p>");
   });
 
-  it("HTML コメント内の <head> や <html> に誤一致せず、<!doctype html> より後ろに入れて標準モードを保つ", () => {
-    const withComment = prepareDocument("<!doctype html><!-- <head> dummy --><html><head><title>t</title></head><body></body></html>");
-    expect(withComment.startsWith(`<!doctype html><!-- <head> dummy --><html><head>${injected}`)).toBe(true);
-    expect(withComment.indexOf(KIT_STYLE_ID)).toBeLessThan(withComment.indexOf("<title>t</title>"));
+  // 前置きが、本物の <head> の先頭の 2 つの要素になる（タイトルなどに吸収されない）入力。JavaScript は、使わない。
+  const hostile: Record<string, string> = {
+    "<title> の中の <head>（RCDATA）": '<!doctype html><html><title><head></title><meta http-equiv="x-dns-prefetch-control" content="on"><a href="https://secret.probe.example/">x</a><body><main><section><p>結果</p></section></main></body></html>',
+    "<textarea> の中の <head>": '<textarea><head></textarea><meta http-equiv="x-dns-prefetch-control" content="on"><body><p>x</p>',
+    "<style> の中の <head>": "<style>/* <head> */</style><body><p>x</p>",
+    "<script> の中の <head>": "<script>var a = '<head>';</script><body><p>x</p>",
+    "短縮コメント <!--> の後の <head>": '<!--><head><meta http-equiv="x-dns-prefetch-control" content="on"><body><p>x</p>',
+    "短縮コメント <!---> の後の <html>": '<!---><html><meta http-equiv="x-dns-prefetch-control" content="on"><body><p>x</p>',
+    "<head> より前の <meta>": '<meta http-equiv="x-dns-prefetch-control" content="on"><a href="https://secret.probe.example/">x</a><head><title>t</title></head><body></body>',
+    "<xmp> の中の <html>": "<xmp><html></xmp><body><p>x</p>",
+    "doctype も <html> も <head> もない": '<meta http-equiv="x-dns-prefetch-control" content="on"><p>x</p>',
+    "空": "",
+  };
 
-    const noHeadWithComment = prepareDocument("<!doctype html><!-- <head> --><html><body><p>x</p></body></html>");
-    expect(noHeadWithComment.startsWith(`<!doctype html><!-- <head> --><html>${injected}`)).toBe(true);
-    expect(noHeadWithComment.indexOf(KIT_STYLE_ID)).toBeLessThan(noHeadWithComment.indexOf("<body>"));
+  it.each(Object.entries(hostile))("%s でも、前置きが、<head> の先頭の要素になる（タイトルに吸収されない）", (_name, html) => {
+    const doc = parse(html);
+    const [first, second] = Array.from(doc.head.children);
+    expect(first?.matches(META_OFF)).toBe(true);
+    expect(second?.id).toBe(KIT_STYLE_ID);
+    expect(doc.querySelectorAll(`style#${KIT_STYLE_ID}`)).toHaveLength(1);
+    expect(doc.title).not.toContain(KIT_STYLE_ID);
+    // 文書の中で、最初の http-equiv="x-dns-prefetch-control" は、前置きの off（生成物の on より先）
+    expect(doc.querySelector('meta[http-equiv="x-dns-prefetch-control"]')?.getAttribute("content")).toBe("off");
+  });
+
+  it("生成物の <html> の属性は、足される。重複した <!doctype>・<head> は、無視される", () => {
+    const doc = parse('<!doctype html><html lang="ja" class="x"><head><title>題</title></head><body><p>x</p></body></html>');
+    expect(doc.documentElement.lang).toBe("ja");
+    expect(doc.documentElement.className).toBe("x");
+    expect(doc.title).toBe("題");
+    expect(doc.querySelectorAll("head")).toHaveLength(1);
+    expect(doc.body.textContent).toBe("x");
+  });
+
+  it("<!doctype> のない生成物も、標準モードで読まれる（以前は、互換モードになりえた）", () => {
+    expect(parse("<p>x</p>").compatMode).toBe("CSS1Compat");
+    expect(parse("<!-- c --><p>x</p>").compatMode).toBe("CSS1Compat");
+  });
+
+  it("閉じていない <head を大量に並べても、探索をしないので、すぐ終わる（以前は、文字数の 2 乗の時間がかかった）", () => {
+    const html = "<head ".repeat(50_000);
+    const start = performance.now();
+    const out = prepareDocument(html);
+    expect(performance.now() - start).toBeLessThan(200);
+    expect(out.endsWith(html)).toBe(true);
   });
 });
