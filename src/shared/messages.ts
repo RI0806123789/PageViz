@@ -151,7 +151,8 @@ export function parseViewerInit(data: unknown): ViewerInitMessage | null {
   return token.length >= MIN_TOKEN_CHARS && token.length <= MAX_TOKEN_CHARS ? { type, token } : null;
 }
 
-const MAX_LINK_CHARS = 2048;
+/** 親に伝えるリンクの URL の、最大の長さ。 */
+export const MAX_LINK_CHARS = 2048;
 
 /** viewer → 親。利用者が、生成物の中のリンクを押した。url は、http か https の、絶対 URL だけ。 */
 export interface ViewerOpenLinkMessage {
