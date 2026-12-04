@@ -2,7 +2,7 @@
 // 途中の表示・失敗・中止・利用者による解除・打ち切り（MAX_TOKENS）・「視覚効果を減らす」を検証する。
 // 事前に: npm run build && npx playwright install chromium
 //   元のページ = 橙（#ffe4b5）、結果の単位 = 青（#0b3d91）・赤（#b00020）・緑（#1b7f3b）の 200px の帯
-import { findViewerFrame, seedStorage, sendMessage, sleep, sseEvent as event, tabIdOf } from "./helpers/shared.mjs";
+import { DESKTOP_LAUNCH, findViewerFrame, hasOverlay, openSender, overlayGone, overlayShown, seedStorage, serveHtml, sleep, sseEvent as event, tabIdOf, tallArticle } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { overlayElement } from "./helpers/shadow.mjs";
 import { runSuite } from "./helpers/suite.mjs";
@@ -12,9 +12,7 @@ const BLUE = [11, 61, 145];
 const RED = [176, 0, 32];
 const GREEN = [27, 127, 59];
 
-const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title>
-<style>html,body{margin:0;background:#ffe4b5;height:3000px}</style></head><body>
-<main><h1 id="h">見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
+const ARTICLE = tallArticle('id="h"');
 
 // 結果。<main> は最初の単位で開いたまま（後の単位は、その中に入る）。<script> は、最後の単位の後ろ。
 // 帯の位置で画素を測るため、viewer の部品集（kit.ts）が付ける main の余白と section の間隔を、生成物の側で打ち消す
@@ -31,12 +29,7 @@ const SEC = {
 const SCRIPT = "</main><script>document.body.dataset.ran='yes'</script></body></html>";
 const NORMAL = [event(HEAD + SEC.a), event(SEC.b), event(SEC.c), event(SCRIPT, "STOP")];
 
-const serve = (_q, res) => {
-  res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-  res.end(ARTICLE);
-};
-
-await runSuite("stream", { serve, launch: { viewport: { width: 1280, height: 800 } } }, async ({ context, sw, id, check, url, origin }) => {
+await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url, origin }) => {
   await seedStorage(sw);
 
   // Gemini の SSE 応答を、サービスワーカー内で差し替える。
@@ -75,9 +68,7 @@ await runSuite("stream", { serve, launch: { viewport: { width: 1280, height: 800
   const failNow = () => sw.evaluate(() => { self.__fail = true; });
   const counters = () => sw.evaluate(() => ({ calls: self.__calls, aborted: self.__aborted }));
 
-  const sender = await context.newPage();
-  await sender.goto(`chrome-extension://${id}/popup.html`);
-  const send = (msg) => sendMessage(sender, msg);
+  const { send } = await openSender(context, id);
 
   const { pixel } = await createPixelReader(context);
 
@@ -98,11 +89,6 @@ await runSuite("stream", { serve, launch: { viewport: { width: 1280, height: 800
     }
     return false;
   };
-  const hasOverlay = (page) => page.evaluate(() => !!document.getElementById("pageviz-root"));
-  const overlayGone = (page, timeout = 4000) =>
-    page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout }).then(() => true, () => false);
-  const overlayShown = (page, timeout = 4000) =>
-    page.waitForFunction(() => !!document.getElementById("pageviz-root"), null, { timeout }).then(() => true, () => false);
   const viewerOf = async (page) => {
     for (let i = 0; i < 80; i++) {
       const frame = findViewerFrame(page);

@@ -3,30 +3,21 @@
 // 実時間に頼らず、CDP の Animation ドメインで時刻を固定してから、画面のピクセルの色を調べる。
 //   元のページ = 橙（#ffe4b5）、AI の結果 = 濃い青（#0b3d91）
 import path from "node:path";
-import { CONCEAL_MS, REVEAL_MS, mockGemini, seedStorage, sendMessage, tabIdOf } from "./helpers/shared.mjs";
+import { CONCEAL_MS, DESKTOP_LAUNCH, REVEAL_MS, hasOverlay, mockGemini, openSender, overlayGone, seedStorage, serveHtml, tabIdOf, tallArticle } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
 const ORIGINAL = [255, 228, 181];
 const ARTIFACT = [11, 61, 145];
 
-const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title>
-<style>html,body{margin:0;background:#ffe4b5;height:3000px}</style></head><body>
-<main><h1>見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
+const ARTICLE = tallArticle();
 const MOCK_HTML = `<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#0b3d91;color:#fff}</style></head><body><h1>結果</h1></body></html>`;
 
-const serve = (_req, res) => {
-  res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-  res.end(ARTICLE);
-};
-
-await runSuite("anim", { serve, launch: { viewport: { width: 1280, height: 800 } } }, async ({ context, sw, id, check, url, origin, shots }) => {
+await runSuite("anim", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url, origin, shots }) => {
   await seedStorage(sw);
   await mockGemini(sw, MOCK_HTML);
 
-  const sender = await context.newPage();
-  await sender.goto(`chrome-extension://${id}/popup.html`);
-  const send = (msg) => sendMessage(sender, msg);
+  const { send } = await openSender(context, id);
 
   // 指定位置の画素の色を取り出す（スクリーンショットを別ページの canvas で読む）
   const { pixel } = await createPixelReader(context);
@@ -81,7 +72,7 @@ await runSuite("anim", { serve, launch: { viewport: { width: 1280, height: 800 }
     await page.waitForTimeout(300);
     check("完了: 上下とも結果になる", near(await top(page), ARTIFACT) && near(await bottom(page), ARTIFACT),
       `上=${await top(page)} 下=${await bottom(page)}`);
-    check("完了後もオーバーレイは残っている", await page.evaluate(() => !!document.getElementById("pageviz-root")));
+    check("完了後もオーバーレイは残っている", await hasOverlay(page));
 
     // ---- 解除: 表示の逆向き（結果を下から上へ引き戻し、元のページが下から現れる）----
     ids.length = 0;
@@ -108,9 +99,7 @@ await runSuite("anim", { serve, launch: { viewport: { width: 1280, height: 800 }
     // 終わる直前まで進めてから再生を再開し、最後に取り除かれることを確かめる
     await at(CONCEAL_MS - 60);
     await cdp.send("Animation.setPaused", { animations: ids, paused: false });
-    const gone = await page
-      .waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 3000 })
-      .then(() => true, () => false);
+    const gone = await overlayGone(page, 3000);
     check("解除の完了: オーバーレイが取り除かれる", gone);
     check("解除の完了: 元のページに戻る", near(await top(page), ORIGINAL) && near(await bottom(page), ORIGINAL),
       `上=${await top(page)} 下=${await bottom(page)}`);
@@ -149,9 +138,7 @@ await runSuite("anim", { serve, launch: { viewport: { width: 1280, height: 800 }
     await page.waitForTimeout(300);
     check("途中の解除は、新しいアニメーションを作らず、その位置から逆再生する", started === before, `新規: ${started - before} 件`);
 
-    const gone = await page
-      .waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: REVEAL_MS + 1000 })
-      .then(() => true, () => false);
+    const gone = await overlayGone(page, REVEAL_MS + 1000);
     check("途中で解除しても、最後に取り除かれる（残骸が出ない）", gone);
     check("途中で解除しても、元のページに戻る", near(await pixel(page, 640, 400), ORIGINAL) && near(await pixel(page, 640, 100), ORIGINAL));
     check("途中で解除しても、スクロール固定が解除される", (await page.evaluate(() => document.documentElement.style.overflow)) === "");
@@ -166,7 +153,7 @@ await runSuite("anim", { serve, launch: { viewport: { width: 1280, height: 800 }
     await send({ type: "RESTORE", tabId });
     await page.waitForTimeout(150);
     check("視覚効果を減らす設定: 解除もすぐに元のページへ戻る",
-      !(await page.evaluate(() => !!document.getElementById("pageviz-root"))) && near(await pixel(page, 640, 400), ORIGINAL));
+      !(await hasOverlay(page)) && near(await pixel(page, 640, 400), ORIGINAL));
     await page.close();
   }
 
@@ -184,7 +171,7 @@ await runSuite("anim", { serve, launch: { viewport: { width: 1280, height: 800 }
     check("解除の途中で再実行しても、オーバーレイは 1 つだけ（二重に残らない）", hosts === 1, `個数: ${hosts}`);
     check("再実行の結果が全面に表示される", near(await pixel(page, 640, 100), ARTIFACT) && near(await pixel(page, 640, 700), ARTIFACT));
     await send({ type: "RESTORE", tabId });
-    await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 3000 }).catch(() => {});
+    await overlayGone(page, 3000);
     await page.close();
   }
 });

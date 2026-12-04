@@ -1,6 +1,6 @@
 // E2E: 実際の Chromium に dist を読み込み、Gemini 応答だけを差し替えて、抽出 → 生成 → 上書き表示 → 復元と各エラー経路を検証する。
 // 事前に: npm run build && npx playwright install chromium
-import { consentValue, findViewerFrame } from "./helpers/shared.mjs";
+import { consentValue, findViewerFrame, hasOverlay, openSender, overlayGone } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>テスト記事</title></head><body>
@@ -42,9 +42,7 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
     };
   }, MOCK_HTML);
 
-  const sender = await context.newPage();
-  await sender.goto(`chrome-extension://${id}/popup.html`);
-  const send = (msg) => sender.evaluate((m) => chrome.runtime.sendMessage(m), msg);
+  const { send } = await openSender(context, id);
   const tabIdOf = (url) => sw.evaluate(async (u) => (await chrome.tabs.query({ url: u }))[0]?.id, url);
   const jobState = (tabId) => send({ type: "GET_STATE", tabId });
 
@@ -64,7 +62,7 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   check("本文に見出し・リストが含まれる", userText.includes("# ブログの見出し") && userText.includes("- 要点1"));
   check("ナビ・フッターは送信されない", !userText.includes("ナビ") && !userText.includes("フッター"));
 
-  check("オーバーレイが追加された", await page.evaluate(() => !!document.getElementById("pageviz-root")));
+  check("オーバーレイが追加された", await hasOverlay(page));
   check("ページのスクロールが固定された", (await page.evaluate(() => document.documentElement.style.overflow)) === "hidden");
   check("元のページの DOM は無変更", (await page.evaluate(() => document.querySelector("h1")?.textContent)) === "ブログの見出し");
 
@@ -86,9 +84,7 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   const restored = await send({ type: "RESTORE", tabId });
   check("RESTORE が idle を返す", restored.status === "idle");
   // 解除は、逆向きの演出（下から上へ引き戻す）をしてから取り除くので、消えるのを待つ。
-  const overlayGone = () =>
-    page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).then(() => true, () => false);
-  check("オーバーレイが除去された", await overlayGone());
+  check("オーバーレイが除去された", await overlayGone(page));
   check("スクロール固定が解除された", (await page.evaluate(() => document.documentElement.style.overflow)) === "");
 
   // ---------- F. ページ上の「元の表示に戻す」ボタン ----------
@@ -98,7 +94,7 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const vp = page.viewportSize();
   await page.mouse.click(vp.width - 60, 28);
-  check("ページ上のボタンで閉じられる", await overlayGone());
+  check("ページ上のボタンで閉じられる", await overlayGone(page));
   check("閉じた後、状態が idle に戻る", (await jobState(tabId)).status === "idle");
 
   // ---------- H. 段階の遷移（円形プログレスバーの元になる状態）----------
@@ -128,13 +124,13 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
     `${rendering.stageStartedAt - generating.stageStartedAt}ms`);
   await sw.evaluate(() => { self.__delay = 0; });
   await send({ type: "RESTORE", tabId });
-  await page.waitForFunction(() => !document.getElementById("pageviz-root"), null, { timeout: 4000 }).catch(() => {});
+  await overlayGone(page);
 
   // ---------- B. API エラー ----------
   await sw.evaluate(() => { self.__mode = "403"; });
   const failed = await send({ type: "START", tabId });
   check("403 は API_ERROR（キー確認を促す）", failed.status === "error" && failed.code === "API_ERROR" && failed.message.includes("API キー"), JSON.stringify(failed));
-  check("エラー時はオーバーレイを出さない", !(await page.evaluate(() => !!document.getElementById("pageviz-root"))));
+  check("エラー時はオーバーレイを出さない", !(await hasOverlay(page)));
   check("エラー時も元の DOM は無変更", (await page.evaluate(() => document.querySelector("h1")?.textContent)) === "ブログの見出し");
   await sw.evaluate(() => { self.__mode = "ok"; });
 
@@ -188,5 +184,5 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   const csp = await send({ type: "START", tabId: cspTab });
   console.log("INFO  frame-src 'none' のページ →", JSON.stringify(csp));
   check("CSP でフレームが禁じられても、失敗時は元の表示に戻る（オーバーレイが残らない）",
-    csp.status === "done" || !(await cspPage.evaluate(() => !!document.getElementById("pageviz-root"))));
+    csp.status === "done" || !(await hasOverlay(cspPage)));
 });
