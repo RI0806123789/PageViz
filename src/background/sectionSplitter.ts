@@ -11,7 +11,7 @@
 // 字句の扱い（正規表現だけでは、コメントや文字列の中の "<section>"・属性値の中の ">" で深さを誤る）:
 // 1 文字ずつ進む状態機械で、HTML コメント（<!-- ... -->）・rawtext 要素（<style> / <script> 等）・
 // タグ内の引用符文字列（"..." / '...'）・自己終了（<section ... />）を見分ける。各文字を 1 回だけ読む線形時間。
-import { CLOSING_FENCE, OPENING_FENCE } from "./codeFence";
+import { OPENING_FENCE, stripClosingFence } from "./codeFence";
 
 // 中身の文字列を HTML タグとして解釈しない要素（対応する終了タグが現れるまで飛ばす）
 const RAWTEXT_TAGS = new Set(["style", "script", "textarea", "title", "xmp"]);
@@ -335,7 +335,7 @@ export class SectionSplitter {
   finish(truncated: boolean): string {
     if (!this.fenceChecked) this.checkFence(true);
     if (truncated) return "";
-    return this.buffer.replace(CLOSING_FENCE, "");
+    return stripClosingFence(this.buffer);
   }
 
   // 先頭の前置き文とコードフェンスを取り除く（最初の HTML タグより前を捨てる）。
