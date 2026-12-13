@@ -145,7 +145,8 @@ PageViz は、ページの内容を外部へ送り、AI が生成したコード
 
 - 利用者向けの説明は `README.md`、開発者向けの記録は `CLAUDE.md` です。動作を変えたら、該当する箇所も直してください。
 - `AGENTS.md` は、`CLAUDE.md` の写しです（Claude Code 以外の AI のコーディング支援ツール向け）。直すのは `CLAUDE.md` だけにし、`cp CLAUDE.md AGENTS.md` で写してください。ずれていると、`npm test`（CI も）が失敗します。
-- **`README.md` は、BOM つき UTF-16LE（改行は LF）で保存されています。** UTF-8 で保存し直すと、差分がすべての行に及びます。編集するときは、エンコードを保つ設定のエディタを使ってください。他のファイルは UTF-8 です。
+- **Markdown は UTF-8（BOM なし、改行は LF）で保存してください。** `README.md` は #60 で UTF-16LE から UTF-8 に統一しました。
+- 公開用画像は、自作デモ記事と手書きフィクスチャから `npm run docs:images` で再生成できます。Gemini の生成結果とは区別し、個人情報・API キー・非公開ページを写さないでください。手順は [公開準備](docs/release.md) を参照してください。
 
 ## ライセンス
 
