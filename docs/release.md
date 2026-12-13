@@ -4,7 +4,7 @@
 
 GitHub 公開に向け、日本語 README と画像を用意します。現行の無彩色アイコンを維持します。リポジトリの公開設定の変更、Chrome ウェブストアへの申請、英語版 README は今回の変更に含めません。Chrome ウェブストアでは未公開なので、README と SECURITY のその表記は残します。
 
-README は UTF-8（BOM なし、LF）へ変換しました。今後、GitHub 上でも通常のテキスト差分としてレビューできます。ライセンスのファイル名は、文書と PR テンプレートの参照に合わせて `LICENSE` に統一しました。
+README は UTF-8（BOM なし、LF）へ変換しました。今後、GitHub 上でも通常のテキスト差分としてレビューできます。ライセンスのファイル名は、文書と PR テンプレートの参照に合わせて `LICENSE.md` に統一しました。
 
 ## 素材と出典
 
@@ -22,7 +22,7 @@ README は UTF-8（BOM なし、LF）へ変換しました。今後、GitHub 上
 - 元のページ: [自作デモ記事](demo-article.html)。架空の教育記事で、図解フィクスチャと同じスケジューリングの例を扱います。
 - 図解: [既存の手書きフィクスチャ](../e2e/fixtures/sample-artifact.html)。実際の viewer の部品集で描画します。
 - マーク: [assets/icon.svg](../assets/icon.svg)。拡張機能内の PNG と UI ロゴは今回変更していません。
-- 画像はこのリポジトリの [MIT License](../LICENSE) で提供します。
+- 画像はこのリポジトリの [MIT License](../LICENSE.md) で提供します。
 
 ## 再生成
 
