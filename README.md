@@ -1,8 +1,8 @@
-# PageViz
+# <img src="public/icons/icon-128.png" width="32" height="32" align="center" alt=""> PageViz
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/header-dark.png">
-  <img src="docs/assets/header-light.png" alt="PageViz — ウェブページを、図と表で読む。自分の Gemini API キーで記事を図解し、元のページに戻せます。" width="1280" height="640">
+  <img src="docs/assets/header-light.png" alt="PageViz — ウェブページを、図と表で読む。自分の Gemini API キーで記事を図解し、元のページに戻せます。" width="1280">
 </picture>
 
 閲覧中のウェブページを、Gemini API で「図・表中心の表示」に変換して上書き表示する Chrome 拡張機能です。長い記事を読む代わりに、図や表で内容をつかめます。
@@ -15,7 +15,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/comparison-dark.png">
-  <img src="docs/assets/comparison-light.png" alt="左は文章中心の自作記事、右は同じ題材をフロー図・数値タイル・ガント図で表示した PageViz の実画面。" width="1280" height="530">
+  <img src="docs/assets/comparison-light.png" alt="左は文章中心の自作記事、右は同じ題材をフロー図・数値タイル・ガント図で表示した PageViz の実画面。" width="1280">
 </picture>
 
 画像は、[自作デモ記事](docs/demo-article.html)と[手書きの図解見本](e2e/fixtures/sample-artifact.html)を使い、実際の拡張機能で撮影したものです。Gemini の生成結果ではありません。実際の図解の構成・品質・所要時間は、ページとモデルによって変わります。[ライト版](docs/assets/comparison-light.png)・[ダーク版](docs/assets/comparison-dark.png)を拡大して確認できます。
@@ -49,7 +49,7 @@ npm run build
 <details>
 <summary>初回の同意画面を見る</summary>
 
-<img src="docs/assets/consent.png" alt="ページのタイトル・URL・本文を Gemini API に送ることと、API キーの保存先を確認する同意画面。キャンセルと同意して実行を選べます。" width="380" height="680">
+<img src="docs/assets/consent.png" alt="ページのタイトル・URL・本文を Gemini API に送ることと、API キーの保存先を確認する同意画面。キャンセルと同意して実行を選べます。" width="380">
 
 </details>
 
@@ -129,4 +129,4 @@ API キーを毎回入力したくない開発者向けに、ひな形の `.env.
 
 ## ライセンス
 
-[MIT License](LICENSE) です。これはソースコードに対するライセンスです。生成された図解には、元のページの著作権が及ぶ場合があります（「プライバシー」を参照）。
+[MIT License](LICENSE.md) です。これはソースコードに対するライセンスです。生成された図解には、元のページの著作権が及ぶ場合があります（「プライバシー」を参照）。
