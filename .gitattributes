@@ -1,0 +1,2 @@
+# Markdown は UTF-8・LF で管理する。
+*.md text eol=lf
