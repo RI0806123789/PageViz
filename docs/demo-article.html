@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>優先度スケジューリング — PageViz デモ記事</title>
+<style>
+:root{color-scheme:light dark;font-family:"Noto Sans JP","Yu Gothic",sans-serif;background:light-dark(#fff,#171717);color:light-dark(#171717,#fafafa)}body{margin:0}header{border-bottom:1px solid light-dark(#ddd,#444);padding:24px 48px;font-size:14px;letter-spacing:.12em}main{max-width:760px;margin:64px auto;padding:0 32px}h1{font-size:38px;line-height:1.4}h2{font-size:23px;margin-top:38px}p{font-size:17px;line-height:2}.meta{font-size:13px;color:light-dark(#666,#aaa)}
+</style></head><body><header>PAGEVIZ / 自作デモ記事</header><main>
+<p class="meta">コンピューターの仕組みを読む · 公開用の架空記事</p>
+<h1>優先度スケジューリングを理解する</h1>
+<p>CPU が複数のプロセスを処理するとき、どの順番で実行するかを決めるのがスケジューリングです。優先度スケジューリングでは、レディキューに並んだプロセスのうち、優先度が最も高いものから CPU を割り当てます。この例では、優先度の数字が小さいほど先に実行します。</p>
+<h2>5 つのプロセスを比べる</h2>
+<p>すべてのプロセスが 0 ms に到着したとします。P1 は優先度 3・実行時間 10 ms、P2 は優先度 1・実行時間 1 ms、P3 は優先度 4・実行時間 2 ms、P4 は優先度 5・実行時間 1 ms、P5 は優先度 2・実行時間 5 ms です。実行中の処理を中断しない場合、実行順は P2、P5、P1、P3、P4 となります。</p>
+<p>待ち時間はそれぞれ P2 が 0 ms、P5 が 1 ms、P1 が 6 ms、P3 が 16 ms、P4 が 18 ms です。平均待ち時間は 8.2 ms、すべての処理が終わるまでの時間は 19 ms です。実行時間が短くても、優先度が低い P4 は最も長く待つことになります。</p>
+<h2>割り込みと飢餓への対策</h2>
+<p>プリエンプティブな方式では、より優先度の高いプロセスが到着すると、実行中のプロセスを中断して切り替えます。一方で、優先度の高い仕事が次々に来ると、低い優先度の仕事が待たされ続ける「飢餓」が起こります。待つほど優先度を上げるエージングは、その対策の一つです。</p>
+</main></body></html>

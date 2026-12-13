@@ -15,7 +15,8 @@
     "build:dev": "node scripts/build.mjs --dev",
     "icons": "node scripts/make-icons.mjs",
     "privacy": "node scripts/privacy-check.mjs",
-    "measure": "node scripts/measure.mjs"
+    "measure": "node scripts/measure.mjs",
+    "docs:images": "node scripts/make-doc-images.mjs"
   },
   "dependencies": {
     "react": "^19.3.1",

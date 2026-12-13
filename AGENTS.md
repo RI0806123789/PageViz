@@ -303,7 +303,7 @@ PageViz 自身の UI とは別に、**図解の配色もプロンプトで指示
 ## 未実装・未決定
 
 - 実行ボタン名は仮（`ACTION_LABEL`）。設計書では空欄だった。
-- アイコン、プライバシーポリシー、利用規約（Chrome ウェブストア配布の要件）。
+- Chrome ウェブストア配布の方針と審査・掲載準備（プライバシーポリシー、利用規約の要否を含む）。現行の無彩色アイコンと GitHub 公開用の画像は整備済み（#60）。ストア用アイコンの余白など、配布先固有の素材は未対応。
 - 生成結果のコピー・保存・再生成。
 - 本文は 6 万字（`MAX_PAGE_CHARS`）を超えると後半を切り捨てる。長文の分割処理は未検討。
 
@@ -313,3 +313,10 @@ PageViz 自身の UI とは別に、**図解の配色もプロンプトで指示
 
 - Claude Code の `EnterWorktree` が「`.git` の外へ書き込める恐れがある」として失敗し、背景ジョブの編集が隔離ガードに拒否される。worktree が要る作業は、Drive 同期外のクローン（`C:\Users\<USER>\GitHub\PageViz`）で行い、できた commit を `git fetch <そのパス> <ブランチ>:<ブランチ>` で `Documents` 側へ取り込む。
 - `Documents` 側で `npm install` / `npm run build` を実行すると、`node_modules` と `dist` が Drive に同期される。
+
+## GitHub 公開用ドキュメントと画像（#60）
+
+- 今回の準備範囲は GitHub 公開向け・日本語 README・現行アイコンの維持。公開操作やストアへの申請は含めない。公開前後の確認は `docs/release.md` を参照。
+- ライセンスの実ファイルは `LICENSE`。Markdown は UTF-8（BOM なし、LF）に統一する（README は #60 で UTF-16LE から変換）。プライバシーチェックの UTF-16 対応とそのテストは引き続き必要。
+- `npm run docs:images`（`scripts/make-doc-images.mjs`）は、自作の `docs/demo-article.html` と既存の `e2e/fixtures/sample-artifact.html` を、配布ビルドの拡張機能で表示して撮影する。Gemini はモックし、API を呼ばない。画像に Gemini の実出力でないことを明記する。
+- 出力は `docs/assets/`（README の light/dark 画像・比較・同意画面・実寸アイコン確認）。`public/` に置かず、拡張機能の配布物に混ぜない。撮影用プロファイルと拡張機能の一時コピーは、共通ヘルパーで片付ける。
