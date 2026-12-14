@@ -290,14 +290,15 @@ describe("extractPage（CSS で見えない文字）", () => {
     expect(extractPage(doc).title).toBe("");
   });
 
-  it("URL のフラグメントを、送る URL から除く（認証のトークンが載ることがある）", () => {
-    history.replaceState({}, "", "/article?id=3#access_token=SECRET-VALUE");
+  it("URL のクエリ・フラグメントを、送る URL から除く（元ページの URL は変えない）", () => {
+    history.replaceState({}, "", "/article?id=3&access_token=dummy-token&code=dummy-code#dummy-fragment");
+    const originalUrl = location.href;
     const doc = load("", `<p>本文</p>`);
 
     const { url } = extractPage(doc);
 
-    expect(url).toBe("http://localhost:3000/article?id=3");
-    expect(url).not.toContain("SECRET");
+    expect(url).toBe("http://localhost:3000/article");
+    expect(location.href).toBe(originalUrl);
   });
 
   it("長すぎるタイトルは、切る", () => {
