@@ -2,6 +2,7 @@
 // 事前に: npm run build && npx playwright install chromium
 import { consentValue, findViewerFrame, hasOverlay, openSender, overlayGone } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
+import { checkStorageAccess } from "./helpers/storageAccess.mjs";
 
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>テスト記事</title></head><body>
 <nav>ナビ</nav><main><h1>ブログの見出し</h1>
@@ -15,7 +16,7 @@ const serve = (req, res) => {
   res.end(ARTICLE);
 };
 
-await runSuite("extension", { serve }, async ({ context, sw, id, check, url }) => {
+await runSuite("extension", { serve }, async ({ context, sw, id, check, url, launch, extPath, work }) => {
   console.log("extension id:", id);
 
   const setStorage = (items) => sw.evaluate((i) => chrome.storage.local.set(i), items);
@@ -185,4 +186,6 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   console.log("INFO  frame-src 'none' のページ →", JSON.stringify(csp));
   check("CSP でフレームが禁じられても、失敗時は元の表示に戻る（オーバーレイが残らない）",
     csp.status === "done" || !(await hasOverlay(cspPage)));
+
+  await checkStorageAccess({ launch, extPath, work, check, url });
 });
