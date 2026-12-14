@@ -37,10 +37,11 @@ describe("部品集の CSS: 色", () => {
     expect(KIT_CSS).toContain(`:is(text,tspan).viz-${role}{fill:var(--${role})}`);
   });
 
-  it("色の上に置く文字（手順の番号・チェック・viz-on-color）は var(--bg)（text と tspan の両方に効く）", () => {
+  it("色の上に置く文字は var(--bg)。viz-on-color は、塗りつぶしと組にしたときだけ反転する", () => {
     expect(KIT_CSS).toMatch(/\.viz-steps>li::before\{[^}]*background:var\(--primary\);color:var\(--bg\)/);
     expect(KIT_CSS).toMatch(/\.viz-checklist>li::before\{[^}]*background:var\(--positive\);color:var\(--bg\)/);
-    expect(KIT_CSS).toContain(":is(text,tspan).viz-on-color{fill:var(--bg)}");
+    expect(KIT_CSS).toContain(":is(text,tspan).viz-on-color{fill:var(--text)}");
+    expect(KIT_CSS).toContain("g:has(> .viz-node.viz-fill,> .viz-bar)>:is(text,tspan).viz-on-color");
   });
 
   it("長所と短所は、色だけでなく ✓・✕ の記号でも区別する", () => {
@@ -50,10 +51,10 @@ describe("部品集の CSS: 色", () => {
 });
 
 describe("部品集の CSS: 構造と文字の階層", () => {
-  it("body の指定だけを層の外に置き（Chrome の拡張機能ページの既定 body{font-size:75%} に勝つため）、ほかは @layer viz-kit に入れる", () => {
+  it("html・body の基準文字サイズを層の外でそろえ、ほかは @layer viz-kit に入れる", () => {
     const before = KIT_CSS.slice(0, KIT_CSS.indexOf("@layer viz-kit{"));
-    expect(before).toMatch(/^body\{[^{}]*\}$/);
-    expect(before).toContain("font:16px/1.6");
+    expect(before).toMatch(/^html\{font-size:16px\}body\{[^{}]*\}$/);
+    expect(before).toContain("font:1rem/1.6");
     expect(KIT_CSS.endsWith("}")).toBe(true);
     // 括弧が対応し、層の外に規則が漏れていない: 層の { から最後の } の手前まで、深さが 1 を下回らない
     const chars = cssWithoutData.slice(cssWithoutData.indexOf("@layer viz-kit{")).split(""); // 括弧の数を数えるだけなので、UTF-16 の単位でよい
@@ -76,7 +77,7 @@ describe("部品集の CSS: 構造と文字の階層", () => {
     ["h3", /\bh3\{font-size:1\.15rem/],
     ["結論", /\.viz-lead\{font-size:1\.25rem;font-weight:700\}/],
     ["注記", /\.viz-note\{font-size:\.85rem;color:var\(--muted\)\}/],
-    ["本文 16px", /body\{[^}]*font:16px\/1\.6/],
+    ["本文は html と同じ基準", /body\{[^}]*font:1rem\/1\.6/],
     ["表は本文と同じ 1rem", /\btable\{[^}]*font-size:1rem/],
     ["数値タイルの数値", /\.viz-tile>b\{[^}]*font-size:2\.25rem;font-weight:800/],
     ["本文の最大幅 960px", /\bmain\{max-width:960px/],
