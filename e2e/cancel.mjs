@@ -217,6 +217,13 @@ await runSuite("cancel", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     const gone = await overlayGone(page);
     check("[SPA 遷移] 別パスへの pushState で旧ページのオーバーレイが除去される", gone);
     check("[SPA 遷移] 別パスへの pushState で状態が idle に戻る", (await send({ type: "GET_STATE", tabId })).status === "idle");
+
+    // 送信用 URL のクエリ除去と、タブの遷移判定を混同しない（#66）。
+    const again = await send({ type: "START", tabId });
+    check("[SPA 遷移] 移動先で再実行できる", again.status === "done", JSON.stringify(again));
+    await page.evaluate(() => history.pushState({}, "", "/spa-next?view=second"));
+    check("[SPA 遷移] クエリだけの変更でもオーバーレイを除去する", await overlayGone(page));
+    check("[SPA 遷移] クエリだけの変更でも idle に戻る", (await send({ type: "GET_STATE", tabId })).status === "idle");
     await page.close();
   }
 

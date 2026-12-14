@@ -2,7 +2,7 @@
 // 見出し・リスト・表の構造を簡易 Markdown 風のテキストとして残す。
 import { MAX_PAGE_CHARS } from "../shared/constants";
 import type { ExtractedPage } from "../shared/messages";
-import { sanitizeTitle, sanitizeUrl } from "../shared/pageMeta";
+import { sanitizeTitle, sanitizeUrlForPrompt } from "../shared/pageMeta";
 import { sliceSafe } from "../shared/text";
 import {
   childNodesOf,
@@ -539,9 +539,9 @@ export function extractPage(doc: Document, maxChars: number = MAX_PAGE_CHARS): E
   const visibleH1 = queryAllIn(doc, "h1").find((h) => !elClosest(h, NOISE_SELECTOR) && !isRootHidden(h));
   const h1 = visibleH1 ? normalize(extractInline(visibleH1)) : "";
   return {
-    // タイトルと URL は、そのまま Gemini へ送られる。ここで整形する（URL の認証情報・フラグメントを除く。長さの上限）。
+    // タイトルと URL は、そのまま Gemini へ送られる。ここで整形する（URL のユーザー情報・クエリ・フラグメントを除く。長さの上限）。
     title: sanitizeTitle(normalize(docTitle(doc)) || h1),
-    url: sanitizeUrl(doc.location?.href ?? ""),
+    url: sanitizeUrlForPrompt(doc.location?.href ?? ""),
     text,
     truncated,
   };
