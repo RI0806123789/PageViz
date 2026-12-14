@@ -3,6 +3,7 @@
 // 画面の画像は、shots（runSuite。PAGEVIZ_OUT_DIR を指定したときだけ残る）に書く。
 import { CONSENT_VERSION } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
+import { checkOptionsSync } from "./helpers/optionsSync.mjs";
 
 // このスイートは、設定画面・ポップアップだけを調べ、タブを URL で探して START を送ることがない。
 // そのため、マニフェストを書き換えず、本番どおりの権限（dist/ のまま）で読み込む。
@@ -244,6 +245,8 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
   await saveButton.click();
   await options.getByText("保存しました。").waitFor();
   ok("一覧にないモデル: 一覧から選び直すと、保存できる", (await stored()).settings?.model === "gemini-3.5-flash");
+
+  await checkOptionsSync({ context, id, options, sw, check: ok, reopenWith });
 
   // 後の検査のために、この節の前の状態（good-key・gemini-3.5-flash）に戻す
   await reopenWith({ apiKey: "good-key", settings: { model: "gemini-3.5-flash" } });

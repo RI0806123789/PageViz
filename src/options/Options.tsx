@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { writeWithRollback } from "./storageSync";
 import { DEFAULT_MODEL } from "../shared/constants";
 import { type ModelInfo, ModelListError, listModels } from "../shared/models";
 import {
@@ -97,16 +98,7 @@ export function Options() {
         if (!mountedRef.current || requestIdRef.current !== reqId) return null;
 
         if (typedToPersist) {
-          // 自分の書き込みによる storage.onChanged を、外部の変更と取り違えないよう、先に記録する。
-          // 書き込みに失敗したら、戻す（記録だけが進むと、保存されていないキーを「保存済み」と誤認する。#50）。
-          const previousKey = knownApiKeyRef.current;
-          knownApiKeyRef.current = typedToPersist;
-          try {
-            await setApiKey(typedToPersist);
-          } catch (error) {
-            knownApiKeyRef.current = previousKey;
-            throw error;
-          }
+          await writeWithRollback(knownApiKeyRef, typedToPersist, () => setApiKey(typedToPersist));
           if (!mountedRef.current || requestIdRef.current !== reqId) return null;
           setApiKeyState(typedToPersist);
           setKeyInput("");
@@ -229,8 +221,7 @@ export function Options() {
 
     setSaving(true);
     try {
-      knownSavedModelRef.current = model;
-      await saveSettings({ model });
+      await writeWithRollback(knownSavedModelRef, model, () => saveSettings({ model }));
       if (!mountedRef.current) return;
       setSavedModel(model);
       setSelectedModel(model);
@@ -250,8 +241,7 @@ export function Options() {
     setLoading(false);
     setSaving(true);
     try {
-      knownApiKeyRef.current = null;
-      await clearApiKey();
+      await writeWithRollback(knownApiKeyRef, null, clearApiKey);
       if (!mountedRef.current) return;
       setApiKeyState(null);
       setModels(null);

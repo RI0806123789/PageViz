@@ -115,8 +115,8 @@ describe("ジョブ制御の非同期競合", () => {
 
     expect(await cancelPromise).toEqual({ status: "idle" });
     expect(await job1).toEqual({ status: "idle" });
-    expect(await job2).toEqual({ status: "done" });
-    expect(sessionData["job:10"]).toEqual({ status: "done" });
+    expect(await job2).toMatchObject({ status: "done" });
+    expect(sessionData["job:10"]).toMatchObject({ status: "done" });
   });
 
   it("抽出結果の URL が対象のページでなければ、Gemini へ送らず UNSUPPORTED_PAGE にする（コンテンツスクリプトの応答も再検証する）", async () => {
@@ -227,12 +227,12 @@ describe("ジョブ制御の非同期競合", () => {
       ),
     );
 
-    expect(await startJob(30)).toEqual({ status: "done" });
-    expect(sessionData["job:30"]).toEqual({ status: "done" });
+    expect(await startJob(30)).toMatchObject({ status: "done" });
+    expect(sessionData["job:30"]).toMatchObject({ status: "done" });
 
     // 同一ページのハッシュ変化では状態を捨てない
     await handleTabUpdated(30, { url: "https://example.com/page#section-2" });
-    expect(sessionData["job:30"]).toEqual({ status: "done" });
+    expect(sessionData["job:30"]).toMatchObject({ status: "done" });
 
     // 別パスへの SPA 遷移では RESTORE を送り、状態を idle に戻す
     sentMessages.length = 0;
@@ -320,7 +320,7 @@ describe("ジョブ制御の非同期競合", () => {
   it("同一ページ内の #hash 移動と、同じ URL への replaceState では、図解の表示と done を維持する（status: loading つきでも）", async () => {
     const { sessionData, sentMessages } = setupChromeMock();
     vi.stubGlobal("fetch", okFetch());
-    expect(await startJob(60)).toEqual({ status: "done" });
+    expect(await startJob(60)).toMatchObject({ status: "done" });
     sentMessages.length = 0;
 
     await handleTabUpdated(60, { status: "loading", url: "https://example.com/page#a" });
@@ -329,7 +329,7 @@ describe("ジョブ制御の非同期競合", () => {
     await handleTabUpdated(60, { status: "complete" }); // content.js が応答する（同じ文書）
     await handleTabUpdated(60, { status: "loading", url: "https://example.com/page" }); // ハッシュを外す pushState
 
-    expect(sessionData["job:60"]).toEqual({ status: "done" });
+    expect(sessionData["job:60"]).toMatchObject({ status: "done" });
     expect(typesOf(sentMessages)).not.toContain("RESTORE");
     expect(typesOf(sentMessages)).toContain("PING");
   });
@@ -347,10 +347,10 @@ describe("ジョブ制御の非同期競合", () => {
       },
     });
     vi.stubGlobal("fetch", okFetch());
-    expect(await startJob(66)).toEqual({ status: "done" });
+    expect(await startJob(66)).toMatchObject({ status: "done" });
 
     await handleTabUpdated(66, { status: "loading" });
-    expect(sessionData["job:66"]).toEqual({ status: "done" }); // loading の時点では、まだ判断しない
+    expect(sessionData["job:66"]).toMatchObject({ status: "done" }); // loading の時点では、まだ判断しない
     reloaded = true;
     await handleTabUpdated(66, { status: "complete" });
     expect(sessionData["job:66"]).toBeUndefined();
@@ -395,15 +395,15 @@ describe("ジョブ制御の非同期競合", () => {
     const job = startJob(67);
     await handleTabUpdated(67, { status: "complete" });
     releaseKey();
-    expect(await job).toEqual({ status: "done" });
-    expect(sessionData["job:67"]).toEqual({ status: "done" });
+    expect(await job).toMatchObject({ status: "done" });
+    expect(sessionData["job:67"]).toMatchObject({ status: "done" });
     expect(typesOf(sentMessages)).not.toContain("PING");
   });
 
   it("サービスワーカーの再起動後（メモリの URL が失われた後）も、同一ページ内の #hash 移動では、図解の表示と done を維持する", async () => {
     const { sessionData, sentMessages } = setupChromeMock();
     vi.stubGlobal("fetch", okFetch());
-    expect(await startJob(61)).toEqual({ status: "done" });
+    expect(await startJob(61)).toMatchObject({ status: "done" });
     expect(sessionData["jobUrl:61"]).toBe("https://example.com/page");
 
     // サービスワーカーの再起動を、モジュールの読み直し（メモリの状態の消失）で真似る。storage.session は残る。
@@ -416,7 +416,7 @@ describe("ジョブ制御の非同期競合", () => {
     vi.resetModules();
     const restartedAgain = await import("./jobs");
     await restartedAgain.handleTabUpdated(61, { status: "loading", url: "https://example.com/page" });
-    expect(sessionData["job:61"]).toEqual({ status: "done" });
+    expect(sessionData["job:61"]).toMatchObject({ status: "done" });
     expect(typesOf(sentMessages)).not.toContain("RESTORE");
 
     // 別のパスへの遷移では、再起動後でも、取り除いて待機に戻す
@@ -442,7 +442,7 @@ describe("ジョブ制御の非同期競合", () => {
     const now = Date.now();
     sessionData["job:63"] = { status: "loading", stage: "generate", startedAt: now - 1_000, stageStartedAt: now - 1_000 };
 
-    expect(await startJob(63)).toEqual({ status: "done" }); // 以前は、4 分間は「処理中」のまま返っていた
+    expect(await startJob(63)).toMatchObject({ status: "done" }); // 以前は、4 分間は「処理中」のまま返っていた
     const types = typesOf(sentMessages);
     expect(types).toContain("RESTORE");
     expect(types.indexOf("RESTORE")).toBeLessThan(types.indexOf("EXTRACT"));
