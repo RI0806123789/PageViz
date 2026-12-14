@@ -34,7 +34,7 @@ export interface JobDeps {
   /** 処理状態（storage.session）の読み書き。破損していれば、待機を返す。 */
   readonly getJobState: (tabId: number) => Promise<JobState>;
   readonly setJobState: (tabId: number, state: JobState) => Promise<void>;
-  /** 図解を表示したページの URL（# 以前）の記録。サービスワーカーが再起動しても、同じページ内の移動を見分けるため。 */
+  /** 遷移判定用の URL（クエリを保ち、# 以降だけ除く）。送信用の URL と分け、サービスワーカー再起動後も使う。 */
   readonly loadPageUrl: (tabId: number) => Promise<string | undefined>;
   readonly savePageUrl: (tabId: number, url: string) => Promise<void>;
   readonly removePageUrl: (tabId: number) => Promise<void>;
@@ -89,6 +89,7 @@ type Prerequisites =
   // persist: state を状態として保存するか。false なら、前回の状態を消して（待機に戻して）、応答でだけ返す。
   | { ok: false; state: JobState; persist: boolean };
 
+// 遷移判定専用。クエリの違いも別ページとして扱うため、sanitizeUrlForPrompt は使わない。
 function stripHash(url: string): string {
   const index = url.indexOf("#");
   return index >= 0 ? url.slice(0, index) : url;
@@ -135,7 +136,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       throw new JobError("EXTRACT_FAILED", "ページの本文を取得できませんでした。");
     }
     // コンテンツスクリプトの応答も、信用しきらない。送る前に、タイトル・URL・本文の大きさを整えて、URL が対象のページかを確かめる
-    // （認証情報・フラグメントの除去、長さの上限、http・https 以外や、Chrome ウェブストアの URL の拒否）。
+    // （ユーザー情報・クエリ・フラグメントの除去、長さの上限、http・https 以外や、Chrome ウェブストアの URL の拒否）。
     const page = sanitizePage(response.page);
     if (!isSupportedUrl(page.url)) {
       throw new JobError("UNSUPPORTED_PAGE", "このページでは PageViz を実行できません。");

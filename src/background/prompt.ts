@@ -2,6 +2,7 @@
 import { FIGURE_WIDTH } from "../shared/constants";
 import type { ExtractedPage } from "../shared/messages";
 import { ICON_NAMES } from "../shared/icons";
+import { sanitizeUrlForPrompt } from "../shared/pageMeta";
 import { analyzeStructure, formatOutline, neutralizeSectionTags } from "./structure";
 
 // 出力の長さの目安（文字数）。図表を増やすと出力が長くなり、途中で打ち切られると届いた分までしか表示できないため、
@@ -105,7 +106,8 @@ export function buildUserText(page: ExtractedPage): string {
     // タイトルと URL も、ページ由来の信頼できない入力。<page_meta> の中に入れ、データであることを明示する。
     "<page_meta>",
     `タイトル: ${oneLineData(page.title) || "（なし）"}`,
-    `URL: ${oneLineData(page.url)}`,
+    // 抽出元の整形に頼らず、送信する文字列を作る境界でも、認証情報が載りうるクエリなどを除く。
+    `URL: ${oneLineData(sanitizeUrlForPrompt(page.url))}`,
     "</page_meta>",
     notes,
     "",

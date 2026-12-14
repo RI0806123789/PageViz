@@ -348,6 +348,18 @@ describe("部品（#16 段階 2: 見た目は表示する側で固定する）",
 describe("buildUserText", () => {
   const page = { title: "題", url: "https://example.com/", text: "本文", truncated: false };
 
+  it("未整形の URL が来ても、プロンプトへ入れる前にクエリ・認証情報・フラグメントを除く", () => {
+    const url = "https://dummy-user:dummy-pass@example.com/article?access_token=dummy-token&code=dummy-code&custom=dummy-custom#dummy-fragment";
+    const sourcePage = { ...page, url };
+    const out = buildUserText(sourcePage);
+
+    expect(out).toContain("URL: https://example.com/article\n</page_meta>");
+    expect(out).not.toContain("dummy-");
+    expect(out).not.toContain("access_token");
+    expect(out).not.toContain("code=");
+    expect(sourcePage.url).toBe(url);
+  });
+
   it("本文を <page_content> で囲む", () => {
     expect(buildUserText(page)).toContain("<page_content>\n本文\n</page_content>");
   });
