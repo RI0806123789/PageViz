@@ -49,8 +49,9 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
 
   // ---------- A. 正常系 ----------
   const page = await context.newPage();
-  await page.goto(url("/article"));
-  const tabId = await tabIdOf(url("/article"));
+  const articleUrl = url("/article?access_token=dummy-token&code=dummy-code#dummy-fragment");
+  await page.goto(articleUrl);
+  const tabId = await tabIdOf(url("/article*"));
   check("タブ ID を取得", typeof tabId === "number");
 
   const started = await send({ type: "START", tabId });
@@ -62,6 +63,9 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   check("API キーは URL でなくヘッダー", !calls[0].url.includes("dummy-key") && calls[0].headers["x-goog-api-key"] === "dummy-key");
   check("本文に見出し・リストが含まれる", userText.includes("# ブログの見出し") && userText.includes("- 要点1"));
   check("ナビ・フッターは送信されない", !userText.includes("ナビ") && !userText.includes("フッター"));
+  check("送信するページ URL はクエリ・フラグメントを含まない", userText.includes(`URL: ${url("/article")}\n`));
+  check("クエリ内の認証情報がリクエスト本文に残らない", !calls[0].body.includes("dummy-token") && !calls[0].body.includes("dummy-code"));
+  check("元ページの URL は変えない", page.url() === articleUrl);
 
   check("オーバーレイが追加された", await hasOverlay(page));
   check("ページのスクロールが固定された", (await page.evaluate(() => document.documentElement.style.overflow)) === "hidden");
