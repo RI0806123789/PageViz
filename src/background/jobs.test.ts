@@ -35,6 +35,7 @@ describe("ジョブ制御の非同期競合", () => {
     const chromeMock = {
       storage: {
         local: {
+          setAccessLevel: vi.fn(async () => undefined),
           get: vi.fn(async (key: string) => ({ [key]: localData[key] })),
           set: vi.fn(async (items: Record<string, unknown>) => Object.assign(localData, items)),
           remove: vi.fn(async (key: string) => {
@@ -42,6 +43,7 @@ describe("ジョブ制御の非同期競合", () => {
           }),
         },
         session: {
+          setAccessLevel: vi.fn(async () => undefined),
           get: vi.fn(async (key: string) => ({ [key]: sessionData[key] })),
           set: vi.fn(async (items: Record<string, unknown>) => Object.assign(sessionData, items)),
           remove: vi.fn(async (key: string) => {

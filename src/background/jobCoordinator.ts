@@ -31,6 +31,8 @@ export const MAX_REMOVED_TABS = 1000;
 
 /** 処理が外の世界に頼るもの。実際の実装は jobs.ts（chrome.* を使う）、テストでは偽物。 */
 export interface JobDeps {
+  /** local・session のアクセス制限の成功を待つ。失敗・API 非対応なら投げる。 */
+  readonly ensureStorageAccess: () => Promise<void>;
   /** 処理状態（storage.session）の読み書き。破損していれば、待機を返す。 */
   readonly getJobState: (tabId: number) => Promise<JobState>;
   readonly setJobState: (tabId: number, state: JobState) => Promise<void>;
@@ -329,6 +331,8 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
    * 対応しないページのときは、エラーとして保存する。
    */
   async function checkPrerequisites(tabId: number, ensureActive: () => void): Promise<Prerequisites> {
+    await deps.ensureStorageAccess();
+    ensureActive();
     const consented = await deps.hasConsent();
     ensureActive();
     if (!consented) {

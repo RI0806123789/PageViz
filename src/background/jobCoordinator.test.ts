@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ContentRequest, JobState } from "../shared/messages";
 import { JobCancelledError } from "./cancel";
 import { GeminiError } from "./gemini";
+import { JobError } from "./jobError";
 import { type JobCoordinator, type JobDeps, createJobCoordinator } from "./jobCoordinator";
 
 const TAB = 1;
@@ -34,6 +35,7 @@ function makeHarness({
   let streamCounter = 0;
 
   const deps = {
+    ensureStorageAccess: async (): Promise<void> => undefined,
     getJobState: async (tabId: number): Promise<JobState> => states.get(tabId) ?? { status: "idle" },
     loadPageUrl: async (tabId: number) => pageUrls.get(tabId),
     removePageUrl: async (tabId: number): Promise<void> => {
@@ -108,6 +110,47 @@ const hangUntilAborted: JobDeps["generateArtifact"] = (options) =>
   new Promise((_resolve, reject) => {
     options.signal?.addEventListener("abort", () => reject(new JobCancelledError()));
   });
+
+describe("ストレージのアクセス制限", () => {
+  it("制限の完了前は同意・キーを読まず、注入せず、完了後に進む", async () => {
+    const waiting = gate();
+    const hasConsent = vi.fn(async () => true);
+    const h = makeHarness({ ensureStorageAccess: () => waiting.promise, hasConsent });
+    const pending = h.coordinator.startJob(TAB);
+    await tick();
+    expect(hasConsent).not.toHaveBeenCalled();
+    expect(h.deps.getApiKey).not.toHaveBeenCalled();
+    expect(h.deps.injectContentScript).not.toHaveBeenCalled();
+    waiting.open();
+    expect(await pending).toEqual({ status: "done" });
+  });
+
+  it("制限の失敗を応答と状態に反映し、注入・生成しない", async () => {
+    const h = makeHarness({
+      ensureStorageAccess: async () => { throw new JobError("STORAGE_ACCESS_FAILED", "アクセス制限に失敗しました。"); },
+    });
+    expect(await h.coordinator.startJob(TAB)).toEqual({
+      status: "error", code: "STORAGE_ACCESS_FAILED", message: "アクセス制限に失敗しました。",
+    });
+    expect(h.states.get(TAB)).toMatchObject({ code: "STORAGE_ACCESS_FAILED" });
+    expect(h.deps.getApiKey).not.toHaveBeenCalled();
+    expect(h.deps.injectContentScript).not.toHaveBeenCalled();
+    expect(h.deps.generateArtifact).not.toHaveBeenCalled();
+  });
+
+  it("制限を待っている間に中止されたら、遅れて成功しても注入しない", async () => {
+    const waiting = gate();
+    const h = makeHarness({ ensureStorageAccess: () => waiting.promise });
+    const pending = h.coordinator.startJob(TAB);
+    await tick();
+    await h.coordinator.cancelJob(TAB);
+    waiting.open();
+    expect(await pending).toEqual({ status: "idle" });
+    expect(h.deps.injectContentScript).not.toHaveBeenCalled();
+    expect(h.deps.generateArtifact).not.toHaveBeenCalled();
+    expect(h.states.has(TAB)).toBe(false);
+  });
+});
 
 describe("正常な流れ", () => {
   it("段階が prepare → extract → generate → render → done の順に書かれる", async () => {
