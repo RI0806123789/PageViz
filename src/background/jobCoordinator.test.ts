@@ -585,6 +585,26 @@ describe("handleTabUpdated（ページの移動・読み込み）", () => {
     expect(h.states.has(TAB)).toBe(false); // 別のページ
   });
 
+  it.each([false, true])("送信用 URL のクエリを除いても、遷移判定はクエリを区別する（再起動: %s）", async (restart) => {
+    const h = makeHarness();
+    const url = `${PAGE_URL}?access_token=dummy-token&view=first`;
+    h.config.tabUrl = `${url}#start`;
+    h.config.extractUrl = `${url}#start`;
+    expect(await h.coordinator.startJob(TAB)).toEqual({ status: "done" });
+    expect(h.deps.generateArtifact.mock.calls[0]![0].page.url).toBe(PAGE_URL);
+    expect(h.pageUrls.get(TAB)).toBe(url);
+    const coordinator = restart ? h.restart() : h.coordinator;
+    const before = h.sent.length;
+
+    await coordinator.handleTabUpdated(TAB, { url: `${url}#next`, status: "loading" });
+    expect(h.states.get(TAB)).toEqual({ status: "done" });
+    expect(h.sent.length).toBe(before);
+
+    await coordinator.handleTabUpdated(TAB, { url: `${PAGE_URL}?access_token=dummy-token&view=second` });
+    expect(h.states.has(TAB)).toBe(false);
+    expect(h.sent.at(-1)?.request).toMatchObject({ type: "RESTORE", immediate: true });
+  });
+
   it("前回の URL が分からず、状態も待機なら、取り除くものがないので、何も送らない", async () => {
     const h = makeHarness();
     await h.coordinator.handleTabUpdated(TAB, { url: "https://example.com/x" });

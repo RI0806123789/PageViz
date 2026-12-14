@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_PAGE_CHARS, MAX_PAGE_TITLE_CHARS, MAX_PAGE_URL_CHARS } from "./constants";
-import { isSupportedUrl, sanitizePage, sanitizeTitle, sanitizeUrl } from "./pageMeta";
+import { isSupportedUrl, sanitizePage, sanitizeTitle, sanitizeUrlForPrompt } from "./pageMeta";
 
 describe("isSupportedUrl", () => {
   it.each(["https://example.com/a", "http://localhost:3000/"])("%s は対象", (url) => {
@@ -31,6 +31,11 @@ describe("sanitizePage（サービスワーカーでの再整形）", () => {
     expect(sanitizePage(base)).toEqual(base);
   });
 
+  it("短い URL でも、クエリ内の認証情報を送信用の抽出結果から除く", () => {
+    const page = sanitizePage({ ...base, url: "https://example.com/a?access_token=dummy-token&code=dummy-code" });
+    expect(page).toEqual(base);
+  });
+
   it("タイトル・URL を整え、本文はそのまま", () => {
     const page = sanitizePage({ ...base, title: " 題\n名 ", url: "https://u:p@example.com/a#t=SECRET" });
     expect(page).toEqual({ ...base, title: "題 名", url: "https://example.com/a" });
@@ -49,31 +54,43 @@ describe("sanitizePage（サービスワーカーでの再整形）", () => {
   });
 });
 
-describe("sanitizeUrl", () => {
-  it("ユーザー名・パスワード・フラグメントを除く", () => {
-    expect(sanitizeUrl("https://user:pass@example.com/a?x=1#access_token=SECRET")).toBe("https://example.com/a?x=1");
-    expect(sanitizeUrl("http://token@example.com/")).toBe("http://example.com/");
+describe("sanitizeUrlForPrompt", () => {
+  it("ユーザー名・パスワード・クエリ・フラグメントを除く", () => {
+    expect(sanitizeUrlForPrompt("https://user:pass@example.com/a?x=1#access_token=SECRET")).toBe("https://example.com/a");
+    expect(sanitizeUrlForPrompt("http://token@example.com/")).toBe("http://example.com/");
   });
 
-  it("ふつうの URL は、そのまま（クエリは残す）", () => {
-    expect(sanitizeUrl("https://example.com/path/to?q=1&r=2")).toBe("https://example.com/path/to?q=1&r=2");
+  it("クエリのない URL は、パスを保つ（エンコードされた ? と # もパスの一部）", () => {
+    expect(sanitizeUrlForPrompt("https://example.com/path/to")).toBe("https://example.com/path/to");
+    expect(sanitizeUrlForPrompt("https://example.com/path%3Fto%23section")).toBe("https://example.com/path%3Fto%23section");
+  });
+
+  it.each([
+    "access_token=dummy-token&code=dummy-code",
+    "ACCESS_TOKEN=dummy-token&%63ode=dummy-code",
+    "code=first-dummy&code=second-dummy",
+    "custom_credential=unknown-dummy",
+    "q=ordinary-query&page=2",
+    "",
+  ])("名前・表記・長さにかかわらず、クエリ全体を除く: %s", (query) => {
+    expect(sanitizeUrlForPrompt(`https://example.com/article?${query}`)).toBe("https://example.com/article");
   });
 
   it("http・https 以外・解釈できない値・文字列でない値は、空にする（送らない）", () => {
     for (const value of ["javascript:alert(1)", "data:text/html,x", "file:///a", "chrome://version", "", "not a url", "//example.com/"]) {
-      expect([value, sanitizeUrl(value)]).toEqual([value, ""]);
+      expect([value, sanitizeUrlForPrompt(value)]).toEqual([value, ""]);
     }
-    expect(sanitizeUrl(undefined)).toBe("");
-    expect(sanitizeUrl(42)).toBe("");
-    expect(sanitizeUrl({ href: "https://example.com/" })).toBe("");
+    expect(sanitizeUrlForPrompt(undefined)).toBe("");
+    expect(sanitizeUrlForPrompt(42)).toBe("");
+    expect(sanitizeUrlForPrompt({ href: "https://example.com/" })).toBe("");
   });
 
-  it("長すぎる URL は、まずクエリを落とし、それでも長ければ切る（上限を超えない）", () => {
+  it("クエリを除いても長すぎる URL は、切る（上限を超えない）", () => {
     const longQuery = `https://example.com/a?${"q=1&".repeat(1_000)}`;
-    expect(sanitizeUrl(longQuery)).toBe("https://example.com/a");
+    expect(sanitizeUrlForPrompt(longQuery)).toBe("https://example.com/a");
 
     const longPath = `https://example.com/${"p/".repeat(3_000)}`;
-    const clipped = sanitizeUrl(longPath);
+    const clipped = sanitizeUrlForPrompt(longPath);
     expect(clipped.length).toBeLessThanOrEqual(MAX_PAGE_URL_CHARS);
     expect(clipped.endsWith("…")).toBe(true);
   });

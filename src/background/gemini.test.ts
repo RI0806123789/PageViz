@@ -89,6 +89,21 @@ describe("generateArtifact", () => {
     expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("test-key");
   });
 
+  it("送信するリクエスト本文のページ URL に、クエリ内の認証情報を含めない", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(candidate("<p>ok</p>")));
+    vi.stubGlobal("fetch", fetchMock);
+    const sourcePage = { ...page, url: "https://example.com/article?access_token=dummy-token&code=dummy-code" };
+
+    await generateArtifact({ ...options, page: sourcePage });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.body).toContain("URL: https://example.com/article");
+    expect(init.body).not.toContain("access_token");
+    expect(init.body).not.toContain("dummy-token");
+    expect(init.body).not.toContain("dummy-code");
+    expect(sourcePage.url).toContain("?access_token=");
+  });
+
   // 実際の Google の応答の形（ダミーのキーで確認したもの）
   const invalidKeyBody = {
     error: {
