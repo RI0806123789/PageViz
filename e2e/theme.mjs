@@ -9,6 +9,7 @@ import { ARTIFACT_PALETTE, consentValue, findViewerFrame, mockGemini, overlayGon
 import { createPixelReader, hexToRgb } from "./helpers/pixels.mjs";
 import { overlayElement } from "./helpers/shadow.mjs";
 import { DIST, runSuite } from "./helpers/suite.mjs";
+import { verifyKitReadability } from "./helpers/kitReadability.mjs";
 
 // スクリーンショットの出力先。runSuite の shots（PAGEVIZ_OUT_DIR を指定したときだけ残る。#23）。
 let OUT = "";
@@ -160,6 +161,9 @@ for (const scheme of ["light", "dark"]) {
     check(`[${scheme}] 図解: 背景が、このモードの値（${expected.bg}）になる`, near(bgPx, hexToRgb(expected.bg)), `実測=${bgPx}`);
 
     // ---- 打ち切りの通知と、閉じるボタン（オーバーレイの Shadow DOM の中）: 画素に色がない ----
+    await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
+    await overlayGone(article, 5000);
+    await verifyKitReadability({ context, sw, article, sender, tabId: articleTab, scheme, check, shots, pixelAt });
     await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
     await overlayGone(article, 5000);
     // 途中で打ち切られた応答（finishReason: MAX_TOKENS）。届いた <section> までを表示し、画面の下に通知を出す。
