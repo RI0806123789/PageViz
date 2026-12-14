@@ -93,7 +93,19 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   check("スクロール固定が解除された", (await page.evaluate(() => document.documentElement.style.overflow)) === "");
 
   // ---------- F. ページ上の「元の表示に戻す」ボタン ----------
-  await send({ type: "START", tabId });
+  const second = await send({ type: "START", tabId });
+  check("完了状態に現在の表示の識別子を保存する", typeof second.streamId === "string" && second.streamId !== started.streamId);
+  // 本物のコンテンツスクリプトの送信元から、以前の表示の閉鎖通知を遅れて送る。
+  await sw.evaluate(async ({ tabId, streamId }) => {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      func: (streamId) => chrome.runtime.sendMessage({ type: "OVERLAY_CLOSED", streamId }),
+      args: [streamId],
+    });
+  }, { tabId, streamId: started.streamId });
+  const afterStale = await jobState(tabId);
+  check("古い閉鎖通知は新しい完了状態と表示を消さない",
+    afterStale.status === "done" && afterStale.streamId === second.streamId && await hasOverlay(page));
   // 閉じるボタンは、表示を始めた次の描画（requestAnimationFrame）で、押せるようになる。START の返答が速いと、
   // その前にクリックして空振りする（変更前のビルドでも起きることを確かめた）ので、2 フレーム進むのを待つ。
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
