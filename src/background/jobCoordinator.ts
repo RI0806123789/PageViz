@@ -448,7 +448,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       }
       ensureActive();
 
-      const done: JobState = { status: "done" };
+      const done: JobState = { status: "done", streamId: job.streamId };
       const pageUrl = tabUrls.get(tabId);
       if (pageUrl !== undefined) {
         // 表示したページの URL を、done より先に保存する（done が見えたとき、必ず URL もある）。
@@ -507,6 +507,13 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
     if (running && !running.cancelled) {
       const matchesRunning = streamId !== undefined ? running.streamId === streamId : running.render !== "none";
       if (!matchesRunning) return;
+    } else {
+      // 完了後も識別子を照合する。保存した done を使うので、サービスワーカーの再起動後も有効。
+      const revision = revisions.get(tabId);
+      const state = await enqueueStateOp(tabId, () => deps.getJobState(tabId));
+      // 読み込み中に別の処理・解除が始まったなら、その状態には触れない。
+      if (revisions.get(tabId) !== revision) return;
+      if (state.status === "done" && state.streamId !== undefined && state.streamId !== streamId) return;
     }
     await resetIfCurrent(tabId, interruptJob(tabId));
   }
