@@ -34,7 +34,8 @@ export type JobState =
   | { status: "idle" }
   // startedAt: 処理全体の開始時刻 / stageStartedAt: 現在の段階の開始時刻（ともに Date.now()）
   | { status: "loading"; stage: LoadingStage; startedAt: number; stageStartedAt: number }
-  | { status: "done" }
+  // streamId は完了後の閉鎖通知の照合にも使う。旧版の保存状態には存在しない。
+  | { status: "done"; streamId?: string }
   | { status: "error"; code: ErrorCode; message: string };
 
 /**
@@ -47,7 +48,7 @@ export function parseJobState(value: unknown): JobState | null {
     case "idle":
       return { status: "idle" };
     case "done":
-      return { status: "done" };
+      return { status: "done", ...(typeof value.streamId === "string" && value.streamId !== "" ? { streamId: value.streamId } : {}) };
     case "loading": {
       const { stage, startedAt, stageStartedAt } = value;
       if (!isLoadingStage(stage)) return null;

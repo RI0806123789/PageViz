@@ -225,3 +225,14 @@ describe("parseJobState", () => {
     }
   });
 });
+
+describe("完了状態の表示識別子", () => {
+  it("ストレージから読み直しても識別子を保持し、余計な値を除く", () => {
+    expect(parseJobState({ status: "done", streamId: "current", extra: "ignored" }))
+      .toEqual({ status: "done", streamId: "current" });
+  });
+
+  it.each([undefined, null, 1, "", {}])("旧版や不正な識別子でも完了状態を読める: %s", (streamId) => {
+    expect(parseJobState({ status: "done", streamId })).toEqual({ status: "done" });
+  });
+});
