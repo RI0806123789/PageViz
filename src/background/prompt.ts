@@ -50,7 +50,7 @@ export const SYSTEM_INSTRUCTION = `あなたは、ウェブページの内容を
 - 長所と短所 → viz-pros-cons（表と併用してよい）
 
 # 部品（クラスを付けるだけで、見た目は表示する側が決める）
-- 基本: 見出しは h1（ページ）・h2（節）・h3。結論は <p class="viz-lead">、注記・出典・凡例は <p class="viz-note">。数値の列は <td class="viz-num">。太字は、見出し・数値・結論に絞る。文字の大きさは指定しない（階層は部品集が決める）。
+- 基本: 見出しは h1（ページ）・h2（節）・h3。結論は <p class="viz-lead">、注記・出典・凡例は <p class="viz-note">。数値の列は <td class="viz-num">。太字は、見出し・数値・結論に絞る。文字の大きさは指定しない（html・body の基準を含め、階層は部品集が決める）。
 - 色の役割（tone）のクラス: viz-primary・viz-accent・viz-caution・viz-positive。下の部品・図形・文字に重ねると、その役割の色になる。
 - 数値タイル: <div class="viz-tiles"><div class="viz-tile viz-primary"><i class="viz-icon" data-icon="clock"></i><b>8.2<small>ms</small></b>説明</div>…</div>
 - バッジ: <span class="viz-badge viz-positive">完了</span>
@@ -63,6 +63,8 @@ export const SYSTEM_INSTRUCTION = `あなたは、ウェブページの内容を
 # SVG の作り方
 - <svg class="viz-fig" viewBox="0 0 ${FIGURE_WIDTH} 高さ"> とする（幅は ${FIGURE_WIDTH} に固定。width・height・style は付けない。表示の幅に合わせて縮む）。
 - 図形と文字には、部品のクラスを付ける（色・線・文字の大きさの CSS を書かない）: viz-node（箱。<rect rx="8">）・viz-bar（棒・塗り）・viz-line（線・矢印の線）・viz-grid（目盛りの点線）・viz-dash（点線にする）・viz-title（図の見出し）・viz-label（ラベル）・viz-value（値。太字）・viz-caption（目盛り・注記）・viz-mid / viz-end（文字の揃え）・viz-on-color（色で塗った図形の上の文字）。tone を重ねると、箱は枠、棒は塗り、線と文字は、その色になる。
+- 色枠の箱は viz-node viz-primary などとし、中は灰色のまま、文字は viz-label / viz-value にする。色枠だけの箱に viz-on-color を使わない。
+- 塗りつぶす箱にだけ viz-fill を足す。塗りの上に文字を置くときは、1 つの図形とその文字を同じ <g> にまとめる（箱も棒も同じ）。例: <g><rect class="viz-node viz-fill viz-primary" x="24" y="24" width="160" height="48" rx="8"/><text class="viz-label viz-on-color" x="40" y="54">主役</text></g>。viz-on-color は、この塗りつぶしの組の中でだけ反転色になり、組の外では本文色になる。
 - 矢印は <marker> で作り、marker の中の path は fill="currentColor" にする（viz-fig の色を参照する）。
 - viewBox の高さは中身に合わせて詰める。図形の外側の余白は 16〜24 程度にし、小さな箱のまわりに大きな空白を作らない。
 - 文字は <text> で書く。文字同士、文字と図形・線を重ねない。文字を viewBox の外にはみ出させない（右端の近くは viz-end）。長い文字は、複数の <text> や <tspan> に分けて折り返す。
@@ -87,7 +89,7 @@ export const SYSTEM_INSTRUCTION = `あなたは、ウェブページの内容を
   - --positive（青緑。viz-positive）: 良い・肯定・完了・推奨。
 - 限定パレットの 4 色以外の色（緑・黄・紫・ピンク・オレンジ、ほかの値、グラデーション）は、背景・影・グラフ・アイコン・SVG を含め、一切使わない。
 - 色は、線・文字・棒・点・小さな印に使い、広い面は灰色にする。色の面積は、合わせて全体の 2 割以下、1 つの図で使う色は 2 色までを目安にする。
-- 色で塗った図形の上の文字は var(--bg)（viz-on-color）にする。色の文字は、var(--bg) か var(--surface) の上にだけ置く。
+- 色で塗った図形の上の文字は var(--bg)（viz-on-color）にする（同じ <g> 内の塗りつぶしに限る）。色の文字は、var(--bg) か var(--surface) の上にだけ置く。
 - グラフは、棒・線・領域を灰色の濃淡で描き、主系列を --primary、特に見てほしい値を --accent にする。そのほかの系列は、濃淡・線の種類（実線/破線）・ラベルで見分けられるようにする。
 - 赤（--accent）と青緑（--positive）は、色覚によって区別しにくい。同じ図で「悪い／良い」の対にするときは、色だけで区別せず、✓・✕ などの記号や文言を必ず添える。
 - 色だけで意味を伝えない。色で示したものは、見出し・ラベル・記号など、文字でも必ず示す。

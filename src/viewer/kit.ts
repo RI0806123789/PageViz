@@ -1,8 +1,8 @@
 // 図解の部品集（#16 段階 2）。viewer が、生成物の先頭に、固定の前置きとして書き込む CSS（DOCUMENT_PREAMBLE。#47）。
 // モデルには、クラス名とアイコン名を書かせるだけにし、見た目をこちらで固定する（見た目を安定させ、出力を短くする）。
 //
-// - body 以外は @layer viz-kit の中に置く。層に入っていない CSS（生成物の <style>）が、順序によらず優先されるので、
-//   モデルが同じ要素を書いた場合は、モデルの指定が勝つ（部品集が、生成物の意図を壊さない）。body の例外は UNLAYERED を参照。
+// - html・body 以外は @layer viz-kit の中に置く。層に入っていない CSS（生成物の <style>）が、順序によらず優先されるので、
+//   モデルが同じ要素を書いた場合は、モデルの指定が勝つ（部品集が、生成物の意図を壊さない）。例外は UNLAYERED を参照。
 // - 色は、限定パレット（ARTIFACT_PALETTE）の変数だけを使う。値は、ここでモードごとに宣言する
 //   （モデルは宣言しなくてよい。宣言した場合は、モデルの値が勝つ）。
 // - JavaScript で DOM を書き換えない（CSS だけ）。逐次の追記・描画アニメーション（draw.ts）と干渉しないため。
@@ -21,11 +21,12 @@ const declare = (values: Record<string, string>): string =>
 // 色の役割ごとの規則を、すべての役割について作る。
 const eachTone = (rule: (tone: string) => string): string => ARTIFACT_COLOR_ROLES.map(rule).join("\n");
 
-// body だけは、層の外に置く。Chrome は拡張機能のページ（viewer.html を含む）に、既定のスタイル
+// html・body は、層の外に置く。Chrome は拡張機能のページ（viewer.html を含む）に、既定のスタイル
 // （body { font-size: 75% } など）を、層に入っていない作者のスタイルとして入れる。層の中の指定は、層の外の指定に
 // 必ず負けるため、ここを層に入れると、本文が 12px（16px の 75%）になる（e2e で確かめた）。
-// 部品集は生成物の <style> より前に入るので、生成物が body を書けば、後に書かれた生成物の指定が勝つ。
-const UNLAYERED = `body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif}`;
+// rem の基準も 16px にそろえる（#69）。body だけを固定すると、ブラウザの既定文字サイズが小さいとき、表・注記だけが縮む。
+// 本文も同じ基準の 1rem にする。生成物が html・body を書けば、後に書かれた生成物の指定が勝つ。
+const UNLAYERED = `html{font-size:16px}body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.6 system-ui,-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif}`;
 
 const BASE = `
 :root{${declare(ARTIFACT_PALETTE.light)};color-scheme:light dark}
@@ -91,9 +92,12 @@ ${ICON_NAMES.map((name) => `.viz-icon[data-icon="${name}"]{display:inline-block;
 `;
 
 // 図（SVG）の部品。viewBox の幅は FIGURE_WIDTH に固定させ、最大幅も同じにする（大きな画面で 1:1、文字が本文とそろう）。
+// 箱の tone は色枠。viz-fill を足した箱と棒だけが塗りつぶしになる（#69）。
+// 反転文字は、塗りつぶした図形と同じ g の中でだけ有効。それ以外の viz-on-color は本文色に戻し、灰色の箱でも読めるようにする。
 const FIGURE = `
 svg.viz-fig{display:block;width:100%;max-width:${FIGURE_WIDTH}px;height:auto;margin:12px auto;color:var(--muted);overflow:visible}
 .viz-node{fill:var(--surface);stroke:var(--border);stroke-width:1.5}
+.viz-node.viz-fill{fill:var(--muted)}
 .viz-bar{fill:var(--muted);stroke:none}
 .viz-line{fill:none;stroke:currentColor;stroke-width:1.5}
 .viz-grid{fill:none;stroke:var(--border);stroke-width:1;stroke-dasharray:4 4}
@@ -105,10 +109,12 @@ svg.viz-fig{display:block;width:100%;max-width:${FIGURE_WIDTH}px;height:auto;mar
 .viz-mid{text-anchor:middle}
 .viz-end{text-anchor:end}
 ${eachTone((t) => `.viz-node.viz-${t}{stroke:var(--${t});stroke-width:2.5}`)}
+${eachTone((t) => `.viz-node.viz-fill.viz-${t}{fill:var(--${t})}`)}
 ${eachTone((t) => `.viz-bar.viz-${t}{fill:var(--${t})}`)}
 ${eachTone((t) => `.viz-line.viz-${t}{stroke:var(--${t})}`)}
 ${eachTone((t) => `:is(text,tspan).viz-${t}{fill:var(--${t})}`)}
-:is(text,tspan).viz-on-color{fill:var(--bg)}
+:is(text,tspan).viz-on-color{fill:var(--text)}
+g:has(> .viz-node.viz-fill,> .viz-bar)>:is(text,tspan).viz-on-color,g:has(> .viz-node.viz-fill,> .viz-bar)>text :is(tspan).viz-on-color{fill:var(--bg)}
 `;
 
 export const KIT_CSS = `${UNLAYERED}@layer viz-kit{${BASE}${COMPONENTS}${ICON_RULES}${FIGURE}}`;
