@@ -7,6 +7,7 @@ import { isRecord } from "./guards";
 export const ERROR_CODES = [
   "NO_CONSENT", // 同意が未取得（ポップアップが同意画面を出す）
   "NO_API_KEY", // API キー未設定（ポップアップが設定画面へ誘導する）
+  "STORAGE_ACCESS_FAILED", // storage のアクセス制限に失敗、または API 非対応（注入・生成を行わない）
   "UNSUPPORTED_PAGE", // chrome:// など拡張機能が動作しないページ
   "EMPTY_PAGE", // 本文がほとんどない
   "EXTRACT_FAILED",

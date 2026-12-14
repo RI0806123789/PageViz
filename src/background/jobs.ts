@@ -7,6 +7,7 @@ import { parseContentResponse } from "../shared/messageGuard";
 import { getApiKey, getJobState, getSettings, hasConsent, setJobState } from "../shared/storage";
 import { generateArtifact } from "./gemini";
 import { type JobDeps, createJobCoordinator } from "./jobCoordinator";
+import { ensureStorageAccess } from "./storageAccess";
 
 // 図解を表示したページの URL（# 以前）。サービスワーカーが止まって、メモリの記録が失われた後でも、
 // 「表示中のページと同じページ内の移動（#hash）か」を見分けるために、storage.session にも置く。
@@ -21,6 +22,7 @@ async function sendToTab(tabId: number, request: ContentRequest): Promise<Conten
 }
 
 const chromeDeps: JobDeps = {
+  ensureStorageAccess,
   getJobState,
   setJobState,
   loadPageUrl: async (tabId) => {

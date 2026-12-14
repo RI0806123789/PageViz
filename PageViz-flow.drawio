@@ -31,8 +31,8 @@
         <mxCell id="p_loading" value="円形プログレスバーと「中止」を表示&lt;br&gt;（段階を storage.session から購読。&lt;br&gt;「中止」押下で CANCEL を送信）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="590" width="280" height="60" as="geometry" />
         </mxCell>
-        <mxCell id="p_unknown" value="エラー表示&lt;br&gt;予期しない例外（API キーは伏せる）&lt;br&gt;UNKNOWN" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
-          <mxGeometry x="40" y="700" width="280" height="70" as="geometry" />
+        <mxCell id="p_unknown" value="エラー表示&lt;br&gt;STORAGE_ACCESS_FAILED: 制限失敗・API 非対応&lt;br&gt;注入・生成せず、再読み込みを案内&lt;br&gt;（非対応なら Chrome の更新も）&lt;br&gt;UNKNOWN: 予期しない例外（API キーは伏せる）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="40" y="680" width="280" height="95" as="geometry" />
         </mxCell>
         <mxCell id="p_short" value="エラー表示&lt;br&gt;「本文を取得できません／図解できるだけの本文が見つかりませんでした」&lt;br&gt;EXTRACT_FAILED / EMPTY_PAGE" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="825" width="280" height="70" as="geometry" />
@@ -49,8 +49,8 @@
         <mxCell id="p_restore" value="「元の表示に戻す」を押す" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="1520" width="280" height="60" as="geometry" />
         </mxCell>
-        <mxCell id="s_recv" value="START {tabId} を受信" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
-          <mxGeometry x="400" y="150" width="240" height="60" as="geometry" />
+        <mxCell id="s_recv" value="START {tabId} を受信&lt;br&gt;storageAccess.ts の起動時の結果を待つ&lt;br&gt;local・session の両方の制限が成功？&lt;br&gt;（同じ起動内では失敗も保持）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="400" y="140" width="240" height="85" as="geometry" />
         </mxCell>
         <mxCell id="d1" value="同意済み？" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="400" y="252" width="240" height="76" as="geometry" />
@@ -115,7 +115,10 @@
         <mxCell id="e1" value="START" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=11;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="p_start" target="s_recv">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=11;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="s_recv" target="d1">
+        <mxCell id="e2" value="両方成功" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=11;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="s_recv" target="d1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_storage" value="失敗・API 非対応" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=11;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" edge="1" parent="1" source="s_recv" target="p_unknown">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="e3" value="はい" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=11;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="d1" target="d2">

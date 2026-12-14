@@ -45,8 +45,16 @@ describe("restrictStorageAccess（#46）", () => {
     expect(session).toHaveBeenCalledWith({ accessLevel: "TRUSTED_CONTEXTS" });
   });
 
-  it("setAccessLevel がない・失敗しても、例外を出さない", async () => {
+  it("setAccessLevel がなければ、非対応のエラーにする", async () => {
     vi.stubGlobal("chrome", { storage: { local: {}, session: { setAccessLevel: () => Promise.reject(new Error("x")) } } });
-    await expect(restrictStorageAccess()).resolves.toBeUndefined();
+    await expect(restrictStorageAccess()).rejects.toMatchObject({ code: "STORAGE_ACCESS_FAILED", message: expect.stringContaining("Chrome を更新") });
+  });
+
+  it("setAccessLevel が拒否されたら、秘密情報を含まない制限のエラーにする", async () => {
+    vi.stubGlobal("chrome", { storage: {
+      local: { setAccessLevel: () => Promise.reject(new Error(KEY)) },
+      session: { setAccessLevel: () => Promise.resolve() },
+    } });
+    await expect(restrictStorageAccess()).rejects.toMatchObject({ code: "STORAGE_ACCESS_FAILED", message: expect.not.stringContaining(KEY) });
   });
 });

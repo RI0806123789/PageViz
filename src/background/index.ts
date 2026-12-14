@@ -18,19 +18,19 @@ import {
   startJob,
 } from "./jobs";
 import { respond } from "./respond";
-import { restrictStorageAccess } from "./storageAccess";
+import { ensureStorageAccess } from "./storageAccess";
 
 // storage を、コンテンツスクリプト（ホストページと同じプロセス）から読み書きできないようにする（#46。storageAccess.ts）。
 // サービスワーカーが起動するたびに設定する（トップレベル）。インストール・更新・ブラウザの起動のときも、念のため。
-void restrictStorageAccess();
+// 拒否を未処理にせず、元の Promise の失敗は保持する。START は jobs.ts を通じて同じ結果を待ち、失敗を表示する。
+void ensureStorageAccess().catch(() => undefined);
 
 // インストール・更新・再読み込みのとき（開発ビルドでのみ API キーを初期化する）
 chrome.runtime.onInstalled.addListener(() => {
-  void restrictStorageAccess();
-  void seedDevApiKey().catch(() => undefined);
+  void ensureStorageAccess().then(seedDevApiKey).catch(() => undefined);
 });
 chrome.runtime.onStartup.addListener(() => {
-  void restrictStorageAccess();
+  void ensureStorageAccess().catch(() => undefined);
 });
 
 
