@@ -6,6 +6,7 @@ import { DESKTOP_LAUNCH, findViewerFrame, hasOverlay, openSender, overlayGone, o
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { overlayElement } from "./helpers/shadow.mjs";
 import { runSuite } from "./helpers/suite.mjs";
+import { cursorTips, seekDrawStep } from "./helpers/drawing.mjs";
 
 const ORIGINAL = [255, 228, 181];
 const BLUE = [11, 61, 145];
@@ -28,6 +29,12 @@ const SEC = {
 };
 const SCRIPT = "</main><script>document.body.dataset.ran='yes'</script></body></html>";
 const NORMAL = [event(HEAD + SEC.a), event(SEC.b), event(SEC.c), event(SCRIPT, "STOP")];
+const FIGURE = `<section id="sa" class="a"><svg width="180" height="70" viewBox="0 0 90 35">
+  <path id="arrow" d="M10 10 H70 V30" stroke="white" stroke-width="2" fill="none"/>
+  <rect x="15" y="20" width="30" height="10" fill="white"/>
+</svg></section>`;
+const TABLE = `<section id="sb" class="b"><table><tr><td>一</td></tr><tr><td>二</td></tr></table></section>`;
+const CURSOR_STREAM = [event(HEAD + FIGURE), event(TABLE), event(SEC.c), event(SCRIPT, "STOP")];
 
 await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url, origin }) => {
   await seedStorage(sw);
@@ -110,7 +117,7 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
   // ---------- A. 通常の流れ: 最初の単位が届いてから表示し、単位ごとに追記する ----------
   {
     const { page, tabId } = await open();
-    await configure(NORMAL, 0);
+    await configure(CURSOR_STREAM, 0);
     const started = send({ type: "START", tabId });
     check("A: 生成の段階まで進む", await waitForStage(tabId, "generate"));
     await sleep(400);
@@ -124,8 +131,12 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     const mid = await send({ type: "GET_STATE", tabId });
     check("A: 生成の途中は、処理中のまま（まだ done にならない）", mid.status === "loading" && mid.stage === "generate", JSON.stringify(mid));
 
-    await sleep(3200); // 塗り替え（1.4 秒）と、最初の単位の描画が終わるのに十分な時間
+    await viewer.waitForFunction(() => {
+      const shape = document.querySelector("#sa svg rect");
+      return shape && !shape.classList.contains("pv-sweep");
+    }, null, { timeout: 6000 }).catch(() => {});
     check("A: 最初の単位を描き終えても、生成の途中は、隠れた状態を片付けない（続きを描くため）", await armed(viewer));
+    check("A: 続きの到着を待っている間は、描き終えた図のカーソルが消える", (await viewer.locator(".pv-cursor").count()) === 0);
     check("A: 最初の画面は、最初の単位（青）", near(await pixel(page, 640, 100), BLUE), `${await pixel(page, 640, 100)}`);
 
     await release(2);
@@ -151,6 +162,7 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
 
     await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 8000 }).catch(() => {});
     check("A: すべて描き終えたら、隠れた状態が残らない", !(await armed(viewer)));
+    check("A: 追記した図表の描画後も、すべてのカーソルが取り除かれる", (await viewer.locator(".pv-cursor").count()) === 0);
     const done = [await pixel(page, 640, 100), await pixel(page, 640, 300), await pixel(page, 640, 500)];
     check("A: 完成形: 3 つの単位（青・赤・緑）が、上から順に並ぶ",
       near(done[0], BLUE) && near(done[1], RED) && near(done[2], GREEN), JSON.stringify(done));
@@ -180,17 +192,45 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
   // ---------- C. 表示の途中で「中止」 ----------
   {
     const { page, tabId } = await open();
-    await configure(NORMAL, 0);
+    await configure(CURSOR_STREAM, 0);
     const started = send({ type: "START", tabId });
     await waitForStage(tabId, "generate");
-    await release(2);
+    await release(1);
     check("C: 途中まで表示される", await overlayShown(page));
+    const viewer = await viewerOf(page);
+    // 次の単位が届くまで、最初の描画の途中で止める。
+    await viewer.evaluate(() => {
+      document.addEventListener("animationstart", () => document.getAnimations().forEach((a) => a.pause()), true);
+    });
+    await viewer.waitForFunction(() => document.querySelector("#arrow.pv-on"), null, { timeout: 5000 }).catch(() => {});
+    await seekDrawStep(viewer, "#arrow", 0.5);
+    const firstTips = await cursorTips(viewer);
+    const svg = await viewer.locator("svg").first().boundingBox();
+    check("C: 最初の図にはカーソルが 1 本あり、拡大された線の先端に重なる", svg !== null && firstTips.length === 1 &&
+      Math.hypot(firstTips[0][0] - svg.x - 100, firstTips[0][1] - svg.y - 20) < 2, JSON.stringify(firstTips));
 
+    await release(2);
+    await viewer.waitForFunction(() => document.querySelector("table.pv-on"), null, { timeout: 5000 }).catch(() => {});
+    await seekDrawStep(viewer, "table", 0.5);
+    const bothTips = await cursorTips(viewer);
+    check("C: 次の単位の表が届くと、描画中のカーソルが 2 本になる", bothTips.length === 2, JSON.stringify(bothTips));
+    const frameThenRows = await viewer.evaluate(() => {
+      const steps = [...document.querySelectorAll("table, tr")].map((el) => el.getAnimations()[0]?.effect.getComputedTiming());
+      return steps.length === 3 && steps.every(Boolean) &&
+        steps.slice(1).every((timing, i) => Math.abs(timing.delay - steps[i].delay - steps[i].duration) < 0.1);
+    });
+    check("C: 追記された表も外枠を描き終え、上から行を描く", frameThenRows);
+
+    const detached = page.waitForEvent("framedetached", {
+      predicate: (frame) => frame === viewer,
+      timeout: 5000,
+    }).then(() => true, () => false);
     const idle = await send({ type: "CANCEL", tabId });
     check("C: 中止は idle を返す", idle.status === "idle", JSON.stringify(idle));
     const result = await Promise.race([started, sleep(4000).then(() => "timeout")]);
     check("C: 実行中だった START も、idle で終わる（エラーにならない）", result?.status === "idle", JSON.stringify(result));
     check("C: 重ねていた表示が取り除かれる", await overlayGone(page));
+    check("C: 中止でカーソルが表示されていた viewer が取り除かれる", await detached && !findViewerFrame(page));
     check("C: Gemini への通信が打ち切られた", (await counters()).aborted === 1, JSON.stringify(await counters()));
     check("C: 元のページは無変更", near(await pixel(page, 640, 400), ORIGINAL));
     await sleep(600);
@@ -245,12 +285,14 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
   // ---------- F. 「視覚効果を減らす」設定: 隠れた状態を作らず、追記した単位がすぐ見える ----------
   {
     const { page, tabId } = await open("reduce");
-    await configure(NORMAL, 4);
+    await configure(CURSOR_STREAM, 4);
     const result = await send({ type: "START", tabId });
     check("F: 視覚効果を減らす設定でも done になる", result.status === "done", JSON.stringify(result));
     await sleep(400);
     const viewer = await viewerOf(page);
     check("F: 隠れた状態を作らない", !!viewer && !(await armed(viewer)));
+    check("F: 図と表が揃い、カーソルを作らない", !!viewer && (await viewer.locator("#arrow, table tr").count()) === 3 &&
+      (await viewer.locator(".pv-cursor").count()) === 0);
     const done = [await pixel(page, 640, 100), await pixel(page, 640, 300), await pixel(page, 640, 500)];
     check("F: 3 つの単位が、すぐ全面に見える", done[0] && near(done[0], BLUE) && near(done[1], RED) && near(done[2], GREEN), JSON.stringify(done));
     await cleanup(page, tabId);

@@ -49,15 +49,15 @@ describe("文章・入れ物・表・メディア", () => {
     expect(units.map((u) => u.root.localName)).toEqual(["section", "h2", "p"]);
   });
 
-  it("表は、行（と caption）を順に出す単位になる。背景や枠線がある表は、未開始時の露出を防ぐため表自身も先頭に含める", () => {
+  it("表は、外枠・caption・行の順に描く", () => {
     document.body.innerHTML = "<table><caption>題</caption><tr><td>a</td></tr><tr><td>b</td></tr></table>";
     const { context, units } = createContext();
 
     collectChildren(document.body, context);
 
     expect(units).toHaveLength(1);
-    expect(units[0]!.steps.map((s) => s.el.localName)).toEqual(["caption", "tr", "tr"]);
-    expect(kinds(units[0])).toEqual(["pop", "pop", "pop"]);
+    expect(units[0]!.steps.map((s) => s.el.localName)).toEqual(["table", "caption", "tr", "tr"]);
+    expect(kinds(units[0])).toEqual(["frame", "sweep", "sweep", "sweep"]);
 
     document.body.innerHTML =
       '<table style="background-color: rgb(245, 245, 245)"><tr><td>a</td></tr><tr><td>b</td></tr></table>';
@@ -123,7 +123,7 @@ describe("SVG の図", () => {
 
     collectChildren(document.body, context);
 
-    expect(kinds(units[0])).toEqual(["grow-y", "grow-y", "grow-y", "pop"]);
+    expect(kinds(units[0])).toEqual(["grow-y", "grow-y", "grow-y", "sweep"]);
   });
 
   it("表示されない図（display:none）は、対象にしない。背景・枠線のある図は、図自身が先頭に入る（#50）", () => {
@@ -147,10 +147,10 @@ describe("SVG の図", () => {
 
     collectChildren(document.body, context);
 
-    expect(kinds(units[0])).toEqual(["pop", "pop", "pop"]);
+    expect(kinds(units[0])).toEqual(["sweep", "sweep", "sweep"]);
   });
 
-  it("塗りなしで線だけの path は、線が引かれる。長さは --pv-len に入る。塗りのあるものは現れる", () => {
+  it("塗りなしで線だけの path は実際の長さを持つ。塗りのあるものは左から現れる", () => {
     const svg = document.createElementNS(SVG_NS, "svg");
     const line = document.createElementNS(SVG_NS, "path");
     Object.defineProperty(line, "getTotalLength", { value: () => 120.2 });
@@ -168,9 +168,7 @@ describe("SVG の図", () => {
 
     collectChildren(document.body, context);
 
-    expect(kinds(units[0])).toEqual(["draw", "pop"]);
-    expect((line as unknown as HTMLElement).style.getPropertyValue("--pv-len")).toBe("122");
-    expect((filled as unknown as HTMLElement).style.getPropertyValue("--pv-len")).toBe("");
+    expect(units[0]!.steps).toEqual([{ el: line, kind: "draw", length: 120.2 }, { el: filled, kind: "sweep" }]);
   });
 
   it("marker・defs の中の図形は、描かれないので対象にしない", () => {
@@ -188,7 +186,7 @@ describe("SVG の図", () => {
     expect(units[0]!.steps.map((s) => s.el.localName)).toEqual(["circle"]);
   });
 
-  it("ドーナツグラフの部分円弧（circle/ellipse + stroke-dasharray または pathLength）は draw にせず pop にし、use・foreignObject も収集する", () => {
+  it("ドーナツグラフの部分円弧（circle/ellipse + stroke-dasharray または pathLength）や use・foreignObject は左から現れる", () => {
     const svg = document.createElementNS(SVG_NS, "svg");
     const donutArc = document.createElementNS(SVG_NS, "circle");
     donutArc.setAttribute("stroke-dasharray", "226 377");
@@ -212,7 +210,7 @@ describe("SVG の図", () => {
     );
     collectChildren(document.body, context);
 
-    expect(kinds(units[0])).toEqual(["pop", "pop", "draw", "pop", "pop"]);
+    expect(kinds(units[0])).toEqual(["sweep", "sweep", "draw", "sweep", "sweep"]);
   });
 });
 

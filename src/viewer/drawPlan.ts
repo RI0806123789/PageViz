@@ -2,8 +2,7 @@
 // 実際のクラス付与・観測は draw.ts が行う。
 import { DRAW_TOTAL_MAX_MS, DRAW_UNIT_MAX_MS } from "../shared/constants";
 
-/** 1 つの要素の出方。pop = 現れる / draw = 線が引かれる / grow-y = 下から伸びる棒 / grow-x = 左から伸びる棒。 */
-export type StepKind = "pop" | "draw" | "grow-y" | "grow-x";
+export type StepKind = "pop" | "draw" | "grow-y" | "grow-x" | "sweep" | "frame";
 
 /**
  * 出方ごとの、実際の CSS アニメーションの時間（ミリ秒）。drawStyle.ts が CSS を作るときに使う（ここが唯一の定義）。
@@ -14,11 +13,13 @@ export const STEP_DURATIONS_MS: Record<StepKind, number> = {
   draw: 700,
   "grow-y": 650,
   "grow-x": 650,
+  sweep: 420,
+  frame: 540,
 };
 
-// 1 つの要素が出る（線が引かれる・箱が現れる・棒が伸びる）のにかかる時間の、計画上の目安。
-// 出方ごとの実際の時間（STEP_DURATIONS_MS）の最短と最長の間に収める（drawPlan.test.ts が確かめる）。
-export const STEP_DURATION_MS = 600;
+export const MAX_DRAW_CURSORS = 4;
+// 文章など、カーソルを使わないブロックの開始間隔。
+export const BLOCK_GAP_MS = 80;
 /**
  * 期限を過ぎて始めた最後の単位も終わるまでの余裕。残りを片付ける保険のタイマー（settleDeadlineMs）で、
  * 最後の単位の要素が出終わるのを待つ分。
@@ -29,27 +30,18 @@ export const SETTLE_MARGIN_MS = 600;
 export function settleDeadlineMs(): number {
   return DRAW_TOTAL_MAX_MS + DRAW_UNIT_MAX_MS + SETTLE_MARGIN_MS;
 }
-// 図の中で、隣り合う要素が始まる間隔の上限。要素が多いと、1 つの図の上限に収まるよう詰める。
-export const STEP_GAP_MS = 120;
-// 文章などの 1 ブロックだけの単位で、次の単位が始まるまでの間隔。
-export const BLOCK_GAP_MS = 80;
-// 図の最後の要素が始まった後、次の単位が始まるまでの余白。
-const UNIT_TAIL_MS = 200;
 
-/** count 個の要素を順に出すときの、隣り合う要素の開始の間隔（ミリ秒）。 */
-export function stepGap(count: number): number {
-  if (count <= 1) return 0;
-  const room = DRAW_UNIT_MAX_MS - STEP_DURATION_MS;
-  return Math.max(0, Math.min(STEP_GAP_MS, room / (count - 1)));
-}
-
-export interface UnitSchedule {
-  /** 描画の合図からの開始時刻。null なら、期限を過ぎているので、アニメーションせず即表示する。 */
-  start: number | null;
-  /** 単位の中の、隣り合う要素の開始の間隔。 */
-  gap: number;
-  /** 次の単位が始められる時刻（直列に並べるための目印）。 */
-  next: number;
+/** 1 つの図表の要素を順につなぐ。上限を超える場合は各要素の所要時間を同じ比率で縮める。 */
+export function planSteps(steps: readonly { kind: StepKind }[]): { delay: number; duration: number }[] {
+  const total = steps.reduce((sum, step) => sum + STEP_DURATIONS_MS[step.kind], 0);
+  const scale = Math.min(1, DRAW_UNIT_MAX_MS / total);
+  let delay = 0;
+  return steps.map(({ kind }) => {
+    const duration = STEP_DURATIONS_MS[kind] * scale;
+    const timing = { delay, duration };
+    delay += duration;
+    return timing;
+  });
 }
 
 /**
@@ -62,17 +54,13 @@ export type ScheduleMode = "page" | "stream";
 
 /**
  * 画面に入った単位（図・表・文章のブロック）の開始時刻を決める。
- * @param count  その単位の要素の数
  * @param now    描画の合図からの経過時間
- * @param cursor 前の単位が終わる（次が始められる）時刻
+ * @param availableAt 前の単位が終わる（次が始められる）時刻
  */
-export function scheduleUnit(count: number, now: number, cursor: number, mode: ScheduleMode = "page"): UnitSchedule {
-  const start = Math.max(now, cursor);
+export function scheduleUnit(now: number, availableAt: number, mode: ScheduleMode = "page"): number | null {
+  const start = Math.max(now, availableAt);
   const overrun = mode === "stream" ? start - now : start;
-  if (overrun >= DRAW_TOTAL_MAX_MS) return { start: null, gap: 0, next: cursor };
-  const gap = stepGap(count);
-  const span = count <= 1 ? BLOCK_GAP_MS : (count - 1) * gap + UNIT_TAIL_MS;
-  return { start, gap, next: start + span };
+  return overrun >= DRAW_TOTAL_MAX_MS ? null : start;
 }
 
 export interface Box {
