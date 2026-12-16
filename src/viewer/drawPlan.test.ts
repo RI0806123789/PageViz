@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DRAW_TOTAL_MAX_MS, DRAW_UNIT_MAX_MS, EASE_CURVE } from "../shared/constants";
-import {
-  SETTLE_MARGIN_MS,
-  STEP_DURATIONS_MS,
-  findBars,
-  planSteps,
-  scheduleUnit,
-  settleDeadlineMs,
-} from "./drawPlan";
+import { STEP_DURATIONS_MS, findBars, isVisibleEnough, planSteps, scheduleUnit } from "./drawPlan";
 import { STYLE } from "./drawStyle";
 
 describe("時間定数の一元化", () => {
@@ -18,10 +11,6 @@ describe("時間定数の一元化", () => {
     }
     expect(STYLE).toContain(`--pv-ease: ${EASE_CURVE};`);
     expect(STYLE).toContain(".pv-on.pv-draw { stroke-dasharray: var(--pv-len) !important;");
-  });
-
-  it("残りを片付ける期限は、描き始めの期限と、1 つの図の長さと、余裕の合計", () => {
-    expect(settleDeadlineMs()).toBe(DRAW_TOTAL_MAX_MS + DRAW_UNIT_MAX_MS + SETTLE_MARGIN_MS);
   });
 });
 
@@ -50,32 +39,48 @@ describe("scheduleUnit", () => {
     expect(scheduleUnit(800, 500)).toBe(800);
   });
 
-  it("全体の期限を過ぎたら、開始時刻は null になる", () => {
-    expect(scheduleUnit(DRAW_TOTAL_MAX_MS, 0)).toBeNull();
-    expect(scheduleUnit(0, DRAW_TOTAL_MAX_MS + 1)).toBeNull();
+  it("合図から時間がたった後に画面に入った単位も、その場で描く（経過時間で打ち切らない）", () => {
+    // 合図の 30 秒後にスクロールして画面に入った図（以前は、合図から 10 秒を過ぎると即表示だった）
+    expect(scheduleUnit(DRAW_TOTAL_MAX_MS * 3, 0)).toBe(DRAW_TOTAL_MAX_MS * 3);
   });
 
-  it("期限の直前なら、まだ描く", () => {
-    expect(scheduleUnit(DRAW_TOTAL_MAX_MS - 1, 0)).toBe(DRAW_TOTAL_MAX_MS - 1);
+  it("描画の待ちが、期限の長さを超えるときだけ、即表示にする", () => {
+    const now = 20_000;
+    expect(scheduleUnit(now, now + DRAW_TOTAL_MAX_MS - 1)).toBe(now + DRAW_TOTAL_MAX_MS - 1);
+    expect(scheduleUnit(now, now + DRAW_TOTAL_MAX_MS)).toBeNull();
+    expect(scheduleUnit(0, DRAW_TOTAL_MAX_MS + 1)).toBeNull();
   });
 });
 
-describe("scheduleUnit（逐次）", () => {
-  it("生成が長引いて、時間がだいぶ経ってから届いた単位も、その場で描く（経過時間で打ち切らない）", () => {
-    expect(scheduleUnit(DRAW_TOTAL_MAX_MS * 3, 0, "stream")).toBe(DRAW_TOTAL_MAX_MS * 3);
-    // 一括（page）なら、同じ時刻は期限切れ
-    expect(scheduleUnit(DRAW_TOTAL_MAX_MS * 3, 0, "page")).toBeNull();
+describe("isVisibleEnough", () => {
+  const vh = 800;
+
+  it("画面の外（上・下）は、描き始めない", () => {
+    expect(isVisibleEnough(900, 1200, vh)).toBe(false);
+    expect(isVisibleEnough(-500, -10, vh)).toBe(false);
   });
 
-  it("描画が、期限の長さを超えて遅れたときだけ、即表示にする", () => {
-    const now = 20_000;
-    expect(scheduleUnit(now, now + DRAW_TOTAL_MAX_MS - 1, "stream")).toBe(now + DRAW_TOTAL_MAX_MS - 1);
-    expect(scheduleUnit(now, now + DRAW_TOTAL_MAX_MS, "stream")).toBeNull();
+  it("下端から少しだけ入った図は、まだ描き始めない（ほとんどが画面の外で描き終わるため）", () => {
+    // 高さ 400 の図が、20 px だけ見えている
+    expect(isVisibleEnough(780, 1180, vh)).toBe(false);
   });
 
-  it("前の単位が終わるまで待つ（直列）のは、一括と同じ", () => {
-    expect(scheduleUnit(1000, 1500, "stream")).toBe(1500);
-    expect(scheduleUnit(1000, 500, "stream")).toBe(1000);
+  it("図の高さの 1/4 が見えたら、描き始める", () => {
+    expect(isVisibleEnough(700, 1100, vh)).toBe(true); // 100 px（= 400 × 0.25）見えている
+    expect(isVisibleEnough(0, 400, vh)).toBe(true);
+  });
+
+  it("画面より背の高い図は、画面の高さの 1/4 が見えたら、描き始める", () => {
+    // 高さ 3000 の図。図の 1/4（750 px）は画面にほぼ収まらないが、画面の 1/4（200 px）で判定する
+    expect(isVisibleEnough(600, 3600, vh)).toBe(true);
+    expect(isVisibleEnough(700, 3700, vh)).toBe(false);
+    // 上にスクロールして、図の下のほうだけが見えている場合も同じ
+    expect(isVisibleEnough(-2800, 200, vh)).toBe(true);
+  });
+
+  it("高さ 0 の要素は、画面の中にあれば描き始める", () => {
+    expect(isVisibleEnough(0, 0, vh)).toBe(true);
+    expect(isVisibleEnough(400, 400, vh)).toBe(true);
   });
 });
 

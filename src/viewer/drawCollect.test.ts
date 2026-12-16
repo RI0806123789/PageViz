@@ -171,6 +171,59 @@ describe("SVG の図", () => {
     expect(units[0]!.steps).toEqual([{ el: line, kind: "draw", length: 120.2 }, { el: filled, kind: "sweep" }]);
   });
 
+  it("line は、fill を指定していなくても（計算値は黒）、線が引かれるように描く。fill のある polyline は現れる", () => {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    const line = document.createElementNS(SVG_NS, "line");
+    Object.defineProperty(line, "getTotalLength", { value: () => 90 });
+    const polyline = document.createElementNS(SVG_NS, "polyline");
+    Object.defineProperty(polyline, "getTotalLength", { value: () => 60 });
+    svg.append(line, polyline);
+    document.body.append(svg);
+    const { context, units } = createContext((el) =>
+      el.localName === "svg" ? PLAIN_SVG : style({ stroke: "rgb(0, 0, 0)", strokeWidth: "2px", fill: "rgb(0, 0, 0)" }),
+    );
+
+    collectChildren(document.body, context);
+
+    expect(units[0]!.steps).toEqual([{ el: line, kind: "draw", length: 90 }, { el: polyline, kind: "sweep" }]);
+  });
+
+  it("棒でない rect は、塗りのない枠線だけなら線が引かれるように描き、塗りのある箱は現れる", () => {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    const frame = rect(0, 0, 200, 100);
+    Object.defineProperty(frame, "getTotalLength", { value: () => 600 });
+    const box = rect(20, 20, 50, 30);
+    Object.defineProperty(box, "getTotalLength", { value: () => 160 });
+    svg.append(frame, box);
+    document.body.append(svg);
+    const { context, units } = createContext((el) =>
+      el.localName === "svg"
+        ? PLAIN_SVG
+        : el === frame
+        ? style({ stroke: "rgb(0, 0, 0)", strokeWidth: "1.5px", fill: "none" })
+        : style({ stroke: "rgb(0, 0, 0)", strokeWidth: "1.5px", fill: "rgb(250, 250, 250)" }),
+    );
+
+    collectChildren(document.body, context);
+
+    expect(units[0]!.steps).toEqual([{ el: frame, kind: "draw", length: 600 }, { el: box, kind: "sweep" }]);
+  });
+
+  it("棒になる rect は、塗りがなくても基線から伸びる", () => {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    const bars = [rect(0, 80, 20, 20), rect(30, 60, 20, 40), rect(60, 20, 20, 80)];
+    bars.forEach((bar) => Object.defineProperty(bar, "getTotalLength", { value: () => 100 }));
+    svg.append(...bars);
+    document.body.append(svg);
+    const { context, units } = createContext((el) =>
+      el.localName === "svg" ? PLAIN_SVG : style({ stroke: "rgb(0, 0, 0)", strokeWidth: "1px", fill: "none" }),
+    );
+
+    collectChildren(document.body, context);
+
+    expect(kinds(units[0])).toEqual(["grow-y", "grow-y", "grow-y"]);
+  });
+
   it("marker・defs の中の図形は、描かれないので対象にしない", () => {
     const svg = document.createElementNS(SVG_NS, "svg");
     const defs = document.createElementNS(SVG_NS, "defs");

@@ -6,7 +6,7 @@ import { DESKTOP_LAUNCH, findViewerFrame, hasOverlay, openSender, overlayGone, o
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { overlayElement } from "./helpers/shadow.mjs";
 import { runSuite } from "./helpers/suite.mjs";
-import { cursorTips, seekDrawStep } from "./helpers/drawing.mjs";
+import { cursorTips, scrollThroughDrawing, seekDrawStep } from "./helpers/drawing.mjs";
 
 const ORIGINAL = [255, 228, 181];
 const BLUE = [11, 61, 145];
@@ -160,6 +160,7 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     check("A: 生成物の <script> が、最後に実行される", ran.ran === "yes", JSON.stringify(ran));
     check("A: 文書が閉じられる（読み込みが完了する）", ran.ready === "complete", JSON.stringify(ran));
 
+    await scrollThroughDrawing(viewer); // 画面の外の図表は、画面に入るまで描かない
     await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 8000 }).catch(() => {});
     check("A: すべて描き終えたら、隠れた状態が残らない", !(await armed(viewer)));
     check("A: 追記した図表の描画後も、すべてのカーソルが取り除かれる", (await viewer.locator(".pv-cursor").count()) === 0);
@@ -276,6 +277,7 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     check("E: 「ここで打ち切られました」が、オーバーレイの通知として表示される（隠れていない）", notice.found && !notice.hidden && /ここで打ち切られました/.test(notice.text ?? ""), JSON.stringify(notice));
     check("E: 通知は、生成物の文書の中には、出ない", await viewer.evaluate(() => !document.querySelector(".viz-notice") && !(document.body?.textContent ?? "").includes("打ち切られました")));
     check("E: 文書が閉じられる", (await viewer.evaluate(() => document.readyState)) === "complete");
+    await scrollThroughDrawing(viewer); // 画面の外の図表は、画面に入るまで描かない
     await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 8000 }).catch(() => {});
     check("E: 描画の後に、隠れた状態が残らない", !(await armed(viewer)));
     check("E: 3 つ目の位置（緑）には、何も出ない", !near(await pixel(page, 640, 760), GREEN));

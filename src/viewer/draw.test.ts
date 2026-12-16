@@ -4,7 +4,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DRAW_TOTAL_MAX_MS, VIEWER_PLAY_WAIT_MS } from "../shared/constants";
 import { type Drawing, startDrawing } from "./draw";
-import { settleDeadlineMs } from "./drawPlan";
+import { SETTLE_MARGIN_MS, STEP_DURATIONS_MS } from "./drawPlan";
+
+// 要素の画面上の位置。jsdom は、配置をしない（すべて 0）ので、テストごとに差し替えられるようにする。
+const { rects, VIEWPORT_HEIGHT } = vi.hoisted(() => ({
+  rects: new Map<Element, { top: number; bottom: number }>(),
+  VIEWPORT_HEIGHT: 800,
+}));
+vi.mock("./natives", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./natives")>();
+  return {
+    ...original,
+    // jsdom は、配置をしないので、画面の高さを固定する。
+    clientHeightOf: (el: Element) => (el === document.documentElement ? VIEWPORT_HEIGHT : original.clientHeightOf(el)),
+    rectOf: (el: Element) => {
+      const rect = rects.get(el);
+      return rect ? ({ ...rect, height: rect.bottom - rect.top } as DOMRect) : original.rectOf(el);
+    },
+  };
+});
 
 class FakeObserver {
   static instances: FakeObserver[] = [];
@@ -49,6 +67,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("IntersectionObserver", FakeObserver);
   FakeObserver.instances = [];
+  rects.clear();
   doc.head.innerHTML = "";
   doc.documentElement.className = "";
 });
@@ -156,13 +175,13 @@ describe("startDrawing（一括）", () => {
     expect(hasDrawStyle()).toBe(false);
   });
 
-  it("合図の後に、アニメーションの終了が来なくても（タブが裏など）、期限の後に片付ける", () => {
+  it("合図の後に、アニメーションの終了が来なくても（タブが裏など）、単位ごとの保険のタイマーで完成形にする", () => {
     const [a] = setup("<p>一つ目</p>") as [Element];
     const drawing = startDrawing(doc)!;
     drawing.play();
     observer().enter(a);
 
-    vi.advanceTimersByTime(settleDeadlineMs() - 1);
+    vi.advanceTimersByTime(STEP_DURATIONS_MS.pop + SETTLE_MARGIN_MS - 1);
     expect(armed()).toBe(true);
     vi.advanceTimersByTime(1);
 
@@ -170,16 +189,55 @@ describe("startDrawing（一括）", () => {
     expect(pvClasses(a)).toEqual([]);
   });
 
-  it("描画の期限（DRAW_TOTAL_MAX_MS）を過ぎて画面に入った単位は、アニメーションせず、すぐ完成形にする", () => {
+  it("合図から時間がたった後に、スクロールして画面に入った単位も、即表示にせず描く", () => {
     const [a, b] = setup("<p>一つ目</p><p>二つ目</p>") as [Element, Element];
     const drawing = startDrawing(doc)!;
     drawing.play();
-
-    vi.advanceTimersByTime(DRAW_TOTAL_MAX_MS + 100);
     observer().enter(a);
+    finishAnimation(a);
 
-    expect(pvClasses(a)).toEqual([]); // pv-on を付けず、印も外れている
-    expect(pvClasses(b)).toEqual(["pv-pop"]); // まだ画面に入っていないものは、待っている
+    // 以前は、合図から DRAW_TOTAL_MAX_MS を過ぎると、全体の期限で片付けて、後から入った単位は即表示だった
+    vi.advanceTimersByTime(DRAW_TOTAL_MAX_MS * 3);
+    expect(armed()).toBe(true); // 画面の外の b は、まだ待っている
+    expect(pvClasses(b)).toEqual(["pv-pop"]);
+
+    observer().enter(b);
+    expect(pvClasses(b)).toEqual(["pv-pop", "pv-on"]);
+    finishAnimation(b);
+    expect(armed()).toBe(false);
+  });
+
+  it("画面に少しだけ入った単位は、十分に見えるまで描き始めず、スクロールで見えたら描く", () => {
+    const [a] = setup("<p>一つ目</p>") as [Element];
+    const drawing = startDrawing(doc)!;
+    drawing.play();
+
+    // 高さ 400 の図が、画面の下端から 20 px だけ見えている
+    rects.set(a, { top: VIEWPORT_HEIGHT - 20, bottom: VIEWPORT_HEIGHT + 380 });
+    observer().enter(a);
+    expect(pvClasses(a)).toEqual(["pv-pop"]);
+
+    // スクロールして、半分見えた
+    rects.set(a, { top: VIEWPORT_HEIGHT - 200, bottom: VIEWPORT_HEIGHT + 200 });
+    doc.dispatchEvent(new Event("scroll"));
+    expect(pvClasses(a)).toEqual(["pv-pop", "pv-on"]);
+    drawing.settle();
+  });
+
+  it("画面から出た単位は、スクロールしても描き始めない", () => {
+    const [a] = setup("<p>一つ目</p>") as [Element];
+    const drawing = startDrawing(doc)!;
+    drawing.play();
+    rects.set(a, { top: VIEWPORT_HEIGHT - 20, bottom: VIEWPORT_HEIGHT + 380 });
+    observer().enter(a);
+    // 観測から「画面の外に出た」と通知された後は、スクロールで確かめ直さない
+    (observer() as unknown as { callback: IntersectionObserverCallback }).callback(
+      [{ target: a, isIntersecting: false } as IntersectionObserverEntry],
+      observer() as unknown as IntersectionObserver,
+    );
+    rects.set(a, { top: 0, bottom: 400 });
+    doc.dispatchEvent(new Event("scroll"));
+    expect(pvClasses(a)).toEqual(["pv-pop"]);
     drawing.settle();
   });
 
@@ -301,6 +359,9 @@ describe("startDrawing（失敗しても完成形が見える）", () => {
     doc.body.innerHTML = "<p>一つ目</p>";
     const drawing = startDrawing(doc, { streaming: true })!;
     drawing.play();
+    const a = doc.body.querySelector("p")!;
+    observer().enter(a);
+    finishAnimation(a); // 描き終えた（finish で片付ける）
     vi.spyOn(window, "clearTimeout").mockImplementation(() => {
       throw new Error("失敗");
     });
@@ -408,7 +469,7 @@ describe("startDrawing（逐次）", () => {
     expect([...doc.body.querySelectorAll("p")].flatMap(pvClasses)).toEqual([]);
   });
 
-  it("finish 完了から DRAW_TOTAL_MAX_MS を過ぎて画面に入った単位は即表示にし、endTimer と途中切断で競合しない", () => {
+  it("finish から時間がたった後に、スクロールして画面に入った単位も、打ち切らずに描く", () => {
     const { drawing, append } = begin("<p>一つ目</p>");
     drawing.play();
     // 生成に 20 秒かかった後に第 2・第 3 の単位が届いて finish する
@@ -418,16 +479,17 @@ describe("startDrawing（逐次）", () => {
     drawing.finish();
 
     const [a, b, c] = doc.body.querySelectorAll("p") as unknown as [Element, Element, Element];
-    // finish 直後に画面に入った b は通常どおりアニメーションを始める
     observer().enter(a, b);
     expect(pvClasses(b)).toEqual(["pv-pop", "pv-on"]);
     finishAnimation(a);
     finishAnimation(b);
 
-    // finish から DRAW_TOTAL_MAX_MS を過ぎてスクロールインした c は、アニメーションせず即座に完成形になる
+    // finish から DRAW_TOTAL_MAX_MS を過ぎてスクロールインした c も、描く
     vi.advanceTimersByTime(DRAW_TOTAL_MAX_MS + 100);
+    expect(armed()).toBe(true);
     observer().enter(c);
-    expect(pvClasses(c)).toEqual([]);
+    expect(pvClasses(c)).toEqual(["pv-pop", "pv-on"]);
+    finishAnimation(c);
     expect(armed()).toBe(false);
   });
 });

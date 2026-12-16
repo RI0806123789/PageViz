@@ -39,6 +39,8 @@ export const STYLE = `
   to { clip-path: inset(-100vmax 0% -100vmax -100vmax); }
 }
 @keyframes pv-frame { from, to { opacity: 0; } }
+/* 印刷では隠さず、動かさない（画面の外で、まだ描き始めていない図表も、完成形で印刷する）。 */
+@media not print {
 /* 描画前: 隠す（クラスは、スクリプトが動いた後に付ける） */
 html.pv-armed .pv-pop:not(.pv-on),
 html.pv-armed .pv-sweep:not(.pv-on),
@@ -58,6 +60,7 @@ html.pv-armed tr.pv-sweep > :is(th, td) { border-color: transparent !important; 
 .pv-on.pv-draw { stroke-dasharray: var(--pv-len) !important; ${animation("draw")} }
 .pv-on.pv-grow-y { transform-box: fill-box; transform-origin: 50% 100%; ${animation("grow-y")} }
 .pv-on.pv-grow-x { transform-box: fill-box; transform-origin: 0 50%; ${animation("grow-x")} }
+}
 `;
 
 // 要素の classList・style は、直接読まず、natives.ts の、保持した関数で操作する。

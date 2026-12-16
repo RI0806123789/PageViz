@@ -10,6 +10,7 @@ import { createPixelReader, hexToRgb } from "./helpers/pixels.mjs";
 import { overlayElement } from "./helpers/shadow.mjs";
 import { DIST, runSuite } from "./helpers/suite.mjs";
 import { verifyKitReadability } from "./helpers/kitReadability.mjs";
+import { scrollThroughDrawing } from "./helpers/drawing.mjs";
 
 // スクリーンショットの出力先。runSuite の shots（PAGEVIZ_OUT_DIR を指定したときだけ残る。#23）。
 let OUT = "";
@@ -143,6 +144,7 @@ for (const scheme of ["light", "dark"]) {
     // なるため、描画の完了（viewer の pv-armed クラスが外れる）まで待ってから、描画された色を測る。
     await article.waitForTimeout(1600);
     const viewerFrame = findViewerFrame(article);
+    if (viewerFrame) await scrollThroughDrawing(viewerFrame); // 画面の外の図表は、画面に入るまで描かない
     await viewerFrame
       ?.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 15_000 })
       .catch(() => {});
@@ -181,7 +183,9 @@ for (const scheme of ["light", "dark"]) {
     // 裏のタブでは、アニメーションが進まない。前面に出して、塗り替え（1.4 秒）と描画の完了を待つ。
     await article.bringToFront();
     await article.waitForTimeout(1800);
-    await findViewerFrame(article)
+    const noticeViewer = findViewerFrame(article);
+    if (noticeViewer) await scrollThroughDrawing(noticeViewer);
+    await noticeViewer
       ?.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 15_000 })
       .catch(() => {});
     const notice = await overlayElement(article, "notice");

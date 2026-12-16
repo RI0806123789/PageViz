@@ -16,3 +16,20 @@ export const seekDrawStep = (viewer, selector, fraction) => viewer.evaluate(asyn
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   return true;
 }, { selector, fraction });
+
+// 画面の外の図表は、スクロールして画面に入るまで描き始めない（全体の期限で片付けない）。
+// 描画の完了（html.pv-armed が外れる）を待つ検査では、先に文書の終わりまで少しずつスクロールして、
+// すべての単位を描き始めさせ、元の位置に戻す。document の組み込みは使わない（覆い隠す検査の文書でも動くように）。
+export const scrollThroughDrawing = (viewer) => viewer.evaluate(async () => {
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 150));
+  const start = window.scrollY;
+  window.scrollTo(0, 0);
+  await wait();
+  for (let i = 0; i < 200; i++) {
+    const before = window.scrollY;
+    window.scrollBy(0, Math.max(100, window.innerHeight / 2));
+    await wait();
+    if (window.scrollY === before) break;
+  }
+  window.scrollTo(0, start);
+});
