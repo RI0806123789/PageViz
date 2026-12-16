@@ -168,6 +168,15 @@ export function isElement(value: unknown): value is Element {
   }
 }
 export const queryAllOf = (el: Element, selector: string): Element[] => Array.from(nativeQueryAll(el, selector));
+const nativeRect = uncurryThis(Element.prototype.getBoundingClientRect);
+/** 要素の、画面（ビューポート）上の位置と大きさ。 */
+export const rectOf = (el: Element): DOMRect => nativeRect(el);
+const getClientHeight = accessor(Element.prototype, "clientHeight");
+/**
+ * 要素の内側の高さ。文書のルート（html）なら、画面の高さ（スクロールバーを除く）。
+ * window.innerHeight は、生成物のスクリプトが代入で差し替えられるため（[Replaceable]）、こちらを使う。
+ */
+export const clientHeightOf = (el: Element): number => Number(getClientHeight(el)) || 0;
 export function scrollIntoViewOf(el: Element): void {
   nativeScrollIntoView(el);
 }

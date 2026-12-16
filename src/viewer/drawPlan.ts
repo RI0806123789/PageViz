@@ -21,14 +21,29 @@ export const MAX_DRAW_CURSORS = 4;
 // 文章など、カーソルを使わないブロックの開始間隔。
 export const BLOCK_GAP_MS = 80;
 /**
- * 期限を過ぎて始めた最後の単位も終わるまでの余裕。残りを片付ける保険のタイマー（settleDeadlineMs）で、
- * 最後の単位の要素が出終わるのを待つ分。
+ * 単位ごとの保険のタイマーの余裕。描き始めた単位の予定の終わりから、この時間を過ぎても
+ * アニメーションの終わり（animationend）が来なければ、その単位を完成形にする（タブが裏にあるなど）。
  */
 export const SETTLE_MARGIN_MS = 600;
 
-/** 描画の合図（または、逐次の表示の終わり）から、残りを片付けるまでの時間。 */
-export function settleDeadlineMs(): number {
-  return DRAW_TOTAL_MAX_MS + DRAW_UNIT_MAX_MS + SETTLE_MARGIN_MS;
+/**
+ * 画面に入った単位を描き始めるのに必要な、見えている高さの割合。
+ * 単位の高さのこの割合か、画面の高さのこの割合の、小さいほうが見えたら描き始める
+ * （画面より背の高い図は、画面の高さで判定する）。
+ */
+export const VISIBLE_RATIO = 0.25;
+
+/**
+ * 単位が、描き始めてよいほど画面に入っているか。
+ * @param top    単位の上端（画面の上端からの距離。getBoundingClientRect().top）
+ * @param bottom 単位の下端
+ * @param viewportHeight 画面の高さ（innerHeight）
+ */
+export function isVisibleEnough(top: number, bottom: number, viewportHeight: number): boolean {
+  if (bottom < 0 || top > viewportHeight) return false;
+  const visible = Math.min(bottom, viewportHeight) - Math.max(top, 0);
+  const needed = Math.min((bottom - top) * VISIBLE_RATIO, viewportHeight * VISIBLE_RATIO);
+  return visible >= needed;
 }
 
 /** 1 つの図表の要素を順につなぐ。上限を超える場合は各要素の所要時間を同じ比率で縮める。 */
@@ -45,22 +60,16 @@ export function planSteps(steps: readonly { kind: StepKind }[]): { delay: number
 }
 
 /**
- * 描画の期限（DRAW_TOTAL_MAX_MS）の数え方。
- *  - page: ページ全体を一度に書き込む場合。合図からの経過時間で数える（超えた分は、即表示）。
- *  - stream: 生成の途中から追記する場合。生成は長引きうるので、経過時間ではなく、描画の遅れ
- *            （次の単位が始められるまでの待ち）で数える。描画が追いつかないほど遅れたときだけ、即表示にする。
- */
-export type ScheduleMode = "page" | "stream";
-
-/**
  * 画面に入った単位（図・表・文章のブロック）の開始時刻を決める。
+ * 合図からの経過時間ではなく、描画の待ち（次の単位が始められるまでの待ち）で期限を数える。
+ * 合図から時間がたった後にスクロールして画面に入った単位や、生成が長引いた逐次の表示でも、
+ * 待ちが短ければ描く。描画が追いつかないほど待ちが長い（DRAW_TOTAL_MAX_MS 以上）ときだけ、null（即表示）。
  * @param now    描画の合図からの経過時間
  * @param availableAt 前の単位が終わる（次が始められる）時刻
  */
-export function scheduleUnit(now: number, availableAt: number, mode: ScheduleMode = "page"): number | null {
+export function scheduleUnit(now: number, availableAt: number): number | null {
   const start = Math.max(now, availableAt);
-  const overrun = mode === "stream" ? start - now : start;
-  return overrun >= DRAW_TOTAL_MAX_MS ? null : start;
+  return start - now >= DRAW_TOTAL_MAX_MS ? null : start;
 }
 
 export interface Box {

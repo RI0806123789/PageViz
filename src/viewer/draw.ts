@@ -12,9 +12,12 @@
 //
 // 守ること（失敗しても、必ず完成形が見える）:
 //  - 隠すのは、このスクリプトが動いた後に、クラスを付けて行う（CSS だけで最初から隠さない）。
-//  - 合図が来ない・途中で例外・タブが裏でアニメーションが進まない、のいずれでも、
-//    保険のタイマーが、隠した状態をすべて解いて完成形にする。
-//  - 描画は、全体で DRAW_TOTAL_MAX_MS を超えて新しく始めない。超えた分は即表示する。
+//  - 合図が来ない・途中で例外、のいずれでも、保険のタイマーが、隠した状態をすべて解いて完成形にする。
+//  - 描き始めた単位は、アニメーションの終わり（animationend）が来なくても（タブが裏にあるなど）、
+//    単位ごとの保険のタイマーで、予定の終わりの少し後に完成形にする。
+//  - 描画の待ち（前の単位が終わるまでの待ち）が DRAW_TOTAL_MAX_MS を超える単位は、即表示する。
+//  - 全体の期限は設けない。画面の外の単位は、いつスクロールして画面に入っても、その時点から描く
+//    （合図から時間がたった後でも、カーソルつきで描く）。
 //
 // 逐次の表示（streaming）では、文書が書きかけのまま、完結した単位ごとに追記される。そのたびに extend() で、
 // 追加された部分だけを対象に、描画前の状態を作る（すでに対象にした要素は、描画の後でも、やり直さない）。
@@ -22,11 +25,12 @@
 import { VIEWER_PLAY_WAIT_MS } from "../shared/constants";
 import { type CollectContext, type Step, collectChildren } from "./drawCollect";
 import { createDrawCursors } from "./drawCursors";
-import { BLOCK_GAP_MS, MAX_DRAW_CURSORS, planSteps, scheduleUnit, settleDeadlineMs } from "./drawPlan";
+import { BLOCK_GAP_MS, MAX_DRAW_CURSORS, SETTLE_MARGIN_MS, isVisibleEnough, planSteps, scheduleUnit } from "./drawPlan";
 import { STYLE, clearStep, markStep, startStep } from "./drawStyle";
 import {
   addClass,
   addListener,
+  clientHeightOf,
   createElementIn,
   localNameOf,
   docBody,
@@ -34,6 +38,7 @@ import {
   docRoot,
   hasClass,
   removeClasses,
+  rectOf,
   removeListener,
 } from "./natives";
 
@@ -84,13 +89,14 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
   let settled = false;
   let ended = !streaming; // これ以上、追記されない（一括の表示では、最初から true）
   let playStart = 0;
-  let endOrigin = 0; // 追記が終わった時点の playStart からの経過時間（endTimer と期限判定をそろえる）
   const cursorAvailableAt = Array<number>(MAX_DRAW_CURSORS).fill(0);
   let blockAvailableAt = 0;
   const cursors = createDrawCursors(doc, view, (el) => live.has(el));
   let observer: IntersectionObserver | null = null;
+  const nearby = new Set<Unit>(); // 画面に一部でも入っているが、まだ描き始めていない単位
+  let watchingScroll = false;
   let waitTimer: number | undefined;
-  let endTimer: number | undefined;
+  const unitTimers = new Set<number>(); // 描き始めた単位ごとの保険のタイマー
   let styleEl: HTMLStyleElement | null = null;
 
   // ---------- 対象の収集（描画前の状態を作る） ----------
@@ -134,8 +140,11 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
     live.clear();
     attempt(cursors.clear);
     attempt(() => view.clearTimeout(waitTimer));
-    attempt(() => view.clearTimeout(endTimer));
+    attempt(() => unitTimers.forEach((id) => view.clearTimeout(id)));
+    unitTimers.clear();
+    nearby.clear();
     attempt(() => observer?.disconnect());
+    attempt(() => removeListener(doc, "scroll", onViewportChange, true));
     attempt(() => removeListener(doc, "animationend", onAnimationEnd, true));
     attempt(() => removeListener(doc, "animationcancel", onAnimationEnd, true));
     attempt(() => styleEl?.remove());
@@ -184,56 +193,90 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
     const usesCursor = tag === "svg" || tag === "table";
     const slot = cursorAvailableAt.indexOf(Math.min(...cursorAvailableAt));
     const available = usesCursor ? (cursorAvailableAt[slot] ?? 0) : blockAvailableAt;
-    // 逐次の表示でも、追記が終わった（ended）後は endTimer が動き始めるため、
-    // 完了時点（endOrigin）からの経過時間で DRAW_TOTAL_MAX_MS を判定して endTimer による途中切断を防ぐ。
-    const start = scheduleUnit(now - endOrigin, available - endOrigin, ended ? "page" : "stream");
+    // 合図からの経過時間ではなく、描画の待ち（前の単位が終わるまで）で判定する。
+    // 合図から時間がたった後に、スクロールして画面に入った単位も、待ちが短ければ描く。
+    const start = scheduleUnit(now, available);
     if (start === null) {
-      // 期限を過ぎた分は、アニメーションせず、すぐ完成形にする。
+      // 待ちが長すぎる分は、アニメーションせず、すぐ完成形にする。
       unit.steps.forEach((step) => release(step.el));
       return;
     }
-    const startAt = start + endOrigin;
-    const wait = startAt - now;
+    const wait = start - now;
     const timings = planSteps(unit.steps);
-    let endAt = startAt;
+    let endAt = start;
     for (const [i, { delay, duration }] of timings.entries()) {
       startStep(unit.steps[i]!.el, wait + delay, duration);
-      endAt = startAt + delay + duration;
+      endAt = start + delay + duration;
     }
     if (usesCursor) {
       cursorAvailableAt[slot] = endAt;
       cursors.track(unit.steps);
     } else {
-      blockAvailableAt = startAt + BLOCK_GAP_MS;
+      blockAvailableAt = start + BLOCK_GAP_MS;
     }
+    // 保険: アニメーションの終わり（animationend）が来なくても、予定の終わりの少し後に、この単位を完成形にする。
+    const timer = view.setTimeout(
+      () =>
+        guarded(() => {
+          unitTimers.delete(timer);
+          unit.steps.forEach((step) => release(step.el));
+        }),
+      endAt - now + SETTLE_MARGIN_MS,
+    );
+    unitTimers.add(timer);
   }
 
-  // 期限を過ぎて始めた最後の単位も終わるまでの余裕を見て、残りを片付ける。
-  // 逐次の表示では、追記が終わってから数える（生成が長くても、その間に片付けてしまわない）。
-  function armEndTimer(): void {
-    view.clearTimeout(endTimer);
-    endTimer = view.setTimeout(settle, settleDeadlineMs());
+  // 画面に十分に入った単位から描く（1 px 入っただけで描き始めると、ほとんどが画面の外で終わるため）。
+  // 同時に入ったものは、文書の並び順で担当を決める。
+  function startVisible(): void {
+    if (nearby.size === 0) return;
+    const viewportHeight = clientHeightOf(root);
+    [...nearby]
+      .filter((unit) => {
+        // 画面の高さが測れない（0）ときは、観測が「入った」と言ったものを、そのまま描く（隠れたまま残さない）。
+        if (viewportHeight <= 0) return true;
+        const rect = rectOf(unit.root);
+        return isVisibleEnough(rect.top, rect.bottom, viewportHeight);
+      })
+      .sort((a, b) => a.index - b.index)
+      .forEach((unit) => {
+        nearby.delete(unit);
+        observer?.unobserve(unit.root);
+        startUnit(unit);
+      });
+  }
+
+  function onViewportChange(): void {
+    guarded(startVisible);
   }
 
   // 画面に入った単位から描く。画面の外の図を先に描き終えない（長い記事向け）。
+  // 画面に一部でも入った単位を観測で拾い、十分に見えたかは、観測のたびと、スクロールのたびに確かめる
+  // （画面より背の高い図は、見えている割合が大きくならないため、割合だけでは判定できない）。
   function observePending(): void {
     const batch = pending.splice(0);
     if (typeof view.IntersectionObserver !== "function") {
       batch.forEach(startUnit);
       return;
     }
-    observer ??= new view.IntersectionObserver((entries) =>
-      guarded(() => {
-        entries
-          .filter((entry) => entry.isIntersecting)
-          .map((entry) => unitOfRoot.get(entry.target))
-          .filter((unit): unit is Unit => unit !== undefined)
-          .sort((a, b) => a.index - b.index) // 同時に入ったものは、文書の並び順で担当を決める
-          .forEach((unit) => {
-            observer?.unobserve(unit.root);
-            startUnit(unit);
+    if (!watchingScroll) {
+      watchingScroll = true;
+      // 画面の大きさの変化は、観測の割合の段階（threshold）で拾う（window にリスナーを付けない。
+      // window の組み込みは、名前つきの要素で覆い隠せるため）。
+      addListener(doc, "scroll", onViewportChange, true);
+    }
+    observer ??= new view.IntersectionObserver(
+      (entries) =>
+        guarded(() => {
+          entries.forEach((entry) => {
+            const unit = unitOfRoot.get(entry.target);
+            if (unit === undefined) return;
+            if (entry.isIntersecting) nearby.add(unit);
+            else nearby.delete(unit);
           });
-      }),
+          startVisible();
+        }),
+      { threshold: [0, 0.25, 0.5, 0.75, 1] },
     );
     batch.forEach((unit) => observer?.observe(unit.root));
   }
@@ -245,10 +288,6 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
       played = true;
       view.clearTimeout(waitTimer);
       playStart = view.performance.now();
-      if (ended) {
-        endOrigin = 0;
-        armEndTimer();
-      }
       observePending();
     });
   }
@@ -265,10 +304,6 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
     guarded(() => {
       if (settled || ended) return;
       ended = true;
-      if (played) {
-        endOrigin = view.performance.now() - playStart;
-        armEndTimer();
-      }
       if (live.size === 0) settle();
     });
   }

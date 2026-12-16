@@ -291,6 +291,11 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
       });
     const before = await state();
     check("E: 最初の画面の図が描き終わっても、画面の外の図は描画前のまま", before.armed && before.hidden, JSON.stringify(before));
+    // 以前は、合図から約 13 秒の全体の期限で片付け、後からスクロールした図は、カーソルなしで即表示だった。
+    // その期限を過ぎても、画面の外の図は描画前のまま待ち、画面に入ってからカーソルつきで描く。
+    await page.waitForTimeout(14_000);
+    const later = await state();
+    check("E: 合図から 14 秒たっても、画面の外の図は描画前のまま（全体の期限で片付けない）", later.armed && later.hidden, JSON.stringify(later));
     await viewer.evaluate(() => window.scrollTo(0, 2300));
     const started = await viewer
       .waitForFunction(() => {
@@ -299,6 +304,9 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
       }, null, { timeout: 3000 })
       .then(() => true, () => false);
     check("E: 画面に入ったら、その図の描画が始まる", started);
+    await page.waitForTimeout(100);
+    const farTips = await cursorTips(viewer);
+    check("E: 後から画面に入った図も、カーソルつきで描く", farTips.length > 0, JSON.stringify(farTips));
     await finishDraw(viewer);
     await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 3000 }).catch(() => {});
     check("E: すべて描き終えたら、隠れた状態が残らない", !(await isArmed(viewer)));
