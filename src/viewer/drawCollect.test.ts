@@ -171,6 +171,23 @@ describe("SVG の図", () => {
     expect(units[0]!.steps).toEqual([{ el: line, kind: "draw", length: 120.2 }, { el: filled, kind: "sweep" }]);
   });
 
+  it("line は、fill を指定していなくても（計算値は黒）、線が引かれるように描く。fill のある polyline は現れる", () => {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    const line = document.createElementNS(SVG_NS, "line");
+    Object.defineProperty(line, "getTotalLength", { value: () => 90 });
+    const polyline = document.createElementNS(SVG_NS, "polyline");
+    Object.defineProperty(polyline, "getTotalLength", { value: () => 60 });
+    svg.append(line, polyline);
+    document.body.append(svg);
+    const { context, units } = createContext((el) =>
+      el.localName === "svg" ? PLAIN_SVG : style({ stroke: "rgb(0, 0, 0)", strokeWidth: "2px", fill: "rgb(0, 0, 0)" }),
+    );
+
+    collectChildren(document.body, context);
+
+    expect(units[0]!.steps).toEqual([{ el: line, kind: "draw", length: 90 }, { el: polyline, kind: "sweep" }]);
+  });
+
   it("marker・defs の中の図形は、描かれないので対象にしない", () => {
     const svg = document.createElementNS(SVG_NS, "svg");
     const defs = document.createElementNS(SVG_NS, "defs");

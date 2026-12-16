@@ -102,7 +102,9 @@ function svgSteps(svg: Element, ctx: CollectContext): Step[] {
       if (hasDash || hasOffset) return { el, kind: "sweep" };
     }
     const stroked = style.stroke !== "none" && parseFloat(style.strokeWidth) > 0;
-    if (stroked && style.fill === "none" && isGeometry(el) && hasInlineStyle(el)) {
+    // line は、塗りを持たない（fill を指定しなくても、計算値は黒になるが、塗られない）ので、塗りを見ない。
+    const unfilled = tag === "line" || style.fill === "none";
+    if (stroked && unfilled && isGeometry(el) && hasInlineStyle(el)) {
       try {
         const length = el.getTotalLength();
         if (Number.isFinite(length) && length > 0) {

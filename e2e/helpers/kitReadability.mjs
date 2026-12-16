@@ -2,6 +2,7 @@
 import path from "node:path";
 import { ARTIFACT_COLOR_ROLES, ARTIFACT_PALETTE, findViewerFrame, mockGemini, sendMessage } from "./shared.mjs";
 import { hexToRgb, near } from "./pixels.mjs";
+import { scrollThroughDrawing } from "./drawing.mjs";
 
 const TONES = ["neutral", ...ARTIFACT_COLOR_ROLES];
 const KINDS = ["outline", "grouped-outline", "filled", "bar"];
@@ -30,6 +31,7 @@ export async function verifyKitReadability({ context, sw, article, sender, tabId
   const viewer = findViewerFrame(article);
   if (!viewer) throw new Error("可読性を検査する viewer がありません");
   await article.bringToFront();
+  await scrollThroughDrawing(viewer); // 画面の外の図表は、画面に入るまで描かない
   await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 15_000 });
 
   // viewer を含むターゲットに設定する。同じプロセスの親と CDP を共有する場合は、その親のセッションを使う。

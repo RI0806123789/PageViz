@@ -19,6 +19,7 @@ import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { focusOverlayElement } from "./helpers/shadow.mjs";
 import { DESKTOP_LAUNCH, findViewerFrame, hasOverlay, mockGemini, openSender, overlayGone, seedStorage, sleep, tabIdOf } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
+import { scrollThroughDrawing } from "./helpers/drawing.mjs";
 
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title></head><body><main><h1>見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
 
@@ -239,6 +240,7 @@ ${["write", "close", "open", "body", "head", "documentElement", "baseURI", "addE
       // 描画が終わる（html.pv-armed が外れる）まで待つ。外れなければ、隠れたまま残っている。
       // 先に、最後の <section> まで届く（その後に、描画が始まる）のを待ってから、外れるのを待つ。
       await viewer.waitForFunction(() => !!document.getElementById("real3") && document.title === "script-ran", null, { timeout: 15000 }).catch(() => {});
+      await scrollThroughDrawing(viewer); // 画面の外の単位は、画面に入るまで描かない
       const settled = await viewer
         .waitForFunction(() => !Object.getOwnPropertyDescriptor(Element.prototype, "classList").get.call(Object.getOwnPropertyDescriptor(Document.prototype, "documentElement").get.call(document)).contains("pv-armed"), null, { timeout: 25000 })
         .then(() => true, () => false);
