@@ -474,4 +474,62 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     await overlayGone(page, 3000);
     await page.close();
   }
+
+  // ---------- H. 図形の種類ごとの描き方: 枠線だけの箱・塗りのある箱・線・折れ線・文字 ----------
+  {
+    // 枠（塗りなし）: (40,40)-(340,200) 太さ 8 / 箱（塗りあり・角丸）/ 線 / 折れ線（塗りなし）/ 文字
+    const KINDS_PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#fff}</style></head><body>
+      <svg width="800" height="300" viewBox="0 0 800 300">
+        <rect id="frame" x="40" y="40" width="300" height="160" fill="none" stroke="#0b3d91" stroke-width="8"/>
+        <rect id="box" x="400" y="40" width="120" height="60" rx="8" fill="#0b3d91"/>
+        <line id="ln" x1="40" y1="260" x2="740" y2="260" stroke="#0b3d91" stroke-width="8"/>
+        <polyline id="poly" points="560,220 620,140 700,200" fill="none" stroke="#0b3d91" stroke-width="8"/>
+        <text id="lbl" x="560" y="80" font-size="20" fill="#0b3d91">ラベル</text>
+      </svg></body></html>`;
+    await setResult(KINDS_PAGE);
+    const { page, tabId, errors } = await openArticle("no-preference");
+    const wipe = await holdWipe(page);
+    await send({ type: "START", tabId });
+    await wipe.pause();
+    await wipe.seek(REVEAL_MS);
+    const viewer = await viewerOf(page);
+    await holdDrawOnStart(viewer);
+    await wipe.resume();
+    await viewer.waitForFunction(() => document.querySelector(".pv-on") !== null, null, { timeout: 5000 }).catch(() => {});
+    const kinds = await viewer.evaluate(() =>
+      Object.fromEntries(["frame", "box", "ln", "poly", "lbl"].map((id) => {
+        const el = document.getElementById(id);
+        return [id, ["draw", "sweep", "grow-y", "grow-x"].find((kind) => el.classList.contains(`pv-${kind}`)) ?? null];
+      })));
+    check("H: 枠線だけの箱・線・折れ線は線を引くように描き、塗りのある箱と文字は現れる",
+      kinds.frame === "draw" && kinds.ln === "draw" && kinds.poly === "draw" && kinds.box === "sweep" && kinds.lbl === "sweep",
+      JSON.stringify(kinds));
+
+    // 枠を描く途中: カーソルの先端が枠の線の上にあり、描き始め（上辺の左）は見え、まだの左辺は見えない
+    await seekDrawStep(viewer, "#frame", 0.4);
+    const tips = await cursorTips(viewer);
+    const onFrame = ([x, y]) => {
+      const inX = x >= 36 && x <= 344, inY = y >= 36 && y <= 204;
+      return (inX && (Math.abs(y - 40) <= 4 || Math.abs(y - 200) <= 4)) || (inY && (Math.abs(x - 40) <= 4 || Math.abs(x - 340) <= 4));
+    };
+    check("H: 枠線だけの箱を描くとき、カーソルの先端が枠の線の上にある", tips.length === 1 && onFrame(tips[0]), JSON.stringify(tips));
+    const frameStart = await pixel(page, 100, 40);
+    const frameLeft = await pixel(page, 40, 150);
+    check("H: 枠の描画の途中: 描き始めの上辺は見え、まだ描いていない左辺は見えない",
+      near(frameStart, BLUE) && near(frameLeft, WHITE), `上辺=${frameStart} 左辺=${frameLeft}`);
+
+    await finishDraw(viewer);
+    await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(150);
+    const leftovers = await viewer.evaluate(() => document.querySelectorAll('[class*="pv-"]').length);
+    check("H: 描画の後: 隠れた状態・描画用のクラス・カーソルが残らない",
+      !(await isArmed(viewer)) && leftovers === 0 && (await viewer.locator(".pv-cursor").count()) === 0, `残り: ${leftovers}`);
+    const done = [await pixel(page, 40, 150), await pixel(page, 460, 70), await pixel(page, 400, 260)];
+    check("H: 描画の後: 枠・箱・線の完成形が見える", done.every((p) => near(p, BLUE)), JSON.stringify(done));
+    check("H: 例外が出ない", errors.length === 0, errors.join(" / "));
+
+    await send({ type: "RESTORE", tabId });
+    await overlayGone(page, 3000);
+    await page.close();
+  }
 });
