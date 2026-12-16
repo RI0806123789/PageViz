@@ -117,10 +117,21 @@ export function createDrawCursors(doc: Document, view: Window, isLive: (el: Elem
     }
   }
 
+  // 1 本のカーソルの更新が失敗しても、そのカーソルだけを外す（ほかの図表のカーソルを、まとめて消さない）。
+  function updateSafely(cursor: Cursor): void {
+    try {
+      update(cursor);
+    } catch {
+      cursor.shape.remove();
+      cursor.outline?.remove();
+      cursors.delete(cursor);
+    }
+  }
+
   function tick(): void {
     frame = null;
     try {
-      cursors.forEach(update);
+      [...cursors].forEach(updateSafely);
       if (cursors.size > 0) frame = view.requestAnimationFrame(tick);
       else clear();
     } catch {
