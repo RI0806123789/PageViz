@@ -1,8 +1,8 @@
 // 図表の描画アニメーション（viewer の中で動く）。
 // 生成された HTML の見た目はそのままに、図・グラフ・表・文章のブロックを「描画前の状態」にして待ち、
 // 合図（VIEWER_PLAY）が来たら、画面に入ったものから順に出していく。
-//   線・矢印 = 引かれる / 箱・文字・表の行 = 現れる / 棒 = 基線から伸びる
-// 動きの定義（CSS）はこちらで固定し、モデルには書かせない。JS・外部ライブラリ・ネットワークは使わない。
+//   線・矢印 = 引かれる / 箱・文字・表の行 = 左から現れる / 棒 = 基線から伸びる
+// 動きは viewer が決める。図と表には、描画の先端を追うカーソルを重ねる。
 //
 // 役割の分担:
 //  - drawCollect.ts … 文書を走査して、描画の単位と、その中で順に出す要素を見つける（DOM を読むだけ）
@@ -21,12 +21,14 @@
 // 終わり（finish）までは、描画が済んでも、片付けない（後から単位が届くため）。
 import { VIEWER_PLAY_WAIT_MS } from "../shared/constants";
 import { type CollectContext, type Step, collectChildren } from "./drawCollect";
-import { scheduleUnit, settleDeadlineMs } from "./drawPlan";
+import { createDrawCursors } from "./drawCursors";
+import { BLOCK_GAP_MS, MAX_DRAW_CURSORS, planSteps, scheduleUnit, settleDeadlineMs } from "./drawPlan";
 import { STYLE, clearStep, markStep, startStep } from "./drawStyle";
 import {
   addClass,
   addListener,
   createElementIn,
+  localNameOf,
   docBody,
   docHead,
   docRoot,
@@ -83,7 +85,9 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
   let ended = !streaming; // これ以上、追記されない（一括の表示では、最初から true）
   let playStart = 0;
   let endOrigin = 0; // 追記が終わった時点の playStart からの経過時間（endTimer と期限判定をそろえる）
-  let cursor = 0;
+  const cursorAvailableAt = Array<number>(MAX_DRAW_CURSORS).fill(0);
+  let blockAvailableAt = 0;
+  const cursors = createDrawCursors(doc, view, (el) => live.has(el));
   let observer: IntersectionObserver | null = null;
   let waitTimer: number | undefined;
   let endTimer: number | undefined;
@@ -103,8 +107,8 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
       unitOfRoot.set(unitRoot, unit);
       stepCount += steps.length;
       steps.forEach((step) => {
-        markStep(step.el, step.kind);
         live.add(step.el);
+        markStep(step);
       });
       pending.push(unit);
     },
@@ -128,6 +132,7 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
     attempt(() => removeClasses(root, ["pv-armed"]));
     attempt(() => live.forEach(clearStep));
     live.clear();
+    attempt(cursors.clear);
     attempt(() => view.clearTimeout(waitTimer));
     attempt(() => view.clearTimeout(endTimer));
     attempt(() => observer?.disconnect());
@@ -175,20 +180,32 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
 
   function startUnit(unit: Unit): void {
     const now = view.performance.now() - playStart;
+    const tag = localNameOf(unit.root);
+    const usesCursor = tag === "svg" || tag === "table";
+    const slot = cursorAvailableAt.indexOf(Math.min(...cursorAvailableAt));
+    const available = usesCursor ? (cursorAvailableAt[slot] ?? 0) : blockAvailableAt;
     // 逐次の表示でも、追記が終わった（ended）後は endTimer が動き始めるため、
     // 完了時点（endOrigin）からの経過時間で DRAW_TOTAL_MAX_MS を判定して endTimer による途中切断を防ぐ。
-    const schedule = ended
-      ? scheduleUnit(unit.steps.length, now - endOrigin, cursor - endOrigin, "page")
-      : scheduleUnit(unit.steps.length, now, cursor, "stream");
-    if (schedule.start === null) {
+    const start = scheduleUnit(now - endOrigin, available - endOrigin, ended ? "page" : "stream");
+    if (start === null) {
       // 期限を過ぎた分は、アニメーションせず、すぐ完成形にする。
       unit.steps.forEach((step) => release(step.el));
       return;
     }
-    const start = ended ? schedule.start + endOrigin : schedule.start;
-    cursor = ended ? schedule.next + endOrigin : schedule.next;
-    const wait = Math.max(0, start - now);
-    unit.steps.forEach((step, i) => startStep(step.el, Math.round(wait + i * schedule.gap)));
+    const startAt = start + endOrigin;
+    const wait = startAt - now;
+    const timings = planSteps(unit.steps);
+    let endAt = startAt;
+    for (const [i, { delay, duration }] of timings.entries()) {
+      startStep(unit.steps[i]!.el, wait + delay, duration);
+      endAt = startAt + delay + duration;
+    }
+    if (usesCursor) {
+      cursorAvailableAt[slot] = endAt;
+      cursors.track(unit.steps);
+    } else {
+      blockAvailableAt = startAt + BLOCK_GAP_MS;
+    }
   }
 
   // 期限を過ぎて始めた最後の単位も終わるまでの余裕を見て、残りを片付ける。
@@ -211,7 +228,7 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
           .filter((entry) => entry.isIntersecting)
           .map((entry) => unitOfRoot.get(entry.target))
           .filter((unit): unit is Unit => unit !== undefined)
-          .sort((a, b) => a.index - b.index) // 同時に入ったものは、文書の並び順に描く
+          .sort((a, b) => a.index - b.index) // 同時に入ったものは、文書の並び順で担当を決める
           .forEach((unit) => {
             observer?.unobserve(unit.root);
             startUnit(unit);
