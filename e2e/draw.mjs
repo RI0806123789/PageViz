@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { DESKTOP_LAUNCH, REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, findViewerFrame, openSender, overlayGone, seedStorage, serveHtml, tabIdOf, tallArticle } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { runSuite } from "./helpers/suite.mjs";
+import { cursorTips, seekDrawStep } from "./helpers/drawing.mjs";
 
 const ORIGINAL = [255, 228, 181];
 const WHITE = [255, 255, 255];
@@ -20,15 +21,15 @@ const ARTICLE = tallArticle();
 //   線: (100,50)→(700,50) 太さ 12 / 棒: 幅 100・下端 300 の 3 本 / 文字 / 表
 const FIGURE = `<svg width="800" height="400" viewBox="0 0 800 400">
   <defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0b3d91"/></marker></defs>
-  <path d="M 100 50 L 700 50" stroke="#0b3d91" stroke-width="12" fill="none" marker-end="url(#a)"/>
+  <path id="arrow" d="M 100 50 L 700 50" stroke="#0b3d91" stroke-width="12" fill="none" marker-end="url(#a)"/>
   <rect x="100" y="150" width="100" height="150" fill="#0b3d91"/>
-  <rect x="250" y="100" width="100" height="200" fill="#0b3d91"/>
+  <g transform="rotate(20 300 300)"><rect id="rotated-bar" x="250" y="100" width="100" height="200" fill="#0b3d91"/></g>
   <rect x="400" y="200" width="100" height="100" fill="#0b3d91"/>
   <text x="100" y="340" font-size="20" fill="#0b3d91">ラベル</text>
 </svg>`;
 const figurePage = (extra = "") =>
   `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#fff;color:#0b3d91}
-  table{border-collapse:collapse}td{padding:4px 12px}</style></head><body>${FIGURE}
+  table{border-collapse:collapse}td{padding:4px 12px;border-bottom:4px solid #0b3d91}</style></head><body>${FIGURE}
   <table><tr><td>a</td><td>1</td></tr><tr><td>b</td><td>2</td></tr><tr><td>c</td><td>3</td></tr></table>
   <div style="position:absolute;left:600px;top:450px;width:300px;padding:20px;background:#f5f5f5"><p style="margin:0;height:40px">カード</p></div>${extra}</body></html>`;
 // 画面の外（下）にもう 1 つ図がある長い記事
@@ -98,17 +99,6 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     };
   };
 
-  // viewer の描画アニメーションを止め、種類ごとに途中（時間の 40%）へ動かす。
-  const holdDrawAt40 = (viewer) =>
-    viewer.evaluate(() => {
-      const all = document.getAnimations();
-      all.forEach((a) => a.pause());
-      all.forEach((a) => {
-        const t = a.effect.getComputedTiming();
-        a.currentTime = Number(t.delay) + Number(t.duration) * 0.4;
-      });
-      return all.map((a) => a.animationName);
-    });
   // 描画アニメーションが始まった瞬間に、すべて止める（animationstart は、始まった直後の更新で届く）。
   // これがないと、塗り替えを再開して（VIEWER_PLAY が届いて）から、別プロセスの viewer を調べるまでの間に、
   // 700ms の pv-draw（遅延 0）だけが先に終わり、全スイート実行時の負荷で、A が間欠的に失敗した（#50 の真因）。
@@ -134,16 +124,18 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     check("A: viewer フレームが存在する", !!viewer);
 
     // 塗り替えの途中: 上は白いキャンバス、下は元のページ。図の要素はまだ見えない。
-    await wipe.seek(REVEAL_MS * 0.5);
+    await wipe.seek(REVEAL_MS * 0.35);
+    const wipeTop = await pixel(page, 1000, 100);
+    const wipeBottom = await pixel(page, 1000, 760);
     check("A: 塗り替えの途中: 上は白いキャンバス、下は元のページ",
-      near(await pixel(page, 1000, 100), WHITE) && near(await pixel(page, 1000, 700), ORIGINAL),
-      `上=${await pixel(page, 1000, 100)} 下=${await pixel(page, 1000, 700)}`);
+      near(wipeTop, WHITE) && near(wipeBottom, ORIGINAL), `上=${wipeTop} 下=${wipeBottom}`);
 
     // 塗り替えの直後（合図の前）: 全面が白いキャンバスで、図表は描画前の状態。
     await wipe.seek(REVEAL_MS);
     check("A: 塗り替えの直後: 図表が描画前の状態（viewer が待機している）", await isArmed(viewer));
-    const rowsHidden = await viewer.evaluate(() => document.querySelectorAll("tr.pv-pop").length);
+    const rowsHidden = await viewer.evaluate(() => document.querySelectorAll("tr.pv-sweep").length);
     check("A: 表の行が、描画前の状態になっている", rowsHidden === 3, `行: ${rowsHidden}`);
+    check("A: 塗り替えが終わるまでカーソルは出ない", (await cursorTips(viewer)).length === 0);
     const early = [await pixel(page, 150, 50), await pixel(page, 150, 250), await pixel(page, 450, 250)];
     check("A: 塗り替えの直後: 線・棒はまだ見えず、全面が白いキャンバス", early.every((p) => near(p, WHITE)), JSON.stringify(early));
     const card = await pixel(page, 930, 520); // 背景つきの入れ物（カード）の、文字のない所
@@ -154,31 +146,69 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     await holdDrawOnStart(viewer);
     await wipe.resume();
     await viewer.waitForFunction(() => document.querySelector(".pv-on") !== null, null, { timeout: 5000 }).catch(() => {});
-    const names = await holdDrawAt40(viewer);
-    check("A: 合図の後、線・棒・文字・表の行の描画が始まる",
-      ["pv-draw", "pv-grow-y", "pv-pop"].every((n) => names.includes(n)), JSON.stringify(names));
-    await page.waitForTimeout(200);
+    await seekDrawStep(viewer, "#arrow", 0.4);
+    const tips = await cursorTips(viewer);
+    check("A: 図と表に 1 本ずつカーソルがあり、矢印を引く先端の座標と一致する",
+      tips.length === 2 && tips.some(([x, y]) => Math.abs(x - 340) < 2 && Math.abs(y - 50) < 2), JSON.stringify(tips));
+    const sequence = await viewer.evaluate(() => {
+      const timings = (selector) => [...document.querySelectorAll(selector)].map((el) => {
+        const { delay, duration } = el.getAnimations()[0]?.effect.getComputedTiming() ?? {};
+        return { delay, end: delay + duration };
+      });
+      const follows = (steps) => steps.slice(1).every(({ delay }, i) => Math.abs(delay - steps[i].end) < 0.1);
+      return {
+        shapes: follows(timings("#arrow, svg rect, svg text")),
+        table: follows(timings("table, tr")),
+        hidden: getComputedStyle(document.querySelector("table")).opacity === "0",
+      };
+    });
+    check("A: 図の要素は一つずつ、表は外枠から行へ順に描く", sequence.shapes && sequence.table && sequence.hidden, JSON.stringify(sequence));
+    const frameTip = await viewer.locator(".pv-table-outline").evaluateAll(([outline]) => {
+      if (!outline) return null;
+      const progress = 1 - Number(outline.getAttribute("stroke-dashoffset"));
+      const point = outline.getPointAtLength(outline.getTotalLength() * progress);
+      return progress > 0 && progress < 1 ? [point.x, point.y] : null;
+    });
+    check("A: 表を描くカーソルの先端が外枠の描画位置と一致する",
+      frameTip !== null && tips.some(([x, y]) => Math.hypot(x - frameTip[0], y - frameTip[1]) < 2), JSON.stringify(frameTip));
 
     // 描画の途中（時間の 40%）: 線は途中まで、棒は下から途中まで。
     const lineLeft = await pixel(page, 150, 50);
     const lineRight = await pixel(page, 680, 50);
     check("A: 描画の途中: 線が途中まで引かれている（左は引かれ、右端はまだ）",
       near(lineLeft, BLUE) && near(lineRight, WHITE), `左=${lineLeft} 右端=${lineRight}`);
+    await seekDrawStep(viewer, "svg rect", 0.4);
     const barBottom = await pixel(page, 150, 290);
     const barTop = await pixel(page, 150, 160);
     check("A: 描画の途中: 棒が基線（下）から途中まで伸びている", near(barBottom, BLUE) && near(barTop, WHITE),
       `下=${barBottom} 上=${barTop}`);
+    const firstRow = viewer.locator("tr").first();
+    const row = await firstRow.boundingBox();
+    const rowProgress = await firstRow.evaluate((el) => el.getAnimations()[0]?.effect.getComputedTiming().progress);
+    const nextRow = await viewer.locator("tr").nth(1).boundingBox();
+    const nextBorderY = Math.round(nextRow.y + nextRow.height) - 1;
+    check("A: まだ描いていない行の罫線が先に現れない", !near(await pixel(page, 1000, nextBorderY), BLUE));
+    const rowTips = await cursorTips(viewer);
+    check("A: 外枠が描けたあと、カーソルの先端が描画途中の行に重なる", row !== null && rowProgress > 0 && rowProgress < 1 &&
+      rowTips.some(([x, y]) => Math.hypot(x - row.x - row.width * rowProgress, y - row.y - row.height / 2) < 2), JSON.stringify(rowTips));
     await page.screenshot({ path: path.join(shots, "draw-mid.png") });
+    await seekDrawStep(viewer, "#rotated-bar", 0.4);
+    const rotatedTips = await cursorTips(viewer);
+    const angle = 20 * Math.PI / 180;
+    check("A: 回転した棒でも、カーソルの先端が伸びる端の中央に重なる", rotatedTips.some(([x, y]) =>
+      Math.hypot(x - (300 + 80 * Math.sin(angle)), y - (300 - 80 * Math.cos(angle))) < 2), JSON.stringify(rotatedTips));
 
     // 完成形
     await finishDraw(viewer);
     await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(150);
     check("A: 描画の後: 隠れた状態が残らない", !(await isArmed(viewer)));
+    check("A: 描画の後: すべてのカーソルが取り除かれる", (await viewer.locator(".pv-cursor").count()) === 0);
     const leftovers = await viewer.evaluate(() => document.querySelectorAll('[class*="pv-"]').length);
     check("A: 描画の後: 付けたクラスが残らない（作者の指定どおりの見た目に戻る）", leftovers === 0, `残り: ${leftovers}`);
     const done = [await pixel(page, 680, 50), await pixel(page, 150, 160), await pixel(page, 450, 250)];
     check("A: 描画の後: 完成形（線の右端・棒の上端・棒）が見える", done.every((p) => near(p, BLUE)), JSON.stringify(done));
+    check("A: 描画の後: 表の罫線が元の色で表示される", near(await pixel(page, 1000, nextBorderY), BLUE));
     const cardDone = await pixel(page, 930, 520);
     check("A: 描画の後: カードの背景が、作者の指定どおり（#f5f5f5）に見える", near(cardDone, [245, 245, 245], 3), `カード=${cardDone}`);
     check("A: 例外が出ない", errors.length === 0, errors.join(" / "));
@@ -213,6 +243,7 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     await page.waitForTimeout(400);
     const viewer = await viewerOf(page);
     check("C: 視覚効果を減らす設定: 隠れた状態を作らない", !!viewer && !(await isArmed(viewer)));
+    check("C: 視覚効果を減らす設定: カーソルを作らない", !!viewer && (await viewer.locator(".pv-cursor").count()) === 0);
     const done = [await pixel(page, 680, 50), await pixel(page, 150, 250), await pixel(page, 450, 250)];
     check("C: 視覚効果を減らす設定: 完成形をすぐ表示する", done.every((p) => near(p, BLUE)), JSON.stringify(done));
     await send({ type: "RESTORE", tabId });
@@ -398,13 +429,13 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
       const all = document.getAnimations();
       all.forEach((a) => {
         a.pause();
-        a.currentTime = 50; // 3 番目の要素（delayed-dash、delay 240ms）はまだ遅延待ち中
+        a.currentTime = 50; // 3 番目の要素（delayed-dash）はまだ遅延待ち中
       });
       const arc = document.getElementById("arc");
-      return { pop: arc.classList.contains("pv-pop"), draw: arc.classList.contains("pv-draw") };
+      return { sweep: arc.classList.contains("pv-sweep"), draw: arc.classList.contains("pv-draw") };
     });
     await page.waitForTimeout(150);
-    check("G: ドーナツグラフの部分円弧は pv-draw ではなく pv-pop になる", arcKind.pop && !arcKind.draw, JSON.stringify(arcKind));
+    check("G: ドーナツグラフの部分円弧は左から現れる", arcKind.sweep && !arcKind.draw, JSON.stringify(arcKind));
     check("G: 開始遅延待ち中のインライン破線はフライング表示されない",
       near(await pixel(page, 60, 200), WHITE, 3), `破線=${await pixel(page, 60, 200)}`);
 

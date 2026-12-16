@@ -71,8 +71,12 @@ export function docClose(doc: Document): void {
 }
 
 const nativeCreateElement = uncurryThis(Document.prototype.createElement as (this: Document, tag: string) => HTMLElement);
+const nativeCreateSvgElement = uncurryThis(Document.prototype.createElementNS as (
+  this: Document, namespace: "http://www.w3.org/2000/svg", tag: string,
+) => SVGElement);
 const nativeGetElementById = uncurryThis(Document.prototype.getElementById);
 export const createElementIn = (doc: Document, tag: string): HTMLElement => nativeCreateElement(doc, tag);
+export const createSvgElementIn = (doc: Document, tag: string): SVGElement => nativeCreateSvgElement(doc, "http://www.w3.org/2000/svg", tag);
 export const elementByIdIn = (doc: Document, id: string): HTMLElement | null => nativeGetElementById(doc, id);
 
 export function addListener(target: EventTarget, type: string, listener: EventListener, capture = false): void {
