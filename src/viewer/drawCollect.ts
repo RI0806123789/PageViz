@@ -1,10 +1,10 @@
 // 図表の描画アニメーションの「対象の収集」。生成された文書を走査し、描画の単位（図・表・文章のブロック）と、
-// その中で順に出す要素（Step）を見つける。DOM を読むだけで、クラスの付与などの変更はしない（--pv-len を除く）。
+// その中で順に出す要素（Step）を見つける。DOM の変更はしない。
 // クラスの付与・観測・タイマーは draw.ts が行う。
 //
 // 単位:
 //  - SVG の図: 描画される図形・文字（rect は棒かどうかを drawPlan.findBars で判定）
-//  - 表: 行（と caption）
+//  - 表: 外枠、caption、行
 //  - 画像などのメディア: それ自身
 //  - 文章のブロック: 子に別の単位になるもの（ブロック・図・表・画像）を持たない要素。背景・罫線のある入れ物は、先に現れる
 import { type BarDirection, type Box, type StepKind, findBars } from "./drawPlan";
@@ -16,14 +16,12 @@ import {
   nextElementOf,
   parentElementOf,
   queryAllOf,
-  setStyleProperty,
   textOf,
 } from "./natives";
 
-export interface Step {
-  el: Element;
-  kind: StepKind;
-}
+export type Step =
+  | { el: SVGGeometryElement; kind: "draw"; length: number }
+  | { el: Element; kind: Exclude<StepKind, "draw"> };
 
 export interface CollectContext {
   /** 要素の計算済みスタイル（view.getComputedStyle） */
@@ -86,11 +84,11 @@ function svgSteps(svg: Element, ctx: CollectContext): Step[] {
     const tag = localNameOf(el);
     if (tag === "rect") {
       const direction = bars.get(el);
-      return { el, kind: direction === "up" ? "grow-y" : direction === "right" ? "grow-x" : "pop" };
+      return { el, kind: direction === "up" ? "grow-y" : direction === "right" ? "grow-x" : "sweep" };
     }
-    if (tag === "text" || tag === "image" || tag === "use" || tag === "foreignobject") return { el, kind: "pop" };
+    if (tag === "text" || tag === "image" || tag === "use" || tag === "foreignobject") return { el, kind: "sweep" };
     // pathLength 属性を持つ図形は、getTotalLength() と長さの単位系が異なる（ドーナツグラフ等）ため、現れるだけにする。
-    if (attributeOf(el, "pathLength") !== null) return { el, kind: "pop" };
+    if (attributeOf(el, "pathLength") !== null) return { el, kind: "sweep" };
 
     // 線だけで描かれた図形（塗りなし）は、線が引かれるように見せる。塗りのあるものは、現れる。
     const style = ctx.computed(el);
@@ -101,21 +99,20 @@ function svgSteps(svg: Element, ctx: CollectContext): Step[] {
       const hasDash = (dash !== "" && dash !== "none") || attributeOf(el, "stroke-dasharray") !== null;
       const hasOffset =
         (parseFloat(style.strokeDashoffset) || 0) !== 0 || attributeOf(el, "stroke-dashoffset") !== null;
-      if (hasDash || hasOffset) return { el, kind: "pop" };
+      if (hasDash || hasOffset) return { el, kind: "sweep" };
     }
     const stroked = style.stroke !== "none" && parseFloat(style.strokeWidth) > 0;
     if (stroked && style.fill === "none" && isGeometry(el) && hasInlineStyle(el)) {
       try {
         const length = el.getTotalLength();
         if (Number.isFinite(length) && length > 0) {
-          setStyleProperty(el, "--pv-len", String(Math.ceil(length) + 1));
-          return { el, kind: "draw" };
+          return { el, kind: "draw", length };
         }
       } catch {
         // 長さを測れない図形は、現れるだけにする。
       }
     }
-    return { el, kind: "pop" };
+    return { el, kind: "sweep" };
   });
 }
 
@@ -163,7 +160,7 @@ export function collect(el: Element, ctx: CollectContext): void {
     if (svgStyle.display === "none") return;
     // 背景・枠線のある図は、未開始時に面が露出しないよう、図自身も先頭に入れる（表と同じ）。
     const steps = svgSteps(el, ctx);
-    ctx.addUnit(el, hasBox(svgStyle) ? [{ el, kind: "pop" as const }, ...steps] : steps);
+    ctx.addUnit(el, hasBox(svgStyle) ? [{ el, kind: "sweep" }, ...steps] : steps);
     return;
   }
   if (tag === "table") {
@@ -172,12 +169,7 @@ export function collect(el: Element, ctx: CollectContext): void {
     if (tableStyle.display === "none") return;
     const table = el as HTMLTableElement;
     const rows: Element[] = [...(table.caption ? [table.caption] : []), ...Array.from(table.rows)];
-    // 背景・枠線のある表（部品集の table { background: var(--surface) } を含む）は、未開始時に面が露出しないよう表自身も先頭に入れる。
-    const steps: Step[] = [
-      ...(hasBox(tableStyle) ? [{ el, kind: "pop" as const }] : []),
-      ...rows.map((row): Step => ({ el: row, kind: "pop" })),
-    ];
-    ctx.addUnit(el, steps);
+    ctx.addUnit(el, [{ el, kind: "frame" }, ...rows.map((row): Step => ({ el: row, kind: "sweep" }))]);
     return;
   }
   if (MEDIA_TAGS.has(tag)) {
