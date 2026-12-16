@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { DESKTOP_LAUNCH, REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, findViewerFrame, openSender, overlayGone, seedStorage, serveHtml, tabIdOf, tallArticle } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { runSuite } from "./helpers/suite.mjs";
-import { cursorTips, seekDrawStep } from "./helpers/drawing.mjs";
+import { cursorTips, scrollThroughDrawing, seekDrawStep } from "./helpers/drawing.mjs";
 
 const ORIGINAL = [255, 228, 181];
 const WHITE = [255, 255, 255];
@@ -528,6 +528,51 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     check("H: 描画の後: 枠・箱・線の完成形が見える", done.every((p) => near(p, BLUE)), JSON.stringify(done));
     check("H: 例外が出ない", errors.length === 0, errors.join(" / "));
 
+    await send({ type: "RESTORE", tabId });
+    await overlayGone(page, 3000);
+    await page.close();
+  }
+
+  // ---------- I. 画面より高い図: 少しだけ見えている間は待ち、画面の 1/4 が見えたら描き始める ----------
+  {
+    // 画面の高さ 800 px。図（高さ 2000 px）の上端を y=740 に置くと、最初に見えるのは 60 px（画面の 1/4 = 200 px 未満）。
+    // 図の高さの 1/4（500 px）ではなく、画面の 1/4 が見えた時点で描き始める（画面より高い図が、いつまでも描かれないことはない）。
+    const TALL_PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#fff}</style></head><body>
+      <div style="height:740px"></div>
+      <svg id="tall" width="800" height="2000" viewBox="0 0 800 2000">
+        <line id="t1" x1="100" y1="30" x2="700" y2="30" stroke="#0b3d91" stroke-width="8"/>
+        <rect x="100" y="1700" width="100" height="200" fill="#0b3d91"/>
+        <rect x="250" y="1600" width="100" height="300" fill="#0b3d91"/>
+      </svg><div style="height:400px"></div></body></html>`;
+    await setResult(TALL_PAGE);
+    const { page, tabId, errors } = await openArticle("no-preference");
+    const wipe = await holdWipe(page);
+    await send({ type: "START", tabId });
+    await wipe.pause();
+    await wipe.seek(REVEAL_MS);
+    const viewer = await viewerOf(page);
+    await wipe.resume();
+    await page.waitForTimeout(800);
+    const state = () => viewer.evaluate(() => {
+      const line = document.getElementById("t1");
+      return { armed: document.documentElement.classList.contains("pv-armed"), marked: line.classList.contains("pv-draw"), started: line.classList.contains("pv-on") };
+    });
+    const peek = await state();
+    check("I: 画面より高い図が 60 px だけ見えている間は、描き始めない（描画前のまま）",
+      peek.armed && peek.marked && !peek.started, JSON.stringify(peek));
+    await viewer.evaluate(() => window.scrollTo(0, 220)); // 見えるのは 280 px（画面の 1/4 以上、図の 1/4 未満）
+    const started = await viewer
+      .waitForFunction(() => document.getElementById("t1").classList.contains("pv-on"), null, { timeout: 3000 })
+      .then(() => true, () => false);
+    check("I: 画面の 1/4 が見えたら、図の 1/4 に届かなくても描き始める", started);
+    await viewer.evaluate(() => document.getAnimations().forEach((a) => a.pause()));
+    const tips = await cursorTips(viewer);
+    check("I: 画面より高い図も、カーソルつきで描く", tips.length === 1, JSON.stringify(tips));
+    await finishDraw(viewer);
+    await scrollThroughDrawing(viewer);
+    await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 5000 }).catch(() => {});
+    check("I: 描き終えたら、隠れた状態が残らない", !(await isArmed(viewer)));
+    check("I: 例外が出ない", errors.length === 0, errors.join(" / "));
     await send({ type: "RESTORE", tabId });
     await overlayGone(page, 3000);
     await page.close();
