@@ -82,10 +82,11 @@ function svgSteps(svg: Element, ctx: CollectContext): Step[] {
 
   return shapes.map((el): Step => {
     const tag = localNameOf(el);
-    if (tag === "rect") {
-      const direction = bars.get(el);
-      return { el, kind: direction === "up" ? "grow-y" : direction === "right" ? "grow-x" : "sweep" };
-    }
+    // 棒は、基線から伸びる。棒でない rect（箱・枠）は、ほかの図形と同じく、塗りと線で決める
+    // （塗りのない枠線だけの箱は、線が引かれるように描く。塗りのある箱は、現れる）。
+    const direction = tag === "rect" ? bars.get(el) : null;
+    if (direction === "up") return { el, kind: "grow-y" };
+    if (direction === "right") return { el, kind: "grow-x" };
     if (tag === "text" || tag === "image" || tag === "use" || tag === "foreignobject") return { el, kind: "sweep" };
     // pathLength 属性を持つ図形は、getTotalLength() と長さの単位系が異なる（ドーナツグラフ等）ため、現れるだけにする。
     if (attributeOf(el, "pathLength") !== null) return { el, kind: "sweep" };
@@ -102,7 +103,9 @@ function svgSteps(svg: Element, ctx: CollectContext): Step[] {
       if (hasDash || hasOffset) return { el, kind: "sweep" };
     }
     const stroked = style.stroke !== "none" && parseFloat(style.strokeWidth) > 0;
-    if (stroked && style.fill === "none" && isGeometry(el) && hasInlineStyle(el)) {
+    // line は、塗りを持たない（fill を指定しなくても、計算値は黒になるが、塗られない）ので、塗りを見ない。
+    const unfilled = tag === "line" || style.fill === "none";
+    if (stroked && unfilled && isGeometry(el) && hasInlineStyle(el)) {
       try {
         const length = el.getTotalLength();
         if (Number.isFinite(length) && length > 0) {

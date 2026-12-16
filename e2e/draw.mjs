@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { DESKTOP_LAUNCH, REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, findViewerFrame, openSender, overlayGone, seedStorage, serveHtml, tabIdOf, tallArticle } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { runSuite } from "./helpers/suite.mjs";
-import { cursorTips, seekDrawStep } from "./helpers/drawing.mjs";
+import { cursorTips, scrollThroughDrawing, seekDrawStep } from "./helpers/drawing.mjs";
 
 const ORIGINAL = [255, 228, 181];
 const WHITE = [255, 255, 255];
@@ -291,6 +291,11 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
       });
     const before = await state();
     check("E: 最初の画面の図が描き終わっても、画面の外の図は描画前のまま", before.armed && before.hidden, JSON.stringify(before));
+    // 以前は、合図から約 13 秒の全体の期限で片付け、後からスクロールした図は、カーソルなしで即表示だった。
+    // その期限を過ぎても、画面の外の図は描画前のまま待ち、画面に入ってからカーソルつきで描く。
+    await page.waitForTimeout(14_000);
+    const later = await state();
+    check("E: 合図から 14 秒たっても、画面の外の図は描画前のまま（全体の期限で片付けない）", later.armed && later.hidden, JSON.stringify(later));
     await viewer.evaluate(() => window.scrollTo(0, 2300));
     const started = await viewer
       .waitForFunction(() => {
@@ -299,6 +304,9 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
       }, null, { timeout: 3000 })
       .then(() => true, () => false);
     check("E: 画面に入ったら、その図の描画が始まる", started);
+    await page.waitForTimeout(100);
+    const farTips = await cursorTips(viewer);
+    check("E: 後から画面に入った図も、カーソルつきで描く", farTips.length > 0, JSON.stringify(farTips));
     await finishDraw(viewer);
     await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 3000 }).catch(() => {});
     check("E: すべて描き終えたら、隠れた状態が残らない", !(await isArmed(viewer)));
@@ -462,6 +470,109 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
       context.pages().length === pagesBefore && scrollY > 500 && errors.length === 0,
       `pages=${context.pages().length}/${pagesBefore}, scrollY=${scrollY}`);
 
+    await send({ type: "RESTORE", tabId });
+    await overlayGone(page, 3000);
+    await page.close();
+  }
+
+  // ---------- H. 図形の種類ごとの描き方: 枠線だけの箱・塗りのある箱・線・折れ線・文字 ----------
+  {
+    // 枠（塗りなし）: (40,40)-(340,200) 太さ 8 / 箱（塗りあり・角丸）/ 線 / 折れ線（塗りなし）/ 文字
+    const KINDS_PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#fff}</style></head><body>
+      <svg width="800" height="300" viewBox="0 0 800 300">
+        <rect id="frame" x="40" y="40" width="300" height="160" fill="none" stroke="#0b3d91" stroke-width="8"/>
+        <rect id="box" x="400" y="40" width="120" height="60" rx="8" fill="#0b3d91"/>
+        <line id="ln" x1="40" y1="260" x2="740" y2="260" stroke="#0b3d91" stroke-width="8"/>
+        <polyline id="poly" points="560,220 620,140 700,200" fill="none" stroke="#0b3d91" stroke-width="8"/>
+        <text id="lbl" x="560" y="80" font-size="20" fill="#0b3d91">ラベル</text>
+      </svg></body></html>`;
+    await setResult(KINDS_PAGE);
+    const { page, tabId, errors } = await openArticle("no-preference");
+    const wipe = await holdWipe(page);
+    await send({ type: "START", tabId });
+    await wipe.pause();
+    await wipe.seek(REVEAL_MS);
+    const viewer = await viewerOf(page);
+    await holdDrawOnStart(viewer);
+    await wipe.resume();
+    await viewer.waitForFunction(() => document.querySelector(".pv-on") !== null, null, { timeout: 5000 }).catch(() => {});
+    const kinds = await viewer.evaluate(() =>
+      Object.fromEntries(["frame", "box", "ln", "poly", "lbl"].map((id) => {
+        const el = document.getElementById(id);
+        return [id, ["draw", "sweep", "grow-y", "grow-x"].find((kind) => el.classList.contains(`pv-${kind}`)) ?? null];
+      })));
+    check("H: 枠線だけの箱・線・折れ線は線を引くように描き、塗りのある箱と文字は現れる",
+      kinds.frame === "draw" && kinds.ln === "draw" && kinds.poly === "draw" && kinds.box === "sweep" && kinds.lbl === "sweep",
+      JSON.stringify(kinds));
+
+    // 枠を描く途中: カーソルの先端が枠の線の上にあり、描き始め（上辺の左）は見え、まだの左辺は見えない
+    await seekDrawStep(viewer, "#frame", 0.4);
+    const tips = await cursorTips(viewer);
+    const onFrame = ([x, y]) => {
+      const inX = x >= 36 && x <= 344, inY = y >= 36 && y <= 204;
+      return (inX && (Math.abs(y - 40) <= 4 || Math.abs(y - 200) <= 4)) || (inY && (Math.abs(x - 40) <= 4 || Math.abs(x - 340) <= 4));
+    };
+    check("H: 枠線だけの箱を描くとき、カーソルの先端が枠の線の上にある", tips.length === 1 && onFrame(tips[0]), JSON.stringify(tips));
+    const frameStart = await pixel(page, 100, 40);
+    const frameLeft = await pixel(page, 40, 150);
+    check("H: 枠の描画の途中: 描き始めの上辺は見え、まだ描いていない左辺は見えない",
+      near(frameStart, BLUE) && near(frameLeft, WHITE), `上辺=${frameStart} 左辺=${frameLeft}`);
+
+    await finishDraw(viewer);
+    await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(150);
+    const leftovers = await viewer.evaluate(() => document.querySelectorAll('[class*="pv-"]').length);
+    check("H: 描画の後: 隠れた状態・描画用のクラス・カーソルが残らない",
+      !(await isArmed(viewer)) && leftovers === 0 && (await viewer.locator(".pv-cursor").count()) === 0, `残り: ${leftovers}`);
+    const done = [await pixel(page, 40, 150), await pixel(page, 460, 70), await pixel(page, 400, 260)];
+    check("H: 描画の後: 枠・箱・線の完成形が見える", done.every((p) => near(p, BLUE)), JSON.stringify(done));
+    check("H: 例外が出ない", errors.length === 0, errors.join(" / "));
+
+    await send({ type: "RESTORE", tabId });
+    await overlayGone(page, 3000);
+    await page.close();
+  }
+
+  // ---------- I. 画面より高い図: 少しだけ見えている間は待ち、画面の 1/4 が見えたら描き始める ----------
+  {
+    // 画面の高さ 800 px。図（高さ 2000 px）の上端を y=740 に置くと、最初に見えるのは 60 px（画面の 1/4 = 200 px 未満）。
+    // 図の高さの 1/4（500 px）ではなく、画面の 1/4 が見えた時点で描き始める（画面より高い図が、いつまでも描かれないことはない）。
+    const TALL_PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#fff}</style></head><body>
+      <div style="height:740px"></div>
+      <svg id="tall" width="800" height="2000" viewBox="0 0 800 2000">
+        <line id="t1" x1="100" y1="30" x2="700" y2="30" stroke="#0b3d91" stroke-width="8"/>
+        <rect x="100" y="1700" width="100" height="200" fill="#0b3d91"/>
+        <rect x="250" y="1600" width="100" height="300" fill="#0b3d91"/>
+      </svg><div style="height:400px"></div></body></html>`;
+    await setResult(TALL_PAGE);
+    const { page, tabId, errors } = await openArticle("no-preference");
+    const wipe = await holdWipe(page);
+    await send({ type: "START", tabId });
+    await wipe.pause();
+    await wipe.seek(REVEAL_MS);
+    const viewer = await viewerOf(page);
+    await wipe.resume();
+    await page.waitForTimeout(800);
+    const state = () => viewer.evaluate(() => {
+      const line = document.getElementById("t1");
+      return { armed: document.documentElement.classList.contains("pv-armed"), marked: line.classList.contains("pv-draw"), started: line.classList.contains("pv-on") };
+    });
+    const peek = await state();
+    check("I: 画面より高い図が 60 px だけ見えている間は、描き始めない（描画前のまま）",
+      peek.armed && peek.marked && !peek.started, JSON.stringify(peek));
+    await viewer.evaluate(() => window.scrollTo(0, 220)); // 見えるのは 280 px（画面の 1/4 以上、図の 1/4 未満）
+    const started = await viewer
+      .waitForFunction(() => document.getElementById("t1").classList.contains("pv-on"), null, { timeout: 3000 })
+      .then(() => true, () => false);
+    check("I: 画面の 1/4 が見えたら、図の 1/4 に届かなくても描き始める", started);
+    await viewer.evaluate(() => document.getAnimations().forEach((a) => a.pause()));
+    const tips = await cursorTips(viewer);
+    check("I: 画面より高い図も、カーソルつきで描く", tips.length === 1, JSON.stringify(tips));
+    await finishDraw(viewer);
+    await scrollThroughDrawing(viewer);
+    await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 5000 }).catch(() => {});
+    check("I: 描き終えたら、隠れた状態が残らない", !(await isArmed(viewer)));
+    check("I: 例外が出ない", errors.length === 0, errors.join(" / "));
     await send({ type: "RESTORE", tabId });
     await overlayGone(page, 3000);
     await page.close();
