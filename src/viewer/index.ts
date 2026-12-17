@@ -34,6 +34,7 @@ import {
   parseViewerMessage,
 } from "../shared/messages";
 import { type Drawing, startDrawing } from "./draw";
+import { fitScreen } from "./fit";
 import { type AnchorTarget, clickedAnchor, clickedLinkUrl, isLinkClick, openableUrl } from "./guard";
 import { disableWebRtc, filterWrite, guardLinkSinks, resetWrites, setDocumentWritable } from "./hints";
 import { equalsAsciiIgnoreCase } from "./primordials";
@@ -127,6 +128,16 @@ function onLinkAuxClick(event: MouseEvent): void {
   if (isLinkClick(eventTargetOf(event))) preventDefaultOf(event);
 }
 
+// 1 画面の図解（#80）を、画面に収める（fit.ts）。書き込み・追記のたびと、画面の大きさが変わったときに呼ぶ。
+// 描画前の状態（draw.ts）は、透明度と切り抜きだけで、大きさを変えないので、描画の前後で、配置は変わらない。
+function fitToScreen(): void {
+  try {
+    fitScreen(document);
+  } catch {
+    // 無視する（縮められなくても、図解はそのまま見える）
+  }
+}
+
 // 文書を開いて、書き始める。先頭に、固定の前置き（kit.ts。doctype・<head>・DNS の先読みを止める meta・部品集）を付ける。
 // <link> の取り除き（filterWrite）は、前置きを付けた後の、書き込む直前の文字列にかける。前の表示の生成物が、
 // String.prototype を差し替えていると、前置きを付ける処理（文字列の加工）の結果に、<link> を混ぜられるため。
@@ -141,7 +152,9 @@ function openDocument(html: string): void {
   setDocumentWritable(true);
   addListener(window, "click", onLinkClick as EventListener, true);
   addListener(window, "auxclick", onLinkAuxClick as EventListener, true);
+  addListener(window, "resize", fitToScreen as EventListener);
   docWrite(document, filterWrite(prepareDocument(html)));
+  fitToScreen();
 }
 
 // 文書を閉じる。閉じる前に、生成物の document.write を使えなくする（閉じた文書への write は、暗黙に open して、
@@ -164,6 +177,7 @@ function onPortMessage(event: MessageEvent): void {
     case VIEWER_STREAM_CHUNK:
       if (!streaming) return;
       docWrite(document, filterWrite(message.html));
+      fitToScreen();
       drawing?.extend();
       return;
     case VIEWER_STREAM_END:
@@ -171,6 +185,7 @@ function onPortMessage(event: MessageEvent): void {
       streaming = false;
       docWrite(document, filterWrite(message.html));
       closeDocument();
+      fitToScreen();
       drawing?.extend();
       drawing?.finish();
       return;
@@ -187,6 +202,7 @@ function onPortMessage(event: MessageEvent): void {
       } else {
         streaming = false;
         closeDocument();
+        fitToScreen();
         if (message.animate) drawing = startDrawing(document);
       }
       return;

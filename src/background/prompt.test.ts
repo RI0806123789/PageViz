@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { ARTIFACT_COLOR_ROLES, ARTIFACT_PALETTE, FIGURE_WIDTH } from "../shared/constants";
+import {
+  ARTIFACT_COLOR_ROLES,
+  ARTIFACT_PALETTE,
+  SCREEN_CLASS,
+  SCREEN_FIGURE_WIDTH,
+  SCREEN_HEIGHT,
+  SCREEN_WIDTH,
+} from "../shared/constants";
 import { ICON_NAMES } from "../shared/icons";
 // プロンプトの例が、部品集にあるクラスだけを使うことを確かめる整合テスト（テストだけが両方を読む）。
 import { KIT_CSS } from "../viewer/kit";
-import { OUTPUT_BUDGET_CHARS, SYSTEM_INSTRUCTION, buildUserText } from "./prompt";
+import { OUTPUT_BUDGET_CHARS, SCREEN_SECTIONS, SCREEN_TABLE, SYSTEM_INSTRUCTION, buildUserText } from "./prompt";
 
 // 指示の節を取り出す。見出しが見つからなければ失敗させる（見出しを変えたときに、検査が素通りしないように）。
 function sectionOf(heading: string, next: string): string {
@@ -196,23 +203,61 @@ describe("文書の構造（逐次の表示のため）", () => {
   });
 });
 
+describe("1 画面に収める（#80）", () => {
+  const screen = sectionOf("1 画面に収める（必ず守る）", "図表の量（必ず守る）");
+
+  it("画面の大きさ（1280×800）と、スクロールさせないことを示している", () => {
+    expect(SCREEN_WIDTH).toBe(1280);
+    expect(SCREEN_HEIGHT).toBe(800);
+    expect(screen).toContain(`幅 ${SCREEN_WIDTH}px・高さ ${SCREEN_HEIGHT}px の画面 1 枚に、スクロールなしで収める`);
+  });
+
+  it("<main class=\"viz-screen\"> で包ませ、部品集の段組みと同じクラス名を使う", () => {
+    expect(SYSTEM_INSTRUCTION).toContain(`<main class="${SCREEN_CLASS}">`);
+    expect(KIT_CSS).toContain(`main.${SCREEN_CLASS}{`);
+    expect(screen).toMatch(/幅・高さ・余白・並べ方の CSS は書かない/);
+  });
+
+  it("1 つ目の section は見出しと結論にし、図表を置かせない", () => {
+    expect(screen).toMatch(/1 つ目の <section> は「見出しと結論」/);
+    expect(screen).toMatch(/図と表は置かない/);
+  });
+
+  it("2 つ目以降の section の数と、1 つにつき図表 1 つを示している", () => {
+    expect(SCREEN_SECTIONS).toEqual({ min: 3, max: 6 });
+    expect(screen).toContain(`${SCREEN_SECTIONS.min}〜${SCREEN_SECTIONS.max} 個`);
+    expect(screen).toContain("図か表を 1 つだけ置く");
+  });
+
+  it("表の大きさの上限と、収まらないときに減らす順番を示している", () => {
+    expect(screen).toContain(`${SCREEN_TABLE.rows} 行・${SCREEN_TABLE.columns} 列以内`);
+    expect(screen).toContain("図表の数、表の行、文章の順に減らす");
+  });
+
+  it("出力の長さの目安を、網羅していたとき（30,000）より短くしている", () => {
+    expect(OUTPUT_BUDGET_CHARS).toBe(15_000);
+  });
+});
+
 describe("図表の量（もっと図や表で伝える）", () => {
   it("文章の量に上限を設け、超える内容は箇条書き・表・図にするよう指示している", () => {
     expect(SYSTEM_INSTRUCTION).toContain("連続する文章は 2 文");
     expect(SYSTEM_INSTRUCTION).toMatch(/箇条書き・表・図に変える/);
   });
 
-  it("見出しごとに、少なくとも 1 つの図または表を作るよう指示している", () => {
-    expect(SYSTEM_INSTRUCTION).toContain("見出しごとに、少なくとも 1 つの「図」または「表」");
+  it("見出しごとに図表を作らせない（1 画面に収めるため。#80）", () => {
+    expect(SYSTEM_INSTRUCTION).not.toContain("見出しごとに、少なくとも 1 つ");
+    expect(SYSTEM_INSTRUCTION).toContain("見出しごとに図表を作らない");
   });
 
-  it("全体像の図を先頭に、まとめの表を最後に置くよう指示している", () => {
+  it("全体像の図を 2 つ目の section に置き、まとめは 1 つ目の結論が兼ねるよう指示している", () => {
     expect(SYSTEM_INSTRUCTION).toContain("「全体像」の図");
-    expect(SYSTEM_INSTRUCTION).toMatch(/「まとめ」を表または短いチェックリスト/);
+    expect(SYSTEM_INSTRUCTION).toMatch(/「まとめ」は、1 つ目の <section> の結論が兼ねる/);
   });
 
-  it("原文の表は、省略せず表のまま再現し、数値はグラフにするよう指示している", () => {
-    expect(SYSTEM_INSTRUCTION).toContain("表のまま再現する");
+  it("原文の表は要点に絞らせ、数値はグラフにするよう指示している", () => {
+    expect(SYSTEM_INSTRUCTION).not.toContain("表のまま再現する");
+    expect(SYSTEM_INSTRUCTION).toMatch(/原文の表は、要点の行・列に絞って載せる/);
     expect(SYSTEM_INSTRUCTION).toMatch(/数値が 2 つ以上あれば、グラフにする/);
   });
 
@@ -246,7 +291,7 @@ describe("図表の量（もっと図や表で伝える）", () => {
 
   it("SVG の作り方（viewBox・部品のクラス・矢印・使ってはいけない要素）を示している", () => {
     const section = sectionOf("SVG の作り方", "出力の大きさ");
-    expect(section).toContain(`<svg class="viz-fig" viewBox="0 0 ${FIGURE_WIDTH} 高さ">`);
+    expect(section).toContain(`<svg class="viz-fig" viewBox="0 0 ${SCREEN_FIGURE_WIDTH} 高さ">`);
     for (const cls of ["viz-node", "viz-bar", "viz-line", "viz-grid", "viz-title", "viz-label", "viz-value", "viz-caption", "viz-on-color"]) {
       expect(section).toContain(cls);
     }
@@ -254,11 +299,11 @@ describe("図表の量（もっと図や表で伝える）", () => {
     expect(section).toMatch(/<foreignObject>.*使わない/);
   });
 
-  it("SVG の幅を部品集の最大幅（720px）と同じに固定し、文字の大きさの CSS を書かせない", () => {
+  it("SVG の幅を 1 画面の段組みの 1 列分（480）に固定し、文字の大きさの CSS を書かせない", () => {
     const section = sectionOf("SVG の作り方", "出力の大きさ");
-    expect(FIGURE_WIDTH).toBe(720);
-    expect(KIT_CSS).toContain(`svg.viz-fig{display:block;width:100%;max-width:${FIGURE_WIDTH}px`);
-    expect(section).toContain(`幅は ${FIGURE_WIDTH} に固定`);
+    expect(SCREEN_FIGURE_WIDTH).toBe(480);
+    expect(section).toContain(`幅は ${SCREEN_FIGURE_WIDTH} に固定`);
+    expect(section).toMatch(/高さは 160〜300/);
     expect(section).toMatch(/色・線・文字の大きさの CSS を書かない/);
   });
 
@@ -293,7 +338,7 @@ describe("図の中身と文字の強弱（グラフィカルにする。#16）"
   const content = sectionOf("図の中身", "図表の選び方");
 
   it("全体像の図は 5 ノード以上、ほかの図は 3 要素以上とし、原文の名称・数値を載せるよう指示している", () => {
-    expect(content).toMatch(/「全体像」の図は、ノード（箱・点）を 5 つ以上/);
+    expect(content).toMatch(/「全体像」の図は、ノード（箱・点）を 5〜8 つ/);
     expect(content).toMatch(/要素を 3 つ以上/);
     expect(content).toMatch(/原文の主な分類・構成要素・固有名詞/);
     expect(content).toContain("箱 2 つと矢印 1 本のような図にしない");
