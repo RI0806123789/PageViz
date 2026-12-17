@@ -3,11 +3,12 @@
 // 部品集（kit.ts）が、main を画面の縦横いっぱいの段組みにする。プロンプトで量を 1 画面分に絞らせているが、
 // それでも中身が画面より高いと、main が画面より高くなる。そのときだけ、main を transform: scale で縮めて、
 // 画面の高さに収める。縮めた分、main の幅と最小の高さを 1/倍率 に広げてから縮めるので、見た目は、画面の縦横いっぱいのまま。
+// 画面の高さは、横のスクロールバーの分を除いた <html> の clientHeight で測り、main の最小の高さも同じ値（px）にそろえる（#93）。
 //
 // - 倍率は、収まる最大の値を二分探索で求める（縮めると、幅が広がって並べ直されるので、高さは倍率に比例しない）。
 // - 下限（SCREEN_MIN_SCALE）より縮めない。下限でも収まらなければ、下限で止め、はみ出した分はスクロールで見る
 //   （内容は切り捨てない）。
-// - 収まっていれば（倍率 1）、何もしない（main のインラインのスタイルを外す）。
+// - 収まっていれば（倍率 1）、縮めない（transform などを外す。最小の高さだけは、画面の高さの px で当てる。#93）。
 // - 生成物の CSS が勝たないよう、main のインラインのスタイルにする。文書の操作は、natives.ts の保持した関数で行う。
 // - 描画アニメーション（draw.ts）のカーソルは、getScreenCTM・getBoundingClientRect で位置を読むので、縮めても合う。
 import { SCREEN_CLASS, SCREEN_MIN_SCALE } from "../shared/constants";
@@ -38,22 +39,29 @@ export function fitScale(heightAt: (scale: number) => number, viewportHeight: nu
   return fits;
 }
 
-/** 倍率に応じた、main のインラインのスタイル。倍率 1 なら空（外す）。 */
-export function screenStyles(scale: number): Record<string, string> {
-  if (scale >= 1) return {};
-  const inverse = 100 / scale;
-  return {
-    transform: `scale(${scale})`,
-    "transform-origin": "0 0",
-    width: `${inverse}%`,
-    "min-height": `${inverse}vh`,
-  };
+/**
+ * 倍率に応じた、main のインラインのスタイル。
+ * 最小の高さは、倍率 1 でも、収まりを比べる基準（<html> の clientHeight）と同じ px で当てる（#93）。
+ * 部品集の min-height:100vh のままだと、横のスクロールバーがある画面では、vh がスクロールバーの分を引かないので、
+ * main が、どの倍率でも基準より高くなり、収まる図解まで下限の倍率に縮められていた。
+ * 画面の高さが読めない（0）ときは、最小の高さを当てない（部品集の 100vh のまま）。
+ */
+export function screenStyles(scale: number, viewportHeight: number): Record<string, string> {
+  const styles: Record<string, string> = {};
+  const factor = scale < 1 ? 1 / scale : 1;
+  if (scale < 1) {
+    styles.transform = `scale(${scale})`;
+    styles["transform-origin"] = "0 0";
+    styles.width = `${100 * factor}%`;
+  }
+  if (viewportHeight > 0) styles["min-height"] = `${viewportHeight * factor}px`;
+  return styles;
 }
 
 const STYLE_NAMES = ["transform", "transform-origin", "width", "min-height"] as const;
 
-function applyScale(main: Element, scale: number): void {
-  const styles = screenStyles(scale);
+function applyScale(main: Element, scale: number, viewportHeight: number): void {
+  const styles = screenStyles(scale, viewportHeight);
   for (const name of STYLE_NAMES) {
     const value = styles[name];
     if (value === undefined) removeStyleProperty(main, name);
@@ -76,11 +84,11 @@ export function fitScreen(doc: Document): number {
   const viewportHeight = clientHeightOf(docRoot(doc));
   const scale = fitScale(
     (candidate) => {
-      applyScale(main, candidate);
+      applyScale(main, candidate, viewportHeight);
       return rectOf(main).height; // transform を含む、見た目の高さ
     },
     viewportHeight,
   );
-  applyScale(main, scale);
+  applyScale(main, scale, viewportHeight);
   return scale;
 }
