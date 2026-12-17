@@ -127,3 +127,52 @@ function summaryOf(info: ApiErrorInfo): string {
 export function describeApiError(info: ApiErrorInfo, secrets: string[] = []): string {
   return `${summaryOf(info)}${detailOf(info, secrets)}`;
 }
+
+// 通信の失敗・応答の形の誤りの文言。生成（gemini.ts）とモデルの一覧（models.ts）で共通（#94）。
+export const GEMINI_NETWORK_ERROR_MESSAGE = "Gemini API に接続できませんでした。ネットワークを確認してください。";
+export const GEMINI_MALFORMED_RESPONSE_MESSAGE = "Gemini API から不正な形式の応答が返されました。";
+
+export interface HttpErrorOptions {
+  /** 伏せる値（API キー） */
+  secrets: string[];
+  /** 本体を読む文字数の上限。超えたら、それ以上読まず、ステータスだけで書く。 */
+  maxChars: number;
+  /** その通信の信号。打ち切られていたら、読み込みの失敗を握りつぶさず、そのまま投げる。 */
+  signal: AbortSignal;
+}
+
+/**
+ * HTTP のエラー応答（response.ok が false）の本体を、上限つきで読み、利用者向けの文章にする（#94）。
+ * 生成（gemini.ts）とモデルの一覧（models.ts）で共通。以前は、どちらも `response.json().catch(() => ({}))` で、
+ * ① 大きさの上限なしに読み、② 読む途中の時間切れ・中止まで飲み込んで、時間切れが HTTP のエラーとして表示された。
+ * 本体が読めない・JSON でない・大きすぎるときは、ステータスだけで書く。
+ */
+export async function describeHttpError(response: Response, options: HttpErrorOptions): Promise<string> {
+  let body: unknown = {};
+  try {
+    const text = await readTextUpTo(response, options.maxChars);
+    if (text !== null) body = JSON.parse(text);
+  } catch (error) {
+    // 時間切れ・中止で打ち切られた。呼び出し側が、時間切れ・中止として分類する。
+    if (options.signal.aborted) throw error;
+    body = {};
+  }
+  return describeApiError(parseApiError(response.status, body), options.secrets);
+}
+
+// 本体を、maxChars 文字まで読む。超えたら、残りを読まずに打ち切り、null を返す。
+async function readTextUpTo(response: Response, maxChars: number): Promise<string | null> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    text += decoder.decode(value, { stream: !done });
+    if (done) return text;
+    if (text.length > maxChars) {
+      void reader.cancel().catch(() => undefined);
+      return null;
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeApiError, parseApiError, redactSecrets } from "./geminiError";
+import { describeApiError, describeHttpError, parseApiError, redactSecrets } from "./geminiError";
 
 describe("parseApiError", () => {
   it("理由（details[].reason）・状態・メッセージを取り出す", () => {
@@ -143,5 +143,57 @@ describe("describeApiError", () => {
     const emojiText = describeApiError({ status: 500, message: `${"a".repeat(159)}😀続き` });
     expect(emojiText).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
     expect(emojiText).toContain(`${"a".repeat(159)}…`);
+  });
+});
+
+describe("describeHttpError（#94）", () => {
+  const signal = () => new AbortController().signal;
+  const body = { error: { code: 400, message: "API key not valid. key=AIzaSyTEST_secret_0123456789", status: "INVALID_ARGUMENT", details: [{ reason: "API_KEY_INVALID" }] } };
+
+  it("本体の JSON を読んで、伏せる値を伏せた文章にする", async () => {
+    const response = new Response(JSON.stringify(body), { status: 400 });
+    const text = await describeHttpError(response, { secrets: ["AIzaSyTEST_secret_0123456789"], maxChars: 10_000, signal: signal() });
+
+    expect(text).toBe(describeApiError(parseApiError(400, body), ["AIzaSyTEST_secret_0123456789"]));
+    expect(text).not.toContain("AIzaSyTEST_secret_0123456789");
+  });
+
+  it("本体が JSON でなければ、ステータスだけで書く", async () => {
+    const text = await describeHttpError(new Response("<html>bad gateway</html>", { status: 502 }), { secrets: [], maxChars: 10_000, signal: signal() });
+
+    expect(text).toBe(describeApiError(parseApiError(502, {})));
+  });
+
+  it("本体が上限より大きければ、残りを読まずに打ち切り、ステータスだけで書く", async () => {
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls++;
+        controller.enqueue(new TextEncoder().encode("x".repeat(64)));
+      },
+    });
+    const text = await describeHttpError(new Response(stream, { status: 500 }), { secrets: [], maxChars: 100, signal: signal() });
+
+    expect(text).toBe(describeApiError(parseApiError(500, {})));
+    expect(pulls).toBeLessThan(10);
+  });
+
+  it("信号が打ち切られて読めなかったときは、握りつぶさずに投げる", async () => {
+    const controller = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller.signal.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+      },
+    });
+    const pending = describeHttpError(new Response(stream, { status: 503 }), { secrets: [], maxChars: 100, signal: controller.signal });
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("本体がなければ、ステータスだけで書く", async () => {
+    const text = await describeHttpError(new Response(null, { status: 404 }), { secrets: [], maxChars: 100, signal: signal() });
+
+    expect(text).toBe(describeApiError(parseApiError(404, {})));
   });
 });

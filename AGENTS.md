@@ -283,7 +283,7 @@ PageViz 自身の UI とは別に、**図解の配色もプロンプトで指示
 - 一覧は、`generateContent` に対応し、`gemini` で始まり、画像・音声・埋め込みなど、図解（テキスト出力）に向かない名前のものを除く（`NOT_FOR_TEXT`。名前による判断で、完全ではない）。並びは、別名（`-latest`）→ 安定版 → プレビュー・実験版で、各グループの中は新しい版が上。
 - 拡張機能のページ（設定画面）から Google へ通信できるのは、`host_permissions` に `generativelanguage.googleapis.com` があるため。
 
-**エラーの扱い**（`src/shared/geminiError.ts`、生成と一覧の取得で共通）: **HTTP ステータスだけで原因を決めつけない。** Google のエラー応答は、`error.details[].reason`（具体的な理由）を持つ。実際の応答（ダミーのキーで確認）: 無効なキーは `400` + `API_KEY_INVALID`、キーなしは `403` + `ACCESS_DENIED`。400 には、キー以外の理由もありうる。そのため、`API_KEY_INVALID` のときだけ「キーが無効」と伝え、それ以外は原因に合う文章にし、**技術的な詳細（`HTTP 403 ACCESS_DENIED: …` など）を必ず添える**。メッセージに API キーが混ざっていたら伏せる。想定外の形の応答でも、解釈の部品が落ちないこと（`details` が配列でない場合のテストがある）。
+**エラーの扱い**（`src/shared/geminiError.ts`、生成と一覧の取得で共通）: **HTTP ステータスだけで原因を決めつけない。** Google のエラー応答は、`error.details[].reason`（具体的な理由）を持つ。実際の応答（ダミーのキーで確認）: 無効なキーは `400` + `API_KEY_INVALID`、キーなしは `403` + `ACCESS_DENIED`。400 には、キー以外の理由もありうる。そのため、`API_KEY_INVALID` のときだけ「キーが無効」と伝え、それ以外は原因に合う文章にし、**技術的な詳細（`HTTP 403 ACCESS_DENIED: …` など）を必ず添える**。メッセージに API キーが混ざっていたら伏せる。想定外の形の応答でも、解釈の部品が落ちないこと（`details` が配列でない場合のテストがある）。エラー応答（`response.ok` が false）の本体は、`describeHttpError` だけで読む（上限つきで読み、超えたら打ち切ってステータスだけで書く。読む途中の時間切れ・中止は握りつぶさずに投げ、呼び出し側が時間切れ・中止に分ける。#94）。「接続できませんでした」「不正な形式の応答」の文言は、`GEMINI_NETWORK_ERROR_MESSAGE`・`GEMINI_MALFORMED_RESPONSE_MESSAGE` を使い、直書きしない。
 
 **モデルの現状**（2026-11 時点。公式ドキュメントの記載。変わりうるので、設定画面の一覧が正）: `gemini-3.1-flash-lite` は安定版（2026-05-07 一般提供）で、後継は `gemini-3.5-flash-lite`。`gemini-flash-latest` は、最新に自動で切り替わる別名。`gemini-2.5-flash` は 2026-12-01 に別のモデルへ自動転送される予定。
 
