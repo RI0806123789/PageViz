@@ -38,6 +38,9 @@ export type JobState =
   | { status: "done"; streamId?: string }
   | { status: "error"; code: ErrorCode; message: string };
 
+// 「待機」の状態の唯一の作り方（#96）。呼び出し側が受け取って変更しても、ほかに影響しないよう、毎回新しい値を作る。
+export const idleState = (): JobState => ({ status: "idle" });
+
 /**
  * ストレージ・メッセージの応答など、境界から届いた値を、処理状態として読む。形が正しくなければ null。
  * 余計なプロパティは捨てて、JobState の形だけの、新しい値を返す。
@@ -46,7 +49,7 @@ export function parseJobState(value: unknown): JobState | null {
   if (!isRecord(value)) return null;
   switch (value.status) {
     case "idle":
-      return { status: "idle" };
+      return idleState();
     case "done":
       return { status: "done", ...(typeof value.streamId === "string" && value.streamId !== "" ? { streamId: value.streamId } : {}) };
     case "loading": {
@@ -190,10 +193,10 @@ export type ViewerMessage =
   | { type: typeof VIEWER_STREAM_END; html: string };
 
 export function isViewerReady(data: unknown): data is ViewerReadyMessage {
-  return typeof data === "object" && data !== null && (data as { type?: unknown }).type === VIEWER_READY;
+  return isRecord(data) && data.type === VIEWER_READY;
 }
 
-// トークンの長さの範囲。コンテンツスクリプトは、crypto.randomUUID()（36 文字）を使う。
+// トークンの長さの範囲。コンテンツスクリプト（viewerChannel.ts の createToken）は、getRandomValues で 32 文字の 16 進数を作る。
 const MIN_TOKEN_CHARS = 16;
 const MAX_TOKEN_CHARS = 128;
 
@@ -204,8 +207,8 @@ export interface ViewerInitMessage {
 }
 
 export function parseViewerInit(data: unknown): ViewerInitMessage | null {
-  if (typeof data !== "object" || data === null) return null;
-  const { type, token } = data as Record<string, unknown>;
+  if (!isRecord(data)) return null;
+  const { type, token } = data;
   if (type !== VIEWER_INIT || typeof token !== "string") return null;
   return token.length >= MIN_TOKEN_CHARS && token.length <= MAX_TOKEN_CHARS ? { type, token } : null;
 }
@@ -224,8 +227,8 @@ export interface ViewerOpenLinkMessage {
  * javascript:・data:・chrome-extension:・相対 URL（viewer の中では、拡張機能の URL に解決される）は、null。
  */
 export function parseViewerOpenLink(data: unknown): ViewerOpenLinkMessage | null {
-  if (typeof data !== "object" || data === null) return null;
-  const { type, url } = data as Record<string, unknown>;
+  if (!isRecord(data)) return null;
+  const { type, url } = data;
   if (type !== VIEWER_OPEN_LINK || typeof url !== "string" || url.length === 0 || url.length > MAX_LINK_CHARS) return null;
   try {
     const parsed = new URL(url);
@@ -240,8 +243,8 @@ export function parseViewerOpenLink(data: unknown): ViewerOpenLinkMessage | null
  * animate は、真偽値の true のときだけ true とみなす。
  */
 export function parseViewerMessage(data: unknown): ViewerMessage | null {
-  if (typeof data !== "object" || data === null) return null;
-  const { type, html, animate } = data as Record<string, unknown>;
+  if (!isRecord(data)) return null;
+  const { type, html, animate } = data;
   switch (type) {
     case VIEWER_PLAY:
       return { type };

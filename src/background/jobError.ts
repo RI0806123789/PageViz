@@ -17,8 +17,8 @@ export function errorState(code: ErrorCode, message: string): JobState {
   return { status: "error", code, message };
 }
 
-// 「待機」の状態。呼び出し側が受け取って変更しても、ほかに影響しないよう、毎回新しい値を作る。
-export const idleState = (): JobState => ({ status: "idle" });
+// 「このページでは実行できない」の文言（#96。前提の確認・注入・抽出の結果の確認で共通）。
+export const UNSUPPORTED_PAGE_MESSAGE = "このページでは PageViz を実行できません。";
 
 // 利用者に見せる（storage.session に保存する）エラーの状態。メッセージには、API キーが混ざらないよう、すべて、伏せ字を通す
 // （予期しない例外のメッセージは、どこから来るか分からない。API 由来のメッセージも、二重に通す）。

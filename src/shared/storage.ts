@@ -1,7 +1,7 @@
 // ブラウザ内ストレージ。API キー・同意状態・設定は同期されない storage.local に保存する。
 import { CONSENT_VERSION, DEFAULT_MODEL } from "./constants";
 import { isRecord } from "./guards";
-import { type JobState, jobStorageKey, parseJobState } from "./messages";
+import { type JobState, idleState, jobStorageKey, parseJobState } from "./messages";
 
 const KEY_API_KEY = "apiKey";
 const KEY_CONSENT = "consent";
@@ -80,7 +80,7 @@ export async function saveSettings(settings: Settings): Promise<void> {
 export async function getJobState(tabId: number): Promise<JobState> {
   const key = jobStorageKey(tabId);
   const stored = await chrome.storage.session.get(key);
-  return parseJobState(stored[key]) ?? { status: "idle" };
+  return parseJobState(stored[key]) ?? idleState();
 }
 
 export async function setJobState(tabId: number, state: JobState): Promise<void> {

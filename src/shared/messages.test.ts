@@ -13,6 +13,7 @@ import {
   isErrorCode,
   isExtractResponse,
   isLoadingStage,
+  idleState,
   isViewerReady,
   loadingState,
   parseJobState,
@@ -93,6 +94,31 @@ describe("parseViewerMessage（viewer が受け付けるメッセージ）", () 
     expect(isViewerReady({ type: VIEWER_PLAY })).toBe(false);
     expect(isViewerReady(null)).toBe(false);
     expect(isViewerReady("PAGEVIZ_VIEWER_READY")).toBe(false);
+  });
+});
+
+describe("配列は、メッセージとして受け付けない（isRecord に揃えた。#96）", () => {
+  // 以前は typeof === "object" だけを見ていたので、type などのプロパティを持つ配列も、通っていた
+  const asArray = <T extends object>(props: T): unknown => Object.assign([], props);
+
+  it("parseViewerMessage・isViewerReady・parseViewerInit・parseViewerOpenLink は、配列を null（false）にする", () => {
+    expect(parseViewerMessage(asArray({ type: VIEWER_PLAY }))).toBeNull();
+    expect(parseViewerMessage(asArray({ type: VIEWER_RENDER, html: "<p>a</p>", animate: true }))).toBeNull();
+    expect(isViewerReady(asArray({ type: VIEWER_READY }))).toBe(false);
+    expect(parseViewerInit(asArray({ type: VIEWER_INIT, token: "0123456789abcdef0123456789abcdef" }))).toBeNull();
+    expect(parseViewerOpenLink(asArray({ type: VIEWER_OPEN_LINK, url: "https://example.com/" }))).toBeNull();
+  });
+});
+
+describe("idleState（待機の状態の唯一の作り方。#96）", () => {
+  it("待機の状態は、呼ぶたびに新しい値（受け取った側が変更しても、ほかに影響しない）", () => {
+    const first = idleState();
+    expect(first).toEqual({ status: "idle" });
+    expect(idleState()).not.toBe(first);
+  });
+
+  it("parseJobState も、同じ形の待機の状態を返す（余計なプロパティは捨てる）", () => {
+    expect(parseJobState({ status: "idle", extra: 1 })).toEqual(idleState());
   });
 });
 

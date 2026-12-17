@@ -2,9 +2,13 @@
 // 境界（メッセージ・ストレージ・外部の応答）から届く値は、型の宣言だけでは信用できないので、
 // 値を読む前に、ここの部品で形を確かめる。
 
+// 読み込み時に取り出して持つ。viewer（生成物のスクリプトと同じ Realm）も parseViewerMessage で isRecord を使うため、
+// 生成物が後から Array.isArray を差し替えても、判定が変わらないようにする（#96）。
+const isArray = Array.isArray;
+
 /** 配列ではない、普通のオブジェクト（null を除く）。 */
 export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !isArray(value);
 }
 
 /**
