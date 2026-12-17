@@ -444,6 +444,21 @@ describe("二重開始・中止", () => {
     expect(live.types()).not.toContain("RESTORE");
   });
 
+  it("処理が done で終わった後の「中止」は、何もしない（状態を待機にせず、表示も残す。#91）", async () => {
+    const h = makeHarness();
+    const done = await h.coordinator.startJob(TAB);
+    expect(done).toMatchObject({ status: "done" });
+    const sentBefore = h.sent.length;
+
+    expect(await h.coordinator.cancelJob(TAB)).toEqual(done);
+    expect(h.states.get(TAB)).toEqual(done);
+    expect(h.sent.length).toBe(sentBefore); // RESTORE も送らない（表示は、ポップアップの「元の表示に戻す」で消せる）
+
+    // サービスワーカーの再起動の後でも同じ（保存された done を、そのまま返す）
+    expect(await h.restart().cancelJob(TAB)).toEqual(done);
+    expect(h.states.get(TAB)).toEqual(done);
+  });
+
   it("「元の表示に戻す」（restoreJob）は、RESTORE を送り、待機に戻す。ページへ届かなくても、状態は戻す", async () => {
     const h = makeHarness();
     await h.coordinator.startJob(TAB);
