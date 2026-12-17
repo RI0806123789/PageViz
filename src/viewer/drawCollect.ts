@@ -138,15 +138,16 @@ function isMarker(el: Element): boolean {
 
 /**
  * SVG の図の中での、要素の役割（drawPlan.planSteps が、要素の多い図で使う。#82）。DOM を読むだけ。
- * 図の地（svg 自身）・文字・目盛りの点線（viz-grid）・点の印は補助（"aux"）、
- * 塗りのない折れ線・曲線は主役の線（"lead"）、それ以外は形（"shape"）。
+ * 文字・目盛りの点線（viz-grid）・点の印は補助（"aux"）、塗りのない折れ線・曲線は主役の線（"lead"）、
+ * それ以外は形（"shape"）。図の地（svg 自身の背景・枠）は形にする: pv-sweep の clip-path は子の要素まで隠すので、
+ * 地を現している間に子の線を描くと、描いている線が見えない（地は、先に現し終えてから、子を描く）。
  * 図でない単位（表・文章のブロック）の要素は、すべて形（"shape"）。
  */
 export function stepRole(step: Step, inSvg: boolean): StepRole {
   if (!inSvg) return "shape";
   const { el, kind } = step;
   const tag = localNameOf(el);
-  if (tag === "svg" || AUX_TAGS.has(tag)) return "aux";
+  if (AUX_TAGS.has(tag)) return "aux";
   if (hasClass(el, "viz-grid")) return "aux";
   if ((tag === "circle" || tag === "ellipse") && kind !== "draw" && isMarker(el)) return "aux";
   if (kind === "draw" && LEAD_TAGS.has(tag)) return "lead";

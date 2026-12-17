@@ -135,6 +135,20 @@ describe("planSteps: 要素の多い図（#82）", () => {
     expect(Math.max(...plan.map(endOf))).toBeLessThanOrEqual(DRAW_UNIT_MAX_MS + 1e-9);
   });
 
+  it("途中の形の後ろの補助の要素が、後ろの形より長くても、全体は上限に収まり、順番は保つ", () => {
+    // 線 19 本 → 文字 1 つ → 線 1 本。縮めないと、文字が上限を越えて出終わる（2280 ms から 420 ms）。
+    const plan = planSteps([
+      ...Array.from({ length: 19 }, () => stepOf("draw", "shape")),
+      stepOf("sweep", "aux"),
+      stepOf("draw", "shape"),
+    ]);
+    expect(Math.max(...plan.map(endOf))).toBeLessThanOrEqual(DRAW_UNIT_MAX_MS + 1e-9);
+    const label = plan[19]!;
+    expect(label.traced).toBe(false);
+    expect(label.delay).toBeCloseTo(endOf(plan[18]!));
+    expect(plan[20]!.delay).toBeCloseTo(endOf(plan[18]!));
+  });
+
   it("補助の要素だけの図は、カーソルで追わず、すぐに少しずつずらして現れる", () => {
     const plan = planSteps(Array.from({ length: 8 }, () => stepOf("sweep", "aux")));
     expect(plan.every((timing) => !timing.traced)).toBe(true);
