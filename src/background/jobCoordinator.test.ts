@@ -466,6 +466,51 @@ describe("二重開始・中止", () => {
   });
 });
 
+describe("getState（ポップアップの GET_STATE。#90）", () => {
+  it("保存された状態を、そのまま返す（待機・完了・エラー）", async () => {
+    const h = makeHarness();
+    expect(await h.coordinator.getState(TAB)).toEqual({ status: "idle" });
+    const done = await h.coordinator.startJob(TAB);
+    expect(await h.coordinator.getState(TAB)).toEqual(done);
+    const error: JobState = { status: "error", code: "API_ERROR", message: "失敗" };
+    h.states.set(TAB, error);
+    expect(await h.coordinator.getState(TAB)).toEqual(error);
+  });
+
+  it("実行中の処理があれば、「処理中」をそのまま返す", async () => {
+    const h = makeHarness({ generateArtifact: hangUntilAborted });
+    const running = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.stages()).toContain("generate"));
+    expect(await h.coordinator.getState(TAB)).toMatchObject({ status: "loading", stage: "generate" });
+    expect(h.states.get(TAB)).toMatchObject({ status: "loading" });
+    await h.coordinator.cancelJob(TAB);
+    await running;
+  });
+
+  it("実行中の処理がないのに「処理中」（止まったサービスワーカーの孤立状態）なら、loading を返さず待機に戻し、書きかけの表示を取り除く", async () => {
+    const h = makeHarness({ generateArtifact: hangUntilAborted });
+    const running = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.stages()).toContain("generate"));
+    const sentBefore = h.sent.length;
+
+    // サービスワーカーが止まって、新しく起動した（実行中の処理は失われ、保存された状態は loading のまま）
+    const restarted = h.restart();
+    expect(await restarted.getState(TAB)).toEqual({ status: "idle" });
+    expect(h.states.has(TAB)).toBe(false);
+    expect(h.sent.slice(sentBefore).map((message) => message.request)).toEqual([{ type: "RESTORE", immediate: true }]);
+    await h.coordinator.cancelJob(TAB);
+    await running;
+  });
+
+  it("孤立した「処理中」が、まだ表示を出していない段階（prepare・extract）なら、待機に戻すだけで RESTORE は送らない", async () => {
+    const h = makeHarness();
+    h.states.set(TAB, { status: "loading", stage: "extract", startedAt: 1, stageStartedAt: 1 });
+    expect(await h.coordinator.getState(TAB)).toEqual({ status: "idle" });
+    expect(h.states.has(TAB)).toBe(false);
+    expect(h.sent).toEqual([]);
+  });
+});
+
 describe("handleOverlayClosed（ページ上の「元の表示に戻す」）", () => {
   it.each([false, true])("完了後は古い通知と識別子なしの通知を無視し、現在の閉鎖だけを反映する（再起動=%s）", async (restart) => {
     const h = makeHarness();

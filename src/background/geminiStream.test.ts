@@ -591,11 +591,10 @@ describe("generateArtifact（逐次）の待ち時間", () => {
     expect(await result).toBeInstanceOf(JobCancelledError);
   });
 
-  it("既定の待ち時間は、最初の応答 60 秒・途切れ 30 秒・全体 180 秒（「処理中」の保険は、全体の上限より長い）", async () => {
+  it("既定の待ち時間は、最初の応答 60 秒・途切れ 30 秒・全体 180 秒", async () => {
     const constants = await import("../shared/constants");
     expect(constants.API_FIRST_RESPONSE_TIMEOUT_MS).toBe(60_000);
     expect(constants.API_IDLE_TIMEOUT_MS).toBe(30_000);
     expect(constants.API_TOTAL_TIMEOUT_MS).toBe(180_000);
-    expect(constants.STALE_JOB_MS).toBeGreaterThan(constants.API_TOTAL_TIMEOUT_MS);
   });
 });

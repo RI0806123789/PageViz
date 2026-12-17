@@ -59,6 +59,7 @@ const coordinator = createJobCoordinator(chromeDeps);
 export const startJob = coordinator.startJob;
 export const abortRunningJob = coordinator.abortRunningJob;
 export const cancelJob = coordinator.cancelJob;
+export const getJobStateForPopup = coordinator.getState;
 export const restoreJob = coordinator.restoreJob;
 export const handleOverlayClosed = coordinator.handleOverlayClosed;
 export const handleTabRemoved = coordinator.handleTabRemoved;
