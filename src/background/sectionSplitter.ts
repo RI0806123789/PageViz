@@ -10,7 +10,7 @@
 //
 // 字句の扱い（正規表現だけでは、コメントや文字列の中の "<section>"・属性値の中の ">" で深さを誤る）:
 // 1 文字ずつ進む状態機械で、HTML コメント（<!-- ... -->）・rawtext 要素（<style> / <script> 等）・
-// タグ内の引用符文字列（"..." / '...'）・自己終了（<section ... />）を見分ける。各文字を 1 回だけ読む線形時間。
+// 属性値の引用符文字列（= の後ろの "..." / '...'）・自己終了（<section ... />）を見分ける。各文字を 1 回だけ読む線形時間。
 import { OPENING_FENCE, stripClosingFence } from "./codeFence";
 
 // 中身の文字列を HTML タグとして解釈しない要素（対応する終了タグが現れるまで飛ばす）
@@ -22,6 +22,7 @@ type LexerState =
   | "end-tag-open"
   | "tag-name"
   | "before-attr"
+  | "attr-name"
   | "attr-double"
   | "attr-single"
   | "before-value"
@@ -158,10 +159,22 @@ export class SectionSplitter {
           break;
 
         case "before-attr":
-          if (ch === '"') {
-            this.state = "attr-double";
-          } else if (ch === "'") {
-            this.state = "attr-single";
+          // 属性名の前（属性名の後ろ・引用符の値の後ろも、ここで扱う）。"=" の後ろでない引用符は、
+          // HTML の仕様どおり属性名の一部とし、値の始まりとみなさない（#89。<p class="a""> で、次の引用符まで読み飛ばしていた）。
+          if (ch === "/") {
+            this.state = "self-closing";
+          } else if (ch === "=") {
+            this.state = "before-value";
+          } else if (ch === ">") {
+            completeTag(i + 1, false);
+          } else if (!isTagSpace(ch)) {
+            this.state = "attr-name";
+          }
+          break;
+
+        case "attr-name":
+          if (isTagSpace(ch)) {
+            this.state = "before-attr";
           } else if (ch === "/") {
             this.state = "self-closing";
           } else if (ch === "=") {
@@ -201,14 +214,12 @@ export class SectionSplitter {
           break;
 
         case "self-closing":
+          // ">" 以外は、属性名の前として読み直す（引用符も、属性名の一部。#89）
           if (ch === ">") {
             completeTag(i + 1, true);
-          } else if (ch === '"') {
-            this.state = "attr-double";
-          } else if (ch === "'") {
-            this.state = "attr-single";
-          } else if (ch !== "/") {
+          } else {
             this.state = "before-attr";
+            i -= 1;
           }
           break;
 

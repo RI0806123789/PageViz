@@ -113,6 +113,19 @@ describe("SectionSplitter", () => {
       }
     });
 
+    it("属性名の位置の余分な引用符は、属性名の一部（値の始まりではない）。単位の切り出しを止めない（#89）", () => {
+      const doc = '<main><section><p class="a"">x</p></section><section>y</section><section>z</section></main>';
+      for (const size of [1, 3, doc.length]) {
+        const { units, tail, emitted } = run(doc, size);
+        expect(units, `区切り ${size}`).toEqual(['<main><section><p class="a"">x</p></section>', "<section>y</section>", "<section>z</section>"]);
+        expect(tail).toBe("</main>");
+        expect(emitted).toBe(3);
+      }
+      // 属性名の先頭の引用符・自己終了の / の後ろの引用符も、同じ扱い
+      const other = `<section><p 'a b="c">x</p><br/"><img/'></section>${A}`;
+      expect(run(other, 2).units).toEqual([`<section><p 'a b="c">x</p><br/"><img/'></section>`, A]);
+    });
+
     it("<section/> は HTML5 では自己終了せず開く。閉じタグが来るまで、1 つの単位に含める", () => {
       const selfClose = `${HEAD}<section/><p>中</p></section>${A}${TAIL}`;
       for (const size of [1, 5, 20]) {
