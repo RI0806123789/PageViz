@@ -213,6 +213,19 @@ export function parseViewerInit(data: unknown): ViewerInitMessage | null {
   return token.length >= MIN_TOKEN_CHARS && token.length <= MAX_TOKEN_CHARS ? { type, token } : null;
 }
 
+/**
+ * 接続の合図（VIEWER_INIT）を確かめ、受け付けるならポートを返す（#97）。殻（shell）と viewer で共通。
+ * 送信元が expected.source（親）で、トークンが expected.token と一致し、ポートが添えられているときだけ。
+ * expected.token が空（URL にトークンがない）なら、受け付けない。1 回だけ受け付けるかどうかは、呼び出し側が決める。
+ */
+export function acceptViewerInit(event: MessageEvent, expected: { token: string; source: unknown }): MessagePort | null {
+  if (event.source !== expected.source) return null;
+  const init = parseViewerInit(event.data);
+  const [port] = event.ports;
+  if (!init || !port || expected.token === "" || init.token !== expected.token) return null;
+  return port;
+}
+
 /** 親に伝えるリンクの URL の、最大の長さ。 */
 export const MAX_LINK_CHARS = 2048;
 

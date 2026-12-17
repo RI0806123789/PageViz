@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  acceptViewerInit,
   ERROR_CODES,
   LOADING_STAGES,
   VIEWER_INIT,
@@ -119,6 +120,28 @@ describe("idleState（待機の状態の唯一の作り方。#96）", () => {
 
   it("parseJobState も、同じ形の待機の状態を返す（余計なプロパティは捨てる）", () => {
     expect(parseJobState({ status: "idle", extra: 1 })).toEqual(idleState());
+  });
+});
+
+describe("acceptViewerInit（接続の合図の確かめ。殻と viewer で共通。#97）", () => {
+  const token = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const parent = {};
+  const channel = () => new MessageChannel();
+  const init = (data: unknown, source: unknown, ports: MessagePort[]) =>
+    new MessageEvent("message", { data, source: source as MessageEventSource, ports });
+
+  it("親から、トークンが一致し、ポートが添えられていれば、そのポートを返す", () => {
+    const { port1 } = channel();
+    expect(acceptViewerInit(init({ type: VIEWER_INIT, token }, parent, [port1]), { token, source: parent })).toBe(port1);
+  });
+
+  it("送信元が親でない・トークンが違う・ポートがない・期待するトークンが空なら、null", () => {
+    const { port1 } = channel();
+    expect(acceptViewerInit(init({ type: VIEWER_INIT, token }, {}, [port1]), { token, source: parent })).toBeNull();
+    expect(acceptViewerInit(init({ type: VIEWER_INIT, token: `${token}x` }, parent, [port1]), { token, source: parent })).toBeNull();
+    expect(acceptViewerInit(init({ type: VIEWER_INIT, token }, parent, []), { token, source: parent })).toBeNull();
+    expect(acceptViewerInit(init({ type: VIEWER_INIT, token: "" }, parent, [port1]), { token: "", source: parent })).toBeNull();
+    expect(acceptViewerInit(init({ type: "other", token }, parent, [port1]), { token, source: parent })).toBeNull();
   });
 });
 

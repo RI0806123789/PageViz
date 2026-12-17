@@ -16,34 +16,10 @@
 // このファイルでは、プロトタイプのメソッドを、取り出して保持する（それが目的）。
 /* oxlint-disable typescript/unbound-method */
 
-const { apply: reflectApplyNative, getOwnPropertyDescriptor: getDescriptorNative } = Reflect;
-const bindNative = Function.prototype.bind;
-const callNative = Function.prototype.call;
+// uncurryThis・getterOf・reflectApply は、コンテンツスクリプトと共通（src/shared/intrinsics.ts。#97）。
+import { getterOf, reflectApply, uncurryThis } from "../shared/intrinsics";
 
-/** fn を、this を最初の引数として受け取る関数にする（呼ぶとき、Function.prototype.call を引かない）。 */
-export function uncurryThis<This, Args extends unknown[], Result>(
-  fn: (this: This, ...args: Args) => Result,
-): (self: This, ...args: Args) => Result {
-  return reflectApplyNative(bindNative, callNative, [fn]) as (self: This, ...args: Args) => Result;
-}
-
-/** Reflect.apply（読み込み時のもの）。 */
-export const reflectApply: typeof Reflect.apply = reflectApplyNative;
-
-const { getPrototypeOf: getPrototypeOfNative } = Reflect;
-
-/**
- * プロトタイプのアクセサの getter を、取り出す（なければ null）。そのプロトタイプ自身になければ、親をたどる
- * （Chromium では、自身にある。jsdom は、URL の href などを、親のプロトタイプに持つ）。
- */
-export function getterOf(proto: object, key: PropertyKey): ((self: unknown) => unknown) | null {
-  for (let current: object | null = proto; current !== null; current = getPrototypeOfNative(current)) {
-    const descriptor = getDescriptorNative(current, key);
-    if (!descriptor) continue;
-    return descriptor.get ? uncurryThis(descriptor.get as (this: unknown) => unknown) : null;
-  }
-  return null;
-}
+export { getterOf, reflectApply, uncurryThis };
 
 /** 値を、文字列にする（String(value) と同じ規則。String は、読み込み時のもの）。 */
 const StringNative = String;
