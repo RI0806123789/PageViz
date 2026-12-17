@@ -10,7 +10,7 @@
 // - クラス名は viz- で始める（draw.ts が付け外しする pv- と分ける）。
 // - box-sizing などの全体への指定（* セレクタ）は入れない。content-box を前提に書かれた生成物の大きさが変わるため
 //   （e2e/draw.mjs の A で、幅と余白を指定したカードの右端が縮むことを確かめた）。部品は、どちらでも崩れない作りにする。
-import { ARTIFACT_COLOR_ROLES, ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE, FIGURE_WIDTH } from "../shared/constants";
+import { ARTIFACT_COLOR_ROLES, ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE, FIGURE_WIDTH, SCREEN_CLASS } from "../shared/constants";
 import { ICON_NAMES, iconDataUrl } from "../shared/icons";
 
 const declare = (values: Record<string, string>): string =>
@@ -117,7 +117,37 @@ ${eachTone((t) => `:is(text,tspan).viz-${t}{fill:var(--${t})}`)}
 g:has(> .viz-node.viz-fill,> .viz-bar)>:is(text,tspan).viz-on-color,g:has(> .viz-node.viz-fill,> .viz-bar)>text :is(tspan).viz-on-color{fill:var(--bg)}
 `;
 
-export const KIT_CSS = `${UNLAYERED}@layer viz-kit{${BASE}${COMPONENTS}${ICON_RULES}${FIGURE}}`;
+// 1 画面の図解（#80。<main class="viz-screen">）。図解の全体を、スクロールせずに、画面の縦横いっぱいに並べる。
+// - main は、画面の幅・高さいっぱい（最大幅 960px と、図の最大幅 720px の左右の余白をなくす）。CSS グリッドで、
+//   1 つ目の <section>（見出し・結論・数値タイル）を上の帯に、2 つ目以降を、数に応じて 1〜3 列に並べる
+//   （残り 1 つ → 1 列、2 つ・4 つ → 2 列、3 つ・5 つ以上 → 3 列）。
+// - 段は 1fr（中身より小さくはしない）。中身が画面より高いと、main が画面より高くなり、viewer が全体を縮めて
+//   収める（fit.ts。最終手段）。段を minmax(0,1fr) にすると、はみ出した中身が、下の段に重なって読めなくなる。
+// - 図は、枠の残りの高さに合わせて縮む（flex。比率は viewBox のまま、preserveAspectRatio の既定で中央に収める）。
+// - 文字と余白は、従来の縦 1 列より詰める（見出し・タイルの数値・表のセルの余白）。本文・表の 16px は変えない。
+// - 逐次の表示では、<section> が届くたびに、列の数が変わり、並べ直される。
+const S = `main.${SCREEN_CLASS}`;
+const SCREEN = `
+${S}{box-sizing:border-box;max-width:none;width:100%;min-height:100vh;margin:0;padding:16px 20px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto;grid-auto-rows:1fr;gap:12px 16px}
+${S}:has(>section:nth-of-type(2):last-of-type){grid-template-columns:minmax(0,1fr)}
+${S}:has(>section:nth-of-type(3):last-of-type),${S}:has(>section:nth-of-type(5):last-of-type){grid-template-columns:repeat(2,minmax(0,1fr))}
+${S}>section{display:flex;flex-direction:column;min-width:0;margin:0}
+${S}>section:first-of-type{grid-column:1/-1}
+${S} h1{font-size:1.6rem;margin:0 0 4px}
+${S} h2{font-size:1.15rem;margin:0 0 8px}
+${S} h3{font-size:1rem;margin:8px 0 4px}
+${S} p{margin:0 0 6px}
+${S} .viz-lead{font-size:1.1rem}
+${S} table{margin:4px 0 6px}
+${S} :is(th,td){padding:5px 8px}
+${S} .viz-tiles{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:4px 0 6px}
+${S} .viz-tile{padding:10px 14px}
+${S} .viz-tile>b{font-size:1.75rem}
+${S} svg.viz-fig{flex:1 1 0;min-height:120px;width:100%;height:auto;max-width:none;margin:4px 0}
+${S}>section:first-of-type svg.viz-fig{flex:none;max-height:40vh}
+`;
+
+export const KIT_CSS = `${UNLAYERED}@layer viz-kit{${BASE}${COMPONENTS}${ICON_RULES}${FIGURE}${SCREEN}}`;
 
 export const KIT_STYLE_ID = "viz-kit";
 
