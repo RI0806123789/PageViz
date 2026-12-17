@@ -17,7 +17,7 @@ import { stripCodeFence } from "./codeFence";
 import type { ErrorCode, ExtractedPage } from "../shared/messages";
 import { SYSTEM_INSTRUCTION, buildUserText } from "./prompt";
 import { SectionSplitter } from "./sectionSplitter";
-import { takeSseEvents } from "./sse";
+import { flushSseEvents, takeSseEvents } from "./sse";
 
 export class GeminiError extends Error {
   readonly code: ErrorCode;
@@ -219,55 +219,47 @@ async function forEachChunk(
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
+  // イベントの扱いは、ここ 1 か所で決める（#95。以前は、途中では読み飛ばし、終端では失敗にしていた）。
+  // 解釈できないイベントは、途中でも終端でも読み飛ばす。終端の書きかけのイベントを読み飛ばしても、そのイベントの
+  // finishReason は届かないので、generateArtifact の「正常な finishReason がない」の確かめで、途切れとして扱われる。
+  const handleEvents = async (events: string[]): Promise<void> => {
+    for (const data of events) {
+      let chunk: GeminiResponseBody;
+      try {
+        chunk = JSON.parse(data) as GeminiResponseBody;
+      } catch {
+        continue;
+      }
+      await handle(chunk);
+    }
+  };
+  // 区切りの空行が届かないまま、大きなデータが続くと、毎回、全体を走査し直すことになる（二乗の時間）。上限で止める。
+  const checkPendingSize = (text: string): void => {
+    if (text.length > limits.pendingChars) {
+      throw new GeminiError("API_ERROR", "Gemini の応答の、1 つの区切りが大きすぎるため、中断しました。別のモデルをお試しください。");
+    }
+  };
+
   let pending = "";
   for (;;) {
     const { done, value } = await reader.read();
     if (value && value.length > 0) onData();
     pending += decoder.decode(value, { stream: !done });
     if (done) {
-      if (pending.length > limits.pendingChars) {
-        throw new GeminiError("API_ERROR", "Gemini の応答の、1 つの区切りが大きすぎるため、中断しました。別のモデルをお試しください。");
+      checkPendingSize(pending);
+      // 終端では、空行・コメント以外の書きかけの行が残り、イベントにならなければ、途中切断として扱う（sse.ts）。
+      const { events, incomplete } = flushSseEvents(pending);
+      if (incomplete) {
+        throw new GeminiError("API_ERROR", "Gemini の応答が途中で途切れました。ネットワークを確認してください。");
       }
-      // 終端では、空行・コメント以外の未完結行や、壊れた最終 JSON が残っていれば途中切断として扱う。
-      const normalizedRest = (pending.startsWith("\uFEFF") ? pending.slice(1) : pending)
-        .replace(/\r\n/g, "\n")
-        .replace(/\r/g, "\n");
-      const hasMeaningfulLine = normalizedRest
-        .split("\n")
-        .some((line) => line.trim() !== "" && !line.startsWith(":"));
-      if (hasMeaningfulLine) {
-        const { events } = takeSseEvents(`${normalizedRest}\n\n`, { flush: true });
-        if (events.length === 0) {
-          throw new GeminiError("API_ERROR", "Gemini の応答が途中で途切れました。ネットワークを確認してください。");
-        }
-        for (const data of events) {
-          let chunk: GeminiResponseBody;
-          try {
-            chunk = JSON.parse(data) as GeminiResponseBody;
-          } catch {
-            throw new GeminiError("API_ERROR", "Gemini の応答が途中で途切れました。ネットワークを確認してください。");
-          }
-          await handle(chunk);
-        }
-      }
+      await handleEvents(events);
       return;
     }
 
     const { events, rest } = takeSseEvents(pending);
     pending = rest;
-    // 区切りの空行が届かないまま、大きなデータが続くと、毎回、全体を走査し直すことになる（二乗の時間）。上限で止める。
-    if (pending.length > limits.pendingChars) {
-      throw new GeminiError("API_ERROR", "Gemini の応答の、1 つの区切りが大きすぎるため、中断しました。別のモデルをお試しください。");
-    }
-    for (const data of events) {
-      let chunk: GeminiResponseBody;
-      try {
-        chunk = JSON.parse(data) as GeminiResponseBody;
-      } catch {
-        continue; // 途中の解釈できないイベントは、読み飛ばす
-      }
-      await handle(chunk);
-    }
+    checkPendingSize(pending);
+    await handleEvents(events);
   }
 }
 

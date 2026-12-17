@@ -14,19 +14,7 @@ export interface TakeSseOptions {
  *          rest: 区切りがまだ届いていない、残りの文字列（次の読み込みの先頭に足す）
  */
 export function takeSseEvents(buffer: string, options: TakeSseOptions = {}): { events: string[]; rest: string } {
-  // 先頭に UTF-8 BOM（\uFEFF）が付いている場合は取り除く（1 行目の "data:" の一致を妨げないため）。
-  const stripped = buffer.startsWith("\uFEFF") ? buffer.slice(1) : buffer;
-  // 改行は、\r\n・\r・\n のいずれでもよい。
-  // ストリームの途中では、末尾が単独の \r のとき次に \n が続いて 1 つの \r\n になるかもしれないので残すが、
-  // 直前も改行（\r\n\r・\r\r・\n\r）なら、次に何が来ても空行の区切り自体は確定しているので \n\n にする
-  // （次チャンク先頭に \n が来ても、空行として読み飛ばされる）。終端（flush）では末尾の \r も \n に確定させる。
-  const normalized = options.flush
-    ? stripped.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
-    : stripped
-        .replace(/\r\n/g, "\n")
-        .replace(/\r(?!$)/g, "\n")
-        .replace(/\n\r$/, "\n\n");
-  const blocks = normalized.split("\n\n");
+  const blocks = normalizeNewlines(buffer, options.flush === true).split("\n\n");
   const rest = blocks.pop() ?? "";
 
   const events: string[] = [];
@@ -39,4 +27,34 @@ export function takeSseEvents(buffer: string, options: TakeSseOptions = {}): { e
     if (data.length > 0) events.push(data.join("\n"));
   }
   return { events, rest };
+}
+
+/**
+ * ストリームの終端で、区切りの空行が届かないまま残った文字列から、イベントを取り出す（#95。以前は、gemini.ts が、
+ * BOM の除去・改行の正規化を、takeSseEvents と別に書き直していた）。
+ * @returns events: 残りに含まれていた、完結したとみなすイベントの data
+ *          incomplete: 空行・コメント以外の行が残っていたのに、イベントが 1 つも取り出せなかった（"dat" のような、
+ *                      書きかけの行で終わった）。呼び出し側は、途中で途切れた応答として扱う。
+ */
+export function flushSseEvents(rest: string): { events: string[]; incomplete: boolean } {
+  const { events } = takeSseEvents(`${rest}\n\n`, { flush: true });
+  const meaningful = normalizeNewlines(rest, true)
+    .split("\n")
+    .some((line) => line.trim() !== "" && !line.startsWith(":"));
+  return { events, incomplete: meaningful && events.length === 0 };
+}
+
+// 先頭の UTF-8 BOM（\uFEFF）を取り除き（1 行目の "data:" の一致を妨げないため）、改行を \n にそろえる。
+// 改行は、\r\n・\r・\n のいずれでもよい。
+// ストリームの途中では、末尾が単独の \r のとき次に \n が続いて 1 つの \r\n になるかもしれないので残すが、
+// 直前も改行（\r\n\r・\r\r・\n\r）なら、次に何が来ても空行の区切り自体は確定しているので \n\n にする
+// （次チャンク先頭に \n が来ても、空行として読み飛ばされる）。終端（flush）では末尾の \r も \n に確定させる。
+function normalizeNewlines(buffer: string, flush: boolean): string {
+  const stripped = buffer.startsWith("\uFEFF") ? buffer.slice(1) : buffer;
+  return flush
+    ? stripped.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
+    : stripped
+        .replace(/\r\n/g, "\n")
+        .replace(/\r(?!$)/g, "\n")
+        .replace(/\n\r$/, "\n\n");
 }
