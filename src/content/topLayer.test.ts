@@ -103,6 +103,19 @@ describe("keepOnTopLayer", () => {
     expect(host.hidePopover.mock.invocationCallOrder[0]).toBeLessThan(host.showPopover.mock.invocationCallOrder[0]!);
   });
 
+  it("ページの popover のフォームが matches を覆い隠しても、toggle で載せ直す（#92）", () => {
+    start();
+    const form = document.createElement("form");
+    form.setAttribute("popover", "");
+    form.innerHTML = `<input name="matches">`;
+    // jsdom は、フォームの名前つきの要素による覆い隠しを再現しないので、Chromium と同じ形に、手で覆い隠す。
+    Object.defineProperty(form, "matches", { value: form.querySelector("input"), configurable: true });
+    document.body.append(form);
+    form.dispatchEvent(new Event("toggle", { bubbles: false }));
+    vi.advanceTimersByTime(0);
+    expect(host.showPopover).toHaveBeenCalledTimes(1);
+  });
+
   it("<dialog> の open 属性・fullscreenchange でも、載せ直す", async () => {
     start();
     const dialog = document.createElement("dialog");

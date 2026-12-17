@@ -75,7 +75,7 @@ describe("ジョブ制御の非同期競合", () => {
     return { localData, sessionData, sentMessages, chromeMock };
   }
 
-  it("cancelJob の storage 削除完了前に再 startJob しても STALE_JOB_MS で空振りせず完了する", async () => {
+  it("cancelJob の storage 削除完了前に再 startJob しても、空振りせず完了する", async () => {
     let releaseRemove!: () => void;
     const removeGate = new Promise<void>((r) => (releaseRemove = r));
     let blockRemoveOnce = true;

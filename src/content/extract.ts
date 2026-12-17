@@ -8,7 +8,7 @@ import { sanitizeTitle, sanitizeUrlForPrompt } from "../shared/pageMeta";
 import { sliceSafe } from "../shared/text";
 import { docBody, docRoot, docTitle, elClosest, parentElementOf, queryAllIn } from "./dom";
 import { inlineText, normalize, serializeBlocks } from "./serialize";
-import { NOISE_SELECTOR, type PrunedClone, cleanClone, combinePruned, isRootHidden } from "./visibility";
+import { NOISE_SELECTOR, type PrunedClone, cleanClone, combinePruned } from "./visibility";
 
 // ホストページは、名前つきの要素で、文書とフォームの組み込みのプロパティを覆い隠せる（DOM Clobbering。#46）。
 // 文書と、フォームでありうる要素（生きた DOM の要素・祖先・ルートの候補）には、./dom の関数を使うこと
@@ -58,18 +58,26 @@ function truncate(text: string, maxChars: number): { text: string; truncated: bo
   return { text: sliceSafe(cut, end).trimEnd(), truncated: true };
 }
 
+// <title> が空のときの、タイトルの代わり: 最初の見える <h1> の文字（#50）。
+// 生きた DOM の <h1> は読まず、不要要素・非表示の要素を取り除いた複製から作る（DOM Clobbering と、非表示の文字の混入を避ける。#92）。
+// 不要要素の中・非表示の <h1> と、取り除いた後に文字が残らない <h1> は飛ばして、次の <h1> を使う。
+function headingTitle(doc: Document): string {
+  for (const heading of queryAllIn(doc, "h1")) {
+    if (elClosest(heading, NOISE_SELECTOR)) continue;
+    const cleaned = cleanClone(heading);
+    const text = cleaned ? inlineText(cleaned) : "";
+    if (text) return text;
+  }
+  return "";
+}
+
 export function extractPage(doc: Document, maxChars: number = MAX_PAGE_CHARS): ExtractedPage {
   const root = pickCleanedRoot(doc);
   const { text, truncated } = truncate(root ? serializeBlocks(root) : "", maxChars);
 
-  // 最初の <h1> が不要要素の中・非表示なら、次の（見える）<h1> を使う（#50）。
-  const visibleH1 = queryAllIn(doc, "h1").find((h) => !elClosest(h, NOISE_SELECTOR) && !isRootHidden(h));
-  // 注意: 生きた DOM の <h1> を、取り除き済みの複製として扱っている（DOM Clobbering と、非表示の文字の混入。#92 で直す）。
-  // 動作を変えないリファクタ（#98）なので、型の上の例外として、ここに残す。
-  const h1 = visibleH1 ? inlineText(visibleH1 as Element as PrunedClone) : "";
   return {
     // タイトルと URL は、そのまま Gemini へ送られる。ここで整形する（URL のユーザー情報・クエリ・フラグメントを除く。長さの上限）。
-    title: sanitizeTitle(normalize(docTitle(doc)) || h1),
+    title: sanitizeTitle(normalize(docTitle(doc)) || headingTitle(doc)),
     url: sanitizeUrlForPrompt(doc.location?.href ?? ""),
     text,
     truncated,

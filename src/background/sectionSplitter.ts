@@ -10,7 +10,7 @@
 //
 // 字句の扱い（正規表現だけでは、コメントや文字列の中の "<section>"・属性値の中の ">" で深さを誤る）:
 // 1 文字ずつ進む状態機械で、HTML コメント（<!-- ... -->）・rawtext 要素（<style> / <script> 等）・
-// タグ内の引用符文字列（"..." / '...'）・自己終了（<section ... />）を見分ける。各文字を 1 回だけ読む線形時間。
+// 属性値の引用符文字列（= の後ろの "..." / '...'）・自己終了（<section ... />）を見分ける。各文字を 1 回だけ読む線形時間。
 import { OPENING_FENCE, stripClosingFence } from "./codeFence";
 
 // 中身の文字列を HTML タグとして解釈しない要素（対応する終了タグが現れるまで飛ばす）
@@ -22,6 +22,7 @@ type LexerState =
   | "end-tag-open"
   | "tag-name"
   | "before-attr"
+  | "attr-name"
   | "attr-double"
   | "attr-single"
   | "before-value"
@@ -43,7 +44,10 @@ type LexerState =
 
 // 前置き文の後ろにある、コードフェンスの行（行頭の ``` と言語名・改行まで）
 const PREAMBLE_FENCE = /(?:^|\n)[ \t]*`{3,}[^\r\n`]*\r?\n/;
-// フェンスのない前置き文のときの、最初の HTML タグ（<!doctype> を含む）
+// フェンスのない前置き文のときの、文書の始まり: 行頭の <!doctype>・<html>・<head>・<body>・<main>・<section>。
+// 前置きの文の中に書かれたタグ名（例: 「`<main class="viz-screen">` を使った図解です」）は、行頭にないので当たらない（#88）。
+const DOCUMENT_START = /(?:^|\n)[ \t]*(<(?:!doctype\b|(?:html|head|body|main|section)[\s/>]))/i;
+// 応答が終わっても、フェンスも文書の始まりも見つからないときの、最初の HTML タグ（<!doctype> を含む）
 const FIRST_TAG = /<(?:!doctype\b|[a-z][a-z0-9-]*[\s/>])/i;
 
 function isAsciiAlpha(code: number): boolean {
@@ -155,10 +159,22 @@ export class SectionSplitter {
           break;
 
         case "before-attr":
-          if (ch === '"') {
-            this.state = "attr-double";
-          } else if (ch === "'") {
-            this.state = "attr-single";
+          // 属性名の前（属性名の後ろ・引用符の値の後ろも、ここで扱う）。"=" の後ろでない引用符は、
+          // HTML の仕様どおり属性名の一部とし、値の始まりとみなさない（#89。<p class="a""> で、次の引用符まで読み飛ばしていた）。
+          if (ch === "/") {
+            this.state = "self-closing";
+          } else if (ch === "=") {
+            this.state = "before-value";
+          } else if (ch === ">") {
+            completeTag(i + 1, false);
+          } else if (!isTagSpace(ch)) {
+            this.state = "attr-name";
+          }
+          break;
+
+        case "attr-name":
+          if (isTagSpace(ch)) {
+            this.state = "before-attr";
           } else if (ch === "/") {
             this.state = "self-closing";
           } else if (ch === "=") {
@@ -198,14 +214,12 @@ export class SectionSplitter {
           break;
 
         case "self-closing":
+          // ">" 以外は、属性名の前として読み直す（引用符も、属性名の一部。#89）
           if (ch === ">") {
             completeTag(i + 1, true);
-          } else if (ch === '"') {
-            this.state = "attr-double";
-          } else if (ch === "'") {
-            this.state = "attr-single";
-          } else if (ch !== "/") {
+          } else {
             this.state = "before-attr";
+            i -= 1;
           }
           break;
 
@@ -338,9 +352,12 @@ export class SectionSplitter {
     return stripClosingFence(this.buffer);
   }
 
-  // 先頭の前置き文とコードフェンスを取り除く（最初の HTML タグより前を捨てる）。
-  // まだ判断できない（フェンスや最初のタグが、まだ届いていない）なら false。
-  // 例: "以下に図解します。\n```html\n<!doctype html>..."（前置き文がないと、互換モードに落ちて、先頭に生の文字が出る）
+  // 先頭の前置き文とコードフェンスを取り除く（文書の始まりより前を捨てる）。
+  // まだ判断できない（フェンスや文書の始まりが、まだ届いていない）なら false。
+  // 例: "以下に図解します。\n```html\n<!doctype html>..."（前置き文を残すと、図解の先頭に、前置きの文とフェンスの行が出る）
+  // 前置きの文の中のタグ名（"`<main>` を使った図解です"）を、本文の始まりと取り違えないよう、届いている途中は、
+  // 行頭の文書の始まり（DOCUMENT_START）でだけ決める。フェンスの行が、後の差分で届くことがあるため（#88）。
+  // 応答が終わったときだけ、行頭でない最初のタグも受け入れる（一括の表示の stripCodeFence に近づける）。
   private checkFence(final = false): boolean {
     const text = this.buffer.trimStart();
     let body: string | undefined;
@@ -351,13 +368,14 @@ export class SectionSplitter {
       if (fence) {
         body = text.slice(fence.index + fence[0].length);
       } else {
-        const tag = FIRST_TAG.exec(text);
-        if (tag) body = text.slice(tag.index);
+        const start = DOCUMENT_START.exec(text);
+        if (start) body = text.slice(start.index + start[0].length - start[1]!.length);
       }
     }
     if (body === undefined) {
       if (!final) return false; // 前置きの途中かもしれない。次の追加を待つ。
-      body = text.replace(OPENING_FENCE, "");
+      const tag = FIRST_TAG.exec(text);
+      body = tag ? text.slice(tag.index) : text.replace(OPENING_FENCE, "");
     }
     this.buffer = body;
     this.scanned = 0;
