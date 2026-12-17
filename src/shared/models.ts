@@ -3,10 +3,10 @@
 // モデル名の打ち間違い（例: 「gemini-」の付け忘れ）を防ぎ、保存済みのモデルが
 // このキーで使えるかも確認できる。
 import { INVALID_API_KEY_FORMAT_MESSAGE, isValidApiKeyFormat } from "./apiKey";
-import { GEMINI_ENDPOINT } from "./constants";
+import { API_MAX_RESPONSE_CHARS, GEMINI_ENDPOINT } from "./constants";
 import { createFetchGuard } from "./fetchGuard";
 import { isRecord } from "./guards";
-import { describeApiError, parseApiError } from "./geminiError";
+import { GEMINI_MALFORMED_RESPONSE_MESSAGE, GEMINI_NETWORK_ERROR_MESSAGE, describeHttpError } from "./geminiError";
 
 export interface ModelInfo {
   /** generateContent に渡すモデル名（"models/" は付かない） */
@@ -121,8 +121,13 @@ export async function listModels(apiKey: string, options?: ListModelsOptions): P
       });
 
       if (!response.ok) {
-        const errorBody = await response.json().catch(() => ({}));
-        throw new ModelListError(describeApiError(parseApiError(response.status, errorBody), [apiKey, key]));
+        // 本体を読む途中の時間切れ・中止は、下の catch で分ける（describeHttpError は、打ち切りを握りつぶさない）
+        const message = await describeHttpError(response, {
+          secrets: [apiKey, key],
+          maxChars: API_MAX_RESPONSE_CHARS,
+          signal: guard.signal,
+        });
+        throw new ModelListError(message);
       }
 
       const text = await response.text();
@@ -130,14 +135,14 @@ export async function listModels(apiKey: string, options?: ListModelsOptions): P
       try {
         parsed = JSON.parse(text);
       } catch {
-        throw new ModelListError("Gemini API から不正な形式の応答が返されました。");
+        throw new ModelListError(GEMINI_MALFORMED_RESPONSE_MESSAGE);
       }
       if (!isRecord(parsed)) {
-        throw new ModelListError("Gemini API から不正な形式の応答が返されました。");
+        throw new ModelListError(GEMINI_MALFORMED_RESPONSE_MESSAGE);
       }
       const body = parsed;
       if (body.models !== undefined && !Array.isArray(body.models)) {
-        throw new ModelListError("Gemini API から不正な形式の応答が返されました。");
+        throw new ModelListError(GEMINI_MALFORMED_RESPONSE_MESSAGE);
       }
 
       raw.push(...((body.models as RawModel[] | undefined) ?? []));
@@ -164,7 +169,7 @@ export async function listModels(apiKey: string, options?: ListModelsOptions): P
       if (options?.signal?.aborted) throw new DOMException("aborted", "AbortError");
       if (error instanceof ModelListError) throw error;
       if (guard.timedOut) throw new ModelListError("応答に時間がかかりすぎたため中断しました。");
-      throw new ModelListError("Gemini API に接続できませんでした。ネットワークを確認してください。");
+      throw new ModelListError(GEMINI_NETWORK_ERROR_MESSAGE);
     } finally {
       guard.dispose();
     }

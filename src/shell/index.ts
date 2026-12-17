@@ -10,7 +10,7 @@
 //
 // 接続の手順は shared/messages.ts。殻は、ホストの合図（VIEWER_INIT）の、トークンを確かめ、子フレームの準備ができたら、
 // 受け取ったポートを、そのまま子フレームに渡す。以後、殻は何もしない（やりとりは、親 ⇔ 子フレームの、ポートの上）。
-import { VIEWER_INIT, type ViewerInitMessage, parseViewerInit } from "../shared/messages";
+import { VIEWER_INIT, type ViewerInitMessage, acceptViewerInit } from "../shared/messages";
 
 // 親が、iframe の URL のフラグメントに入れたトークン。子フレームにも、同じ値を渡す。
 // iframe を作った者（親）が決める値なので、サイトが自分で殻を埋め込めば、サイトはトークンを知っている（#85）。
@@ -19,10 +19,9 @@ const token = window.location.hash.slice(1);
 let connected = false;
 
 function onInit(event: MessageEvent): void {
-  if (connected || event.source !== window.parent) return;
-  const init = parseViewerInit(event.data);
-  const [port] = event.ports;
-  if (!init || !port || token === "" || init.token !== token) return;
+  if (connected) return;
+  const port = acceptViewerInit(event, { token, source: window.parent });
+  if (!port) return;
   connected = true;
   window.removeEventListener("message", onInit);
 

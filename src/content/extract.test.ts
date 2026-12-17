@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { analyzeStructure } from "../background/structure";
-import { colorAlpha, extractPage } from "./extract";
+import { extractPage } from "./extract";
+import { colorAlpha } from "./visibility";
 
 function parse(html: string): Document {
   return new DOMParser().parseFromString(html, "text/html");

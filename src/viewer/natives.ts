@@ -27,14 +27,11 @@
 // 「this を失う」ことへの警告（unbound-method）は、当てはまらない。
 /* oxlint-disable typescript/unbound-method */
 
+import { accessorOf } from "../shared/intrinsics";
 import { getterOf, reflectApply, uncurryThis } from "./primordials";
 
-type Getter = (target: object) => unknown;
-
-// プロトタイプのアクセサを取り出す。なければ（この環境にない）、対象のプロパティを、直接読む。
-function accessor(proto: object, key: string): Getter {
-  return getterOf(proto, key) ?? ((target) => (target as Record<string, unknown>)[key]);
-}
+// プロトタイプのアクセサを取り出す。なければ（この環境にない）、対象のプロパティを、直接読む（src/shared/intrinsics.ts）。
+const accessor = (proto: object, key: string): ((target: object) => unknown) => accessorOf<unknown>(proto, key);
 
 // ---------- 文書 ----------
 

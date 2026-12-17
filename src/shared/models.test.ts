@@ -145,6 +145,31 @@ describe("listModels", () => {
     expect((error as Error).message).toMatch(/API キーが無効.*API_KEY_INVALID/);
   });
 
+  it("HTTP エラーの本体を読む途中で時間切れになったら、時間切れとして伝える（#94）", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((_url: string, init: RequestInit) => {
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              init.signal?.addEventListener("abort", () => {
+                controller.error(new DOMException("aborted", "AbortError"));
+              });
+            },
+          });
+          return Promise.resolve(new Response(stream, { status: 503 }));
+        }),
+      );
+
+      const assertion = expect(listModels("k")).rejects.toThrow(/時間がかかりすぎた/);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("接続できないときは、ネットワークの確認を促す", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
 
