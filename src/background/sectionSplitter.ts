@@ -43,7 +43,10 @@ type LexerState =
 
 // 前置き文の後ろにある、コードフェンスの行（行頭の ``` と言語名・改行まで）
 const PREAMBLE_FENCE = /(?:^|\n)[ \t]*`{3,}[^\r\n`]*\r?\n/;
-// フェンスのない前置き文のときの、最初の HTML タグ（<!doctype> を含む）
+// フェンスのない前置き文のときの、文書の始まり: 行頭の <!doctype>・<html>・<head>・<body>・<main>・<section>。
+// 前置きの文の中に書かれたタグ名（例: 「`<main class="viz-screen">` を使った図解です」）は、行頭にないので当たらない（#88）。
+const DOCUMENT_START = /(?:^|\n)[ \t]*(<(?:!doctype\b|(?:html|head|body|main|section)[\s/>]))/i;
+// 応答が終わっても、フェンスも文書の始まりも見つからないときの、最初の HTML タグ（<!doctype> を含む）
 const FIRST_TAG = /<(?:!doctype\b|[a-z][a-z0-9-]*[\s/>])/i;
 
 function isAsciiAlpha(code: number): boolean {
@@ -338,9 +341,12 @@ export class SectionSplitter {
     return stripClosingFence(this.buffer);
   }
 
-  // 先頭の前置き文とコードフェンスを取り除く（最初の HTML タグより前を捨てる）。
-  // まだ判断できない（フェンスや最初のタグが、まだ届いていない）なら false。
-  // 例: "以下に図解します。\n```html\n<!doctype html>..."（前置き文がないと、互換モードに落ちて、先頭に生の文字が出る）
+  // 先頭の前置き文とコードフェンスを取り除く（文書の始まりより前を捨てる）。
+  // まだ判断できない（フェンスや文書の始まりが、まだ届いていない）なら false。
+  // 例: "以下に図解します。\n```html\n<!doctype html>..."（前置き文を残すと、図解の先頭に、前置きの文とフェンスの行が出る）
+  // 前置きの文の中のタグ名（"`<main>` を使った図解です"）を、本文の始まりと取り違えないよう、届いている途中は、
+  // 行頭の文書の始まり（DOCUMENT_START）でだけ決める。フェンスの行が、後の差分で届くことがあるため（#88）。
+  // 応答が終わったときだけ、行頭でない最初のタグも受け入れる（一括の表示の stripCodeFence に近づける）。
   private checkFence(final = false): boolean {
     const text = this.buffer.trimStart();
     let body: string | undefined;
@@ -351,13 +357,14 @@ export class SectionSplitter {
       if (fence) {
         body = text.slice(fence.index + fence[0].length);
       } else {
-        const tag = FIRST_TAG.exec(text);
-        if (tag) body = text.slice(tag.index);
+        const start = DOCUMENT_START.exec(text);
+        if (start) body = text.slice(start.index + start[0].length - start[1]!.length);
       }
     }
     if (body === undefined) {
       if (!final) return false; // 前置きの途中かもしれない。次の追加を待つ。
-      body = text.replace(OPENING_FENCE, "");
+      const tag = FIRST_TAG.exec(text);
+      body = tag ? text.slice(tag.index) : text.replace(OPENING_FENCE, "");
     }
     this.buffer = body;
     this.scanned = 0;

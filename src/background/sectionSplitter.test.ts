@@ -170,6 +170,31 @@ describe("SectionSplitter", () => {
       expect(out).toEqual([HEAD + A, B]);
     });
 
+    it("前置きの文の中のタグ名を、本文の始まりと取り違えない（フェンスが後の差分で届いても。#88）", () => {
+      const preamble = "以下は `<main class=\"viz-screen\">` を使った図解です。\n";
+      const withFence = preamble + "```html\n" + DOC + "\n```\n";
+      // 前置きの文だけが先に届き、フェンスの行が、後の差分に分かれて届く
+      const splitter = new SectionSplitter();
+      const out: string[] = [];
+      for (const delta of [preamble, "``", "`html\n", DOC.slice(0, 40), DOC.slice(40)]) out.push(...splitter.push(delta));
+      expect(out).toEqual([HEAD + A, B]);
+      expect(splitter.finish(false)).toBe(TAIL);
+      for (const size of [1, 4, 9, 30, withFence.length]) {
+        const { units, tail } = run(withFence, size);
+        expect(units, `区切り ${size}`).toEqual([HEAD + A, B]);
+        expect(tail, `区切り ${size}`).toBe(TAIL);
+      }
+    });
+
+    it("フェンスがなく、前置きの文の中にタグ名があっても、行頭の文書の始まりから始める（#88）", () => {
+      const doc = "`<section>` ごとに分けた図解です。\n" + DOC;
+      for (const size of [1, 7, doc.length]) {
+        const { units, tail } = run(doc, size);
+        expect(units, `区切り ${size}`).toEqual([HEAD + A, B]);
+        expect(tail, `区切り ${size}`).toBe(TAIL);
+      }
+    });
+
     it("フェンスがなければ、先頭の空白だけ取り除き、本文は変えない", () => {
       expect(run("\n  " + DOC, 9).units).toEqual([HEAD + A, B]);
     });
