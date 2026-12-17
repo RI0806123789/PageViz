@@ -23,7 +23,7 @@
 // 追加された部分だけを対象に、描画前の状態を作る（すでに対象にした要素は、描画の後でも、やり直さない）。
 // 終わり（finish）までは、描画が済んでも、片付けない（後から単位が届くため）。
 import { VIEWER_PLAY_WAIT_MS } from "../shared/constants";
-import { type CollectContext, type Step, collectChildren } from "./drawCollect";
+import { type CollectContext, type Step, collectChildren, stepRole } from "./drawCollect";
 import { createDrawCursors } from "./drawCursors";
 import { BLOCK_GAP_MS, MAX_DRAW_CURSORS, SETTLE_MARGIN_MS, isVisibleEnough, planSteps, scheduleUnit } from "./drawPlan";
 import { STYLE, clearStep, markStep, startStep } from "./drawStyle";
@@ -202,15 +202,18 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
       return;
     }
     const wait = start - now;
-    const timings = planSteps(unit.steps);
+    // 要素の多い図では、文字・目盛り・点の印はカーソルで追わず、まとめて出す（#82。drawPlan.planSteps）。
+    const timings = planSteps(unit.steps.map((step) => ({ kind: step.kind, role: stepRole(step, tag === "svg") })));
     let endAt = start;
     for (const [i, { delay, duration }] of timings.entries()) {
       startStep(unit.steps[i]!.el, wait + delay, duration);
-      endAt = start + delay + duration;
+      // 並行して現れる要素があるので、最後に出終わる時刻を取る（配列の最後とは限らない）。
+      endAt = Math.max(endAt, start + delay + duration);
     }
     if (usesCursor) {
       cursorAvailableAt[slot] = endAt;
-      cursors.track(unit.steps);
+      const traced = unit.steps.filter((_, i) => timings[i]?.traced === true);
+      if (traced.length > 0) cursors.track(traced);
     } else {
       blockAvailableAt = start + BLOCK_GAP_MS;
     }

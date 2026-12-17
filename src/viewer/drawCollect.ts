@@ -7,10 +7,11 @@
 //  - 表: 外枠、caption、行
 //  - 画像などのメディア: それ自身
 //  - 文章のブロック: 子に別の単位になるもの（ブロック・図・表・画像）を持たない要素。背景・罫線のある入れ物は、先に現れる
-import { type BarDirection, type Box, type StepKind, findBars } from "./drawPlan";
+import { type BarDirection, type Box, type StepKind, type StepRole, findBars } from "./drawPlan";
 import {
   attributeOf,
   childrenOf,
+  hasClass,
   hasInlineStyle,
   localNameOf,
   nextElementOf,
@@ -117,6 +118,39 @@ function svgSteps(svg: Element, ctx: CollectContext): Step[] {
     }
     return { el, kind: "sweep" };
   });
+}
+
+// 点の印（折れ線の上の小さな丸など）とみなす大きさ（図の座標で、直径）の上限。
+const MARKER_MAX = 16;
+// カーソルで追わない、文字・画像の要素
+const AUX_TAGS = new Set(["text", "image", "use", "foreignobject"]);
+// 線として描かれたときに、主役の線（推移の線・矢印の線）とみなす要素。直線の line（軸など）は含めない。
+const LEAD_TAGS = new Set(["polyline", "path"]);
+
+// 小さな丸（点の印）か。大きさを測れれば、それで、測れなければ（jsdom など）属性の半径で判断する。
+function isMarker(el: Element): boolean {
+  const box = boxOf(el);
+  if (box.width > 0 || box.height > 0) return Math.max(box.width, box.height) <= MARKER_MAX;
+  const radii = ["r", "rx", "ry"].map((name) => parseFloat(attributeOf(el, name) ?? ""));
+  const known = radii.filter((r) => Number.isFinite(r));
+  return known.length > 0 && known.every((r) => r * 2 <= MARKER_MAX);
+}
+
+/**
+ * SVG の図の中での、要素の役割（drawPlan.planSteps が、要素の多い図で使う。#82）。DOM を読むだけ。
+ * 図の地（svg 自身）・文字・目盛りの点線（viz-grid）・点の印は補助（"aux"）、
+ * 塗りのない折れ線・曲線は主役の線（"lead"）、それ以外は形（"shape"）。
+ * 図でない単位（表・文章のブロック）の要素は、すべて形（"shape"）。
+ */
+export function stepRole(step: Step, inSvg: boolean): StepRole {
+  if (!inSvg) return "shape";
+  const { el, kind } = step;
+  const tag = localNameOf(el);
+  if (tag === "svg" || AUX_TAGS.has(tag)) return "aux";
+  if (hasClass(el, "viz-grid")) return "aux";
+  if ((tag === "circle" || tag === "ellipse") && kind !== "draw" && isMarker(el)) return "aux";
+  if (kind === "draw" && LEAD_TAGS.has(tag)) return "lead";
+  return "shape";
 }
 
 function hasBox(style: CSSStyleDeclaration): boolean {
