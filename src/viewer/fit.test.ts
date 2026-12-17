@@ -31,17 +31,46 @@ describe("fitScale（画面に収まる倍率）", () => {
 });
 
 describe("screenStyles（main のインラインのスタイル）", () => {
-  it("倍率 1 なら空（スタイルを外す）", () => {
-    expect(screenStyles(1)).toEqual({});
+  it("倍率 1 でも、最小の高さを、比べる基準と同じ画面の高さ（px）にする（#93）", () => {
+    expect(screenStyles(1, 785)).toEqual({ "min-height": "785px" });
   });
 
   it("縮めるときは、幅と最小の高さを 1/倍率 に広げて、左上を起点に縮める（見た目は画面いっぱいのまま）", () => {
-    expect(screenStyles(0.8)).toEqual({
+    expect(screenStyles(0.8, 800)).toEqual({
       transform: "scale(0.8)",
       "transform-origin": "0 0",
       width: "125%",
-      "min-height": "125vh",
+      "min-height": "1000px",
     });
+  });
+
+  it("画面の高さが読めない（0）ときは、最小の高さを当てない（部品集の 100vh のまま）", () => {
+    expect(screenStyles(1, 0)).toEqual({});
+    expect(screenStyles(0.8, 0)).toEqual({ transform: "scale(0.8)", "transform-origin": "0 0", width: "125%" });
+  });
+});
+
+// 横のスクロールバーがある画面の模型（#93）。Chrome の vh はスクロールバーの分を引かないが、
+// 比べる基準の clientHeight は引く。main の見た目の高さ = 倍率 × max(中身, 最小の高さ)。
+describe("横のスクロールバーがあるとき（#93）", () => {
+  const VH = 800; // 100vh
+  const CLIENT = 785; // 横のスクロールバー（15px）を除いた高さ
+  const minHeightPx = (styles: Record<string, string>): number => {
+    const value = styles["min-height"];
+    if (value === undefined) return VH; // 部品集の min-height:100vh
+    if (value.endsWith("vh")) return (Number.parseFloat(value) / 100) * VH;
+    return Number.parseFloat(value);
+  };
+  const heightAt = (content: number) => (s: number) => s * Math.max(content, minHeightPx(screenStyles(s, CLIENT)));
+
+  it("中身が収まっていれば、縮めない", () => {
+    expect(fitScale(heightAt(600), CLIENT)).toBe(1);
+  });
+
+  it("中身が少しはみ出すだけなら、下限まで縮めない", () => {
+    const scale = fitScale(heightAt(900), CLIENT);
+    expect(scale).toBeGreaterThan(SCREEN_MIN_SCALE);
+    expect(heightAt(900)(scale)).toBeLessThanOrEqual(CLIENT + 0.5);
   });
 });
 

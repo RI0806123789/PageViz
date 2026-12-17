@@ -7,10 +7,10 @@ import {
   parseContentEvent,
 } from "../shared/messageGuard";
 import { assertNever } from "../shared/guards";
-import { getJobState } from "../shared/storage";
 import { seedDevApiKey } from "./dev-key";
 import {
   cancelJob,
+  getJobStateForPopup,
   handleOverlayClosed,
   handleTabRemoved,
   handleTabUpdated,
@@ -52,7 +52,8 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
         case "CANCEL":
           return respond(cancelJob(request.tabId), sendResponse);
         case "GET_STATE":
-          return respond(getJobState(request.tabId), sendResponse);
+          // 保存された状態をそのまま返さず、止まった旧サービスワーカーの「処理中」を片付けてから返す（#90）
+          return respond(getJobStateForPopup(request.tabId), sendResponse);
         default:
           return assertNever(request, "ポップアップからの依頼");
       }

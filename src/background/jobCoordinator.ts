@@ -61,6 +61,8 @@ export interface JobCoordinator {
   /** 実行中の処理があれば、通信を打ち切り、次の段階に進まないようにする（状態は書かない）。 */
   readonly abortRunningJob: (tabId: number) => void;
   readonly cancelJob: (tabId: number) => Promise<JobState>;
+  /** ポップアップの GET_STATE。止まった旧サービスワーカーが残した「処理中」は、待機に戻して返す（#90）。 */
+  readonly getState: (tabId: number) => Promise<JobState>;
   readonly restoreJob: (tabId: number) => Promise<JobState>;
   readonly handleOverlayClosed: (tabId: number, streamId?: string) => Promise<void>;
   readonly handleTabRemoved: (tabId: number) => Promise<void>;
@@ -309,19 +311,56 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
     const hadRunning = runningJobs.has(tabId);
     const rev = interruptJob(tabId);
     let orphanOverlay = false;
+    let result: JobState = idleState();
     await enqueueStateOp(tabId, async () => {
       if (removedTabs.has(tabId)) return;
       // 直後に新しい startJob が始まり、すでに段階を進めて状態を書いていたら上書きしない
       // （まだ段階に入っていない新しい処理の「待機」への巻き戻しは、前の処理の残り状態を消すために行う）。
       const active = runningJobs.get(tabId);
       if (revisions.get(tabId) !== rev && (!active || active.enteredStage)) return;
-      if (!hadRunning) orphanOverlay = mayHaveOverlay(await deps.getJobState(tabId));
+      if (!hadRunning) {
+        const stored = await deps.getJobState(tabId);
+        // 処理が done まで終わった後に「中止」が届いた（ポップアップの表示が、まだ「生成中」だった）。
+        // 中止するものはないので、状態も表示もそのまま残し、done を返す（ポップアップは「元の表示に戻す」を出す）。
+        // 以前は、待機だけを書き、図解がページに残ったまま「元のページは変更されていません」と出ていた（#91）。
+        // 実行中の処理が done を書いた直後（runningJobs から消える前）なら、その処理が中止に気づいて表示を取り除くので、ここには来ない。
+        if (stored.status === "done") {
+          result = stored;
+          return;
+        }
+        orphanOverlay = mayHaveOverlay(stored);
+      }
       await deps.setJobState(tabId, idleState());
     });
     if (orphanOverlay && revisions.get(tabId) === rev && !removedTabs.has(tabId)) {
       await deps.sendToTab(tabId, { type: "RESTORE", immediate: true }).catch(() => undefined);
     }
-    return idleState();
+    return result;
+  }
+
+  /**
+   * 処理状態の読み出し（ポップアップの GET_STATE）。
+   * 保存された状態が「処理中」なのに、このサービスワーカーが実行中の処理を持たないなら、止まった旧サービスワーカーの
+   * 孤立状態（処理は、もう進まない）。そのまま返すと、ポップアップが「生成中」と増え続ける秒数を出し続けるので、
+   * 待機に戻して返し、書きかけの表示がページに残っていれば取り除く（cancelJob の孤立状態の片付けと同じ。#90）。
+   * 実行中の処理は、startJob が非同期の処理の前に runningJobs へ登録するので、メモリ上の情報で正確に分かる（時間の目安は使わない）。
+   */
+  async function getState(tabId: number): Promise<JobState> {
+    const rev = revisions.get(tabId);
+    let orphanOverlay = false;
+    const state = await enqueueStateOp(tabId, async (): Promise<JobState> => {
+      const stored = await deps.getJobState(tabId);
+      if (stored.status !== "loading" || runningJobs.has(tabId)) return stored;
+      // 読んでいる間に、別の解除・新しい処理が起きていたら、それに任せる（状態を書かない）。
+      if (removedTabs.has(tabId) || revisions.get(tabId) !== rev) return stored;
+      orphanOverlay = mayHaveOverlay(stored);
+      await deps.setJobState(tabId, idleState());
+      return idleState();
+    });
+    if (orphanOverlay && revisions.get(tabId) === rev && !removedTabs.has(tabId)) {
+      await deps.sendToTab(tabId, { type: "RESTORE", immediate: true }).catch(() => undefined);
+    }
+    return state;
   }
 
   // ---------- 処理の本体 ----------
@@ -625,6 +664,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
     startJob,
     abortRunningJob,
     cancelJob,
+    getState,
     restoreJob,
     handleOverlayClosed,
     handleTabRemoved,

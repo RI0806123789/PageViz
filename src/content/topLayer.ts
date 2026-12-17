@@ -23,7 +23,7 @@
 //   - ページが <dialog>.showModal() で開いた間は、ページの他の要素は、操作できなくなる（inert）。後から載せた
 //     このホストも含まれる。見た目の上では、結果が上に出るが、その間は、閉じるボタンを押せない（dialog が閉じれば、戻る）。
 //   - IntersectionObserver v2 に対応していないブラウザでは、2 だけで動く（Chrome は、74 から対応）。
-import { addListener, docRoot } from "./dom";
+import { addListener, docRoot, elMatches } from "./dom";
 import { promotionDelay } from "./promotion";
 
 // 載せ直しの頻度の上限（時間の窓と、その中の回数）は、promotion.ts。
@@ -152,7 +152,7 @@ export function keepOnTopLayer(options: TopLayerOptions): TopLayerHandle {
 
   // 2. ページの Top Layer の切り替え（速く反応するための経路。ページが止めても、1 が働く）
   const isTopLayerElement = (target: EventTarget | null): boolean =>
-    target instanceof Element && target !== host && target.matches("[popover], dialog");
+    target instanceof Element && target !== host && elMatches(target, "[popover], dialog");
   addListener(document, "toggle", (event) => isTopLayerElement(event.target) && schedule(), { capture: true, signal });
   addListener(document, "fullscreenchange", () => schedule(), { capture: true, signal });
   // ページが、ホスト自身を hidePopover() で閉じた（#46）。自分の載せ直し（hide → show）では、閉じたままにならないので、

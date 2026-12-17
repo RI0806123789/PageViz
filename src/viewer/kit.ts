@@ -126,6 +126,7 @@ g:has(> .viz-node.viz-fill,> .viz-bar)>:is(text,tspan).viz-on-color,g:has(> .viz
 // - 図は、枠の残りの高さに合わせて縮む（flex。比率は viewBox のまま、preserveAspectRatio の既定で中央に収める）。
 // - 文字と余白は、従来の縦 1 列より詰める（見出し・タイルの数値・表のセルの余白）。本文・表の 16px は変えない。
 // - 逐次の表示では、<section> が届くたびに、列の数が変わり、並べ直される。
+// - main の min-height:100vh は、仮の値。viewer（fit.ts）が、横のスクロールバーを除いた画面の高さ（px）で上書きする（#93）。
 const S = `main.${SCREEN_CLASS}`;
 const SCREEN = `
 ${S}{box-sizing:border-box;max-width:none;width:100%;min-height:100vh;margin:0;padding:16px 20px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto;grid-auto-rows:1fr;gap:12px 16px}

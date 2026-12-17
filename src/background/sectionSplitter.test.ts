@@ -113,6 +113,19 @@ describe("SectionSplitter", () => {
       }
     });
 
+    it("属性名の位置の余分な引用符は、属性名の一部（値の始まりではない）。単位の切り出しを止めない（#89）", () => {
+      const doc = '<main><section><p class="a"">x</p></section><section>y</section><section>z</section></main>';
+      for (const size of [1, 3, doc.length]) {
+        const { units, tail, emitted } = run(doc, size);
+        expect(units, `区切り ${size}`).toEqual(['<main><section><p class="a"">x</p></section>', "<section>y</section>", "<section>z</section>"]);
+        expect(tail).toBe("</main>");
+        expect(emitted).toBe(3);
+      }
+      // 属性名の先頭の引用符・自己終了の / の後ろの引用符も、同じ扱い
+      const other = `<section><p 'a b="c">x</p><br/"><img/'></section>${A}`;
+      expect(run(other, 2).units).toEqual([`<section><p 'a b="c">x</p><br/"><img/'></section>`, A]);
+    });
+
     it("<section/> は HTML5 では自己終了せず開く。閉じタグが来るまで、1 つの単位に含める", () => {
       const selfClose = `${HEAD}<section/><p>中</p></section>${A}${TAIL}`;
       for (const size of [1, 5, 20]) {
@@ -168,6 +181,31 @@ describe("SectionSplitter", () => {
       const out: string[] = [];
       for (const ch of "```html\n" + DOC) out.push(...splitter.push(ch));
       expect(out).toEqual([HEAD + A, B]);
+    });
+
+    it("前置きの文の中のタグ名を、本文の始まりと取り違えない（フェンスが後の差分で届いても。#88）", () => {
+      const preamble = "以下は `<main class=\"viz-screen\">` を使った図解です。\n";
+      const withFence = preamble + "```html\n" + DOC + "\n```\n";
+      // 前置きの文だけが先に届き、フェンスの行が、後の差分に分かれて届く
+      const splitter = new SectionSplitter();
+      const out: string[] = [];
+      for (const delta of [preamble, "``", "`html\n", DOC.slice(0, 40), DOC.slice(40)]) out.push(...splitter.push(delta));
+      expect(out).toEqual([HEAD + A, B]);
+      expect(splitter.finish(false)).toBe(TAIL);
+      for (const size of [1, 4, 9, 30, withFence.length]) {
+        const { units, tail } = run(withFence, size);
+        expect(units, `区切り ${size}`).toEqual([HEAD + A, B]);
+        expect(tail, `区切り ${size}`).toBe(TAIL);
+      }
+    });
+
+    it("フェンスがなく、前置きの文の中にタグ名があっても、行頭の文書の始まりから始める（#88）", () => {
+      const doc = "`<section>` ごとに分けた図解です。\n" + DOC;
+      for (const size of [1, 7, doc.length]) {
+        const { units, tail } = run(doc, size);
+        expect(units, `区切り ${size}`).toEqual([HEAD + A, B]);
+        expect(tail, `区切り ${size}`).toBe(TAIL);
+      }
     });
 
     it("フェンスがなければ、先頭の空白だけ取り除き、本文は変えない", () => {
