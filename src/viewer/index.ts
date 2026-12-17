@@ -30,7 +30,7 @@ import {
   VIEWER_STREAM_END,
   VIEWER_STREAM_START,
   type ViewerReadyMessage,
-  parseViewerInit,
+  acceptViewerInit,
   parseViewerMessage,
 } from "../shared/messages";
 import { type Drawing, startDrawing } from "./draw";
@@ -215,10 +215,9 @@ function onPortMessage(event: MessageEvent): void {
 // 接続の合図。親（window.parent）から、トークンが一致し、ポートが添えられているときだけ、1 回だけ受け付ける。
 // ホストページのスクリプトも、window.frames[n].postMessage で送れるが、トークンを知らないので、無視される。
 function onInit(event: MessageEvent): void {
-  if (port !== null || event.source !== window.parent) return;
-  const init = parseViewerInit(event.data);
-  const [received] = event.ports;
-  if (!init || !received || token === "" || init.token !== token) return;
+  if (port !== null) return;
+  const received = acceptViewerInit(event, { token, source: window.parent });
+  if (!received) return;
 
   port = received;
   port.onmessage = onPortMessage;

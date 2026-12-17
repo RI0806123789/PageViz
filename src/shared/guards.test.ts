@@ -8,6 +8,20 @@ describe("isRecord", () => {
   });
 });
 
+describe("isRecord（組み込みの差し替えへの備え。#96）", () => {
+  it("読み込みの後に Array.isArray を差し替えても、判定が変わらない（viewer の parseViewerMessage も使う）", () => {
+    const original = Array.isArray;
+    try {
+      Array.isArray = ((_: unknown): _ is unknown[] => true) as typeof Array.isArray;
+      expect(isRecord({ type: "x" })).toBe(true);
+      Array.isArray = ((_: unknown): _ is unknown[] => false) as typeof Array.isArray;
+      expect(isRecord([])).toBe(false);
+    } finally {
+      Array.isArray = original;
+    }
+  });
+});
+
 describe("assertNever", () => {
   it("到達したら、値と文脈を含む例外を投げる", () => {
     expect(() => assertNever({ type: "X" } as never, "テスト")).toThrow(/テスト.*扱っていない値.*"type":"X"/);

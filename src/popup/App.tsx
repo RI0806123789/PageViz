@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ACTION_LABEL } from "../shared/constants";
-import { type BackgroundRequest, type JobState, jobStorageKey, loadingState, parseJobState } from "../shared/messages";
+import { type BackgroundRequest, type JobState, idleState, jobStorageKey, loadingState, parseJobState } from "../shared/messages";
 import { giveConsent } from "../shared/storage";
 import { ConsentView } from "./ConsentView";
 import { Header } from "../ui/Header";
 import { GenerationProgress } from "./GenerationProgress";
-
-const IDLE: JobState = { status: "idle" };
 
 // サービスワーカーの応答は、型の宣言を信用せず、実行時に形を確かめる。読めない応答は、通信の失敗として扱う
 // （呼び出し側の catch が、エラーの表示にする）。
@@ -20,7 +18,7 @@ async function send(request: BackgroundRequest): Promise<JobState> {
 export function App() {
   const [tabId, setTabId] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
-  const [job, setJob] = useState<JobState>(IDLE);
+  const [job, setJob] = useState<JobState>(idleState);
   const [showConsent, setShowConsent] = useState(false);
   const [needsApiKey, setNeedsApiKey] = useState(false);
   const [cancelled, setCancelled] = useState(false);
@@ -69,7 +67,7 @@ export function App() {
         if (!mountedRef.current || hasLiveUpdateRef.current) return;
         applyJob(initial);
       } catch {
-        // サービスワーカー未応答時は IDLE のまま操作可能にする
+        // サービスワーカー未応答時は 待機のまま操作可能にする
       } finally {
         if (mountedRef.current) setReady(true);
       }
@@ -83,7 +81,7 @@ export function App() {
     const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area !== "session" || !(key in changes)) return;
       // 取り除かれた（newValue がない）・形が壊れている状態は、待機として扱う（storage.ts の getJobState と同じ）。
-      const next = parseJobState(changes[key]?.newValue) ?? IDLE;
+      const next = parseJobState(changes[key]?.newValue) ?? idleState();
       if (cancellingRef.current && next.status !== "idle") return;
       hasLiveUpdateRef.current = true;
       applyJob(next);
@@ -107,10 +105,10 @@ export function App() {
       const result = await send({ type: "START", tabId });
       if (!mountedRef.current || opSeqRef.current !== seq) return;
       if (result.status === "error" && result.code === "NO_CONSENT") {
-        setJob(IDLE);
+        setJob(idleState());
         setShowConsent(true);
       } else if (result.status === "error" && result.code === "NO_API_KEY") {
-        setJob(IDLE);
+        setJob(idleState());
         setNeedsApiKey(true);
       } else {
         applyJob(result);
@@ -160,13 +158,13 @@ export function App() {
     const seq = ++opSeqRef.current;
     cancellingRef.current = true;
     setCancelled(true);
-    setJob(IDLE); // すぐに画面を戻す（サービスワーカーの応答を待たない）
+    setJob(idleState()); // すぐに画面を戻す（サービスワーカーの応答を待たない）
     try {
       const result = await send({ type: "CANCEL", tabId });
       if (!mountedRef.current || opSeqRef.current !== seq) return;
       applyJob(result);
     } catch {
-      // 画面はすでに IDLE に戻している
+      // 画面はすでに待機に戻している
     } finally {
       if (opSeqRef.current === seq) cancellingRef.current = false;
     }

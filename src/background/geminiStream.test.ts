@@ -256,6 +256,16 @@ describe("generateArtifact（逐次）", () => {
     expect(units).toEqual([FIRST, SECOND]);
   });
 
+  it("解釈できないイベントは、途中でも終端でも、同じく読み飛ばす（#95。以前は、終端だけ失敗にしていた）", async () => {
+    const body = sseText([event(DOC, "STOP")]) + "data: {壊れた";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { headers: sseHeaders })));
+    const { units, onUnit } = collect();
+
+    await generateArtifact({ ...options, onUnit });
+
+    expect(units).toEqual([FIRST, SECOND]);
+  });
+
   it("単位を渡した後に接続が切れたら、「途切れた」と伝える（接続できなかったのではない）", async () => {
     const encoder = new TextEncoder();
     let pulls = 0;

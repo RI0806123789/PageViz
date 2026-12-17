@@ -17,21 +17,12 @@
 // このファイルでは、プロトタイプのメソッドを、取り出して保持する（それが目的）。
 /* oxlint-disable typescript/unbound-method */
 
-const callNative = Function.prototype.call;
-const bindNative = Function.prototype.bind;
+import { accessorOf, uncurryThis } from "../shared/intrinsics";
 
-function uncurry<This, Args extends unknown[], Result>(
-  fn: (this: This, ...args: Args) => Result,
-): (self: This, ...args: Args) => Result {
-  return Reflect.apply(bindNative, callNative, [fn]) as (self: This, ...args: Args) => Result;
-}
-
+// 取り出しの部品は、viewer と共通（src/shared/intrinsics.ts。#97）。
+const uncurry = uncurryThis;
 // プロトタイプのアクセサ（getter）。この環境になければ、対象のプロパティを、直接読む。
-function getter<T>(proto: object, key: string): (self: object) => T {
-  const get = Object.getOwnPropertyDescriptor(proto, key)?.get;
-  if (get) return uncurry(get as (this: object) => T);
-  return (self) => (self as Record<string, unknown>)[key] as T;
-}
+const getter = accessorOf;
 
 // ---------- 文書 ----------
 

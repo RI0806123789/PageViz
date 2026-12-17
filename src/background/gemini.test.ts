@@ -218,6 +218,38 @@ describe("generateArtifact", () => {
     await assertion;
   });
 
+  it("HTTP エラーの本体を読む途中でタイムアウトした場合は、API_ERROR ではなく TIMEOUT になる（#94）", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init.signal?.addEventListener("abort", () => {
+              controller.error(new DOMException("aborted", "AbortError"));
+            });
+          },
+        });
+        return Promise.resolve(new Response(stream, { status: 503 }));
+      }),
+    );
+
+    const result = generateArtifact({ ...options, timeouts: { firstResponseMs: 1000 } });
+    const assertion = expect(result).rejects.toMatchObject({ code: "TIMEOUT" });
+    await vi.advanceTimersByTimeAsync(1000);
+    await assertion;
+  });
+
+  it("HTTP エラーの本体が上限より大きい場合は、読み切らずにステータスだけで伝える（#94）", async () => {
+    const huge = JSON.stringify({ error: { code: 500, message: "x".repeat(200), status: "INTERNAL" } });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(huge, { status: 500 })));
+
+    const error = await generateArtifact({ ...options, sizeLimits: { responseChars: 100 } }).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ code: "API_ERROR" });
+    expect((error as Error).message).not.toContain("x".repeat(50));
+  });
+
   it("HTTP 200 で不正な JSON や非配列の parts が返った場合は、通信失敗ではなく API_ERROR にする", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>gateway</html>", { status: 200 })));
     await expect(generateArtifact(options)).rejects.toMatchObject({

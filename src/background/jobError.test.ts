@@ -1,7 +1,7 @@
 // 処理のエラーと、状態の値の作り方（jobError.ts）。
 import { describe, expect, it } from "vitest";
 import { GeminiError } from "./gemini";
-import { JobError, errorState, idleState, toErrorState } from "./jobError";
+import { JobError, UNSUPPORTED_PAGE_MESSAGE, errorState, toErrorState } from "./jobError";
 
 describe("toErrorState（API キーの伏せ字）", () => {
   // 偽のキー（8 文字以上。短い値は、ふつうの語を壊すので、伏せない）
@@ -32,7 +32,7 @@ describe("toErrorState（API キーの伏せ字）", () => {
   });
 });
 
-describe("errorState・idleState", () => {
+describe("errorState", () => {
   it("エラーの状態は、コード・メッセージを持つ", () => {
     expect(errorState("EMPTY_PAGE", "本文がありません")).toEqual({
       status: "error",
@@ -41,10 +41,8 @@ describe("errorState・idleState", () => {
     });
   });
 
-  it("待機の状態は、呼ぶたびに新しい値（受け取った側が変更しても、ほかに影響しない）", () => {
-    const first = idleState();
-    expect(first).toEqual({ status: "idle" });
-    expect(idleState()).not.toBe(first);
+  it("実行できないページの文言は、1 か所で定める（#96）", () => {
+    expect(UNSUPPORTED_PAGE_MESSAGE).toBe("このページでは PageViz を実行できません。");
   });
 
   it("JobError は、コードを保持し、toErrorState でそのコードの状態になる", () => {

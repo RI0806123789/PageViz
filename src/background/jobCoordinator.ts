@@ -17,13 +17,14 @@ import {
   type ExtractedPage,
   type JobState,
   type LoadingStage,
+  idleState,
   isExtractResponse,
   loadingState,
 } from "../shared/messages";
 import { isSupportedUrl, sanitizePage } from "../shared/pageMeta";
 import { JobCancelledError } from "./cancel";
 import type { ArtifactResult, GenerateOptions } from "./gemini";
-import { JobError, errorState, idleState, toErrorState } from "./jobError";
+import { JobError, UNSUPPORTED_PAGE_MESSAGE, errorState, toErrorState } from "./jobError";
 import { createRenderSession } from "./renderSession";
 
 /** 閉じたタブとして覚えておく数の上限（古いものから忘れる）。 */
@@ -123,7 +124,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
     try {
       await deps.injectContentScript(tabId);
     } catch {
-      throw new JobError("UNSUPPORTED_PAGE", "このページでは PageViz を実行できません。");
+      throw new JobError("UNSUPPORTED_PAGE", UNSUPPORTED_PAGE_MESSAGE);
     }
   }
 
@@ -141,7 +142,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
     // （ユーザー情報・クエリ・フラグメントの除去、長さの上限、http・https 以外や、Chrome ウェブストアの URL の拒否）。
     const page = sanitizePage(response.page);
     if (!isSupportedUrl(page.url)) {
-      throw new JobError("UNSUPPORTED_PAGE", "このページでは PageViz を実行できません。");
+      throw new JobError("UNSUPPORTED_PAGE", UNSUPPORTED_PAGE_MESSAGE);
     }
     if (page.text.length < MIN_PAGE_CHARS) {
       throw new JobError("EMPTY_PAGE", "図解できるだけの本文が見つかりませんでした。");
@@ -356,7 +357,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       return {
         ok: false,
         persist: true,
-        state: errorState("UNSUPPORTED_PAGE", "このページでは PageViz を実行できません。"),
+        state: errorState("UNSUPPORTED_PAGE", UNSUPPORTED_PAGE_MESSAGE),
       };
     }
     return { ok: true, apiKey };
