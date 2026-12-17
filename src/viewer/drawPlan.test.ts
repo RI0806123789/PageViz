@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { DRAW_TOTAL_MAX_MS, DRAW_UNIT_MAX_MS, EASE_CURVE } from "../shared/constants";
-import { STEP_DURATIONS_MS, findBars, isVisibleEnough, planSteps, scheduleUnit } from "./drawPlan";
+import {
+  AUX_MAX_MS,
+  LEAD_MIN_MS,
+  STEP_DURATIONS_MS,
+  type StepKind,
+  type StepRole,
+  findBars,
+  isVisibleEnough,
+  planSteps,
+  scheduleUnit,
+} from "./drawPlan";
 import { STYLE } from "./drawStyle";
 
 describe("時間定数の一元化", () => {
@@ -17,8 +27,8 @@ describe("時間定数の一元化", () => {
 describe("planSteps", () => {
   it("表は外枠を描き終えた時点で、次の行を描き始める", () => {
     expect(planSteps([{ kind: "frame" }, { kind: "sweep" }])).toEqual([
-      { delay: 0, duration: STEP_DURATIONS_MS.frame },
-      { delay: STEP_DURATIONS_MS.frame, duration: STEP_DURATIONS_MS.sweep },
+      { delay: 0, duration: STEP_DURATIONS_MS.frame, traced: true },
+      { delay: STEP_DURATIONS_MS.frame, duration: STEP_DURATIONS_MS.sweep, traced: true },
     ]);
   });
 
@@ -30,6 +40,105 @@ describe("planSteps", () => {
       expect(last.delay + last.duration).toBeCloseTo(DRAW_UNIT_MAX_MS);
       expect(last.duration).toBeGreaterThan(0);
     }
+  });
+
+  it("上限に収まる図は、役割があっても、文書の順に 1 つずつつなぎ、文字も含めてすべてカーソルで追う（#79 の描き方のまま）", () => {
+    const steps = planSteps([
+      { kind: "draw", role: "lead" },
+      { kind: "sweep", role: "shape" },
+      { kind: "sweep", role: "aux" },
+    ]);
+    expect(steps).toEqual([
+      { delay: 0, duration: STEP_DURATIONS_MS.draw, traced: true },
+      { delay: STEP_DURATIONS_MS.draw, duration: STEP_DURATIONS_MS.sweep, traced: true },
+      { delay: STEP_DURATIONS_MS.draw + STEP_DURATIONS_MS.sweep, duration: STEP_DURATIONS_MS.sweep, traced: true },
+    ]);
+  });
+});
+
+// 要素の多い折れ線グラフ（#82）: 見出し 1・目盛りの点線 5・軸 2・折れ線 1・点 6・値 6・横軸のラベル 6・縦軸のラベル 5（計 32）。
+// 以前は、すべてを同じ比率で縮め（倍率 約 0.15）、折れ線が約 107ms で描き終わっていた。
+const stepOf = (kind: StepKind, role: StepRole) => ({ kind, role });
+const LINE_CHART = [
+  stepOf("sweep", "aux"), // 見出し
+  ...Array.from({ length: 5 }, () => stepOf("draw", "aux")), // 目盛りの点線（viz-grid）
+  stepOf("draw", "shape"), // 横軸
+  stepOf("draw", "shape"), // 縦軸
+  stepOf("draw", "lead"), // 折れ線
+  ...Array.from({ length: 6 }, () => stepOf("sweep", "aux")), // 点の印
+  ...Array.from({ length: 17 }, () => stepOf("sweep", "aux")), // 値・横軸と縦軸のラベル
+];
+const LEAD = 8;
+const endOf = (timing: { delay: number; duration: number }) => timing.delay + timing.duration;
+
+describe("planSteps: 要素の多い図（#82）", () => {
+  const timings = planSteps(LINE_CHART);
+
+  it("見本は、縮めないと上限を大きく超える（この検査が、圧縮の場面を確かめていること）", () => {
+    const total = LINE_CHART.reduce((sum, { kind }) => sum + STEP_DURATIONS_MS[kind], 0);
+    expect(LINE_CHART).toHaveLength(32);
+    expect(total).toBeGreaterThan(DRAW_UNIT_MAX_MS * 5);
+  });
+
+  it("主役の線（折れ線）は、最低の時間（LEAD_MIN_MS）以上をかけて描く", () => {
+    expect(timings[LEAD]!.duration).toBeGreaterThanOrEqual(LEAD_MIN_MS);
+    expect(timings[LEAD]!.traced).toBe(true);
+  });
+
+  it("全体は、1 つの図の上限に収まる", () => {
+    expect(Math.max(...timings.map(endOf))).toBeLessThanOrEqual(DRAW_UNIT_MAX_MS + 1e-9);
+  });
+
+  it("カーソルで追うのは、軸と折れ線だけで、文書の順に 1 つずつつなぐ", () => {
+    const traced = timings.flatMap((timing, i) => (timing.traced ? [{ ...timing, i }] : []));
+    expect(traced.map(({ i }) => i)).toEqual([6, 7, LEAD]);
+    expect(traced[0]!.delay).toBe(0);
+    traced.slice(1).forEach((timing, i) => expect(timing.delay).toBeCloseTo(endOf(traced[i]!)));
+  });
+
+  it("見出しと目盛りは最初に、点・値・ラベルは、折れ線を引き終えてから、まとめて現れる", () => {
+    timings.slice(0, 6).forEach((timing) => {
+      expect(timing.traced).toBe(false);
+      expect(timing.delay).toBeLessThan(AUX_MAX_MS);
+    });
+    timings.slice(LEAD + 1).forEach((timing) => {
+      expect(timing.traced).toBe(false);
+      expect(timing.delay).toBeGreaterThanOrEqual(endOf(timings[LEAD]!) - 1e-9);
+      expect(timing.duration).toBeLessThanOrEqual(AUX_MAX_MS);
+    });
+  });
+
+  it("主役の線が何本あっても、上限に収まり、それぞれの線は、ほかの形と同じ比率より短くならない", () => {
+    const series = [
+      stepOf("draw", "shape"),
+      ...Array.from({ length: 4 }, () => stepOf("draw", "lead")),
+      ...Array.from({ length: 30 }, () => stepOf("sweep", "aux")),
+    ];
+    const plan = planSteps(series);
+    expect(Math.max(...plan.map(endOf))).toBeLessThanOrEqual(DRAW_UNIT_MAX_MS + 1e-9);
+    plan.slice(1, 5).forEach((timing) => expect(timing.duration).toBeGreaterThanOrEqual(plan[0]!.duration - 1e-9));
+  });
+
+  it("線と形が交互に並ぶ図（箱と文字の組）では、文字は、その箱を描き終えた時点で現れる", () => {
+    const flow = [
+      stepOf("sweep", "shape"), stepOf("sweep", "aux"),
+      stepOf("draw", "lead"),
+      stepOf("sweep", "shape"), stepOf("sweep", "aux"),
+      stepOf("draw", "lead"),
+      stepOf("sweep", "shape"), stepOf("sweep", "aux"),
+    ];
+    const plan = planSteps(flow);
+    expect(plan[1]!.delay).toBeCloseTo(endOf(plan[0]!));
+    expect(plan[4]!.delay).toBeCloseTo(endOf(plan[3]!));
+    expect(plan[7]!.delay).toBeCloseTo(endOf(plan[6]!));
+    expect(plan[3]!.delay).toBeCloseTo(endOf(plan[2]!)); // 箱の後の文字を待たず、次の線へ進む
+    expect(Math.max(...plan.map(endOf))).toBeLessThanOrEqual(DRAW_UNIT_MAX_MS + 1e-9);
+  });
+
+  it("補助の要素だけの図は、カーソルで追わず、すぐに少しずつずらして現れる", () => {
+    const plan = planSteps(Array.from({ length: 8 }, () => stepOf("sweep", "aux")));
+    expect(plan.every((timing) => !timing.traced)).toBe(true);
+    expect(Math.max(...plan.map(endOf))).toBeLessThan(DRAW_UNIT_MAX_MS);
   });
 });
 

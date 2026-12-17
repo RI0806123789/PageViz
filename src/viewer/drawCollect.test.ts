@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { type CollectContext, type Step, collect, collectChildren } from "./drawCollect";
+import { type CollectContext, type Step, collect, collectChildren, stepRole } from "./drawCollect";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -326,5 +326,42 @@ describe("逐次の追記での、やり直しの省略", () => {
     collect(p, context);
 
     expect(units).toEqual([]);
+  });
+});
+
+describe("図の中での要素の役割（stepRole。#82）", () => {
+  const make = (tag: string, attrs: Record<string, string> = {}) => {
+    const el = document.createElementNS(SVG_NS, tag);
+    Object.entries(attrs).forEach(([name, value]) => el.setAttribute(name, value));
+    return el;
+  };
+
+  it("文字・目盛りの点線・点の印・図の地は、補助（カーソルで追わない）", () => {
+    const svg = make("svg");
+    expect(stepRole({ el: svg, kind: "sweep" }, true)).toBe("aux");
+    expect(stepRole({ el: make("text"), kind: "sweep" }, true)).toBe("aux");
+    const grid = make("line", { class: "viz-grid" }) as SVGGeometryElement;
+    expect(stepRole({ el: grid, kind: "draw", length: 600 }, true)).toBe("aux");
+    expect(stepRole({ el: make("circle", { r: "4" }), kind: "sweep" }, true)).toBe("aux");
+    expect(stepRole({ el: make("ellipse", { rx: "5", ry: "3" }), kind: "sweep" }, true)).toBe("aux");
+  });
+
+  it("塗りのない折れ線・曲線は主役の線。直線（軸など）・大きな丸・箱は、形", () => {
+    const polyline = make("polyline", { class: "viz-line" }) as SVGGeometryElement;
+    const path = make("path") as SVGGeometryElement;
+    const axis = make("line", { class: "viz-line" }) as SVGGeometryElement;
+    expect(stepRole({ el: polyline, kind: "draw", length: 300 }, true)).toBe("lead");
+    expect(stepRole({ el: path, kind: "draw", length: 300 }, true)).toBe("lead");
+    expect(stepRole({ el: axis, kind: "draw", length: 300 }, true)).toBe("shape");
+    expect(stepRole({ el: make("circle", { r: "40" }), kind: "sweep" }, true)).toBe("shape");
+    expect(stepRole({ el: make("rect"), kind: "grow-y" }, true)).toBe("shape");
+    // 塗りのある折れ線（面）は、線を引かないので、主役の線ではない
+    expect(stepRole({ el: make("polyline"), kind: "sweep" }, true)).toBe("shape");
+  });
+
+  it("図でない単位（表・文章のブロック）の要素は、すべて形", () => {
+    const row = document.createElement("tr");
+    expect(stepRole({ el: row, kind: "sweep" }, false)).toBe("shape");
+    expect(stepRole({ el: make("text"), kind: "sweep" }, false)).toBe("shape");
   });
 });
