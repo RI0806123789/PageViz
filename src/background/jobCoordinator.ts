@@ -311,19 +311,31 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
     const hadRunning = runningJobs.has(tabId);
     const rev = interruptJob(tabId);
     let orphanOverlay = false;
+    let result: JobState = idleState();
     await enqueueStateOp(tabId, async () => {
       if (removedTabs.has(tabId)) return;
       // 直後に新しい startJob が始まり、すでに段階を進めて状態を書いていたら上書きしない
       // （まだ段階に入っていない新しい処理の「待機」への巻き戻しは、前の処理の残り状態を消すために行う）。
       const active = runningJobs.get(tabId);
       if (revisions.get(tabId) !== rev && (!active || active.enteredStage)) return;
-      if (!hadRunning) orphanOverlay = mayHaveOverlay(await deps.getJobState(tabId));
+      if (!hadRunning) {
+        const stored = await deps.getJobState(tabId);
+        // 処理が done まで終わった後に「中止」が届いた（ポップアップの表示が、まだ「生成中」だった）。
+        // 中止するものはないので、状態も表示もそのまま残し、done を返す（ポップアップは「元の表示に戻す」を出す）。
+        // 以前は、待機だけを書き、図解がページに残ったまま「元のページは変更されていません」と出ていた（#91）。
+        // 実行中の処理が done を書いた直後（runningJobs から消える前）なら、その処理が中止に気づいて表示を取り除くので、ここには来ない。
+        if (stored.status === "done") {
+          result = stored;
+          return;
+        }
+        orphanOverlay = mayHaveOverlay(stored);
+      }
       await deps.setJobState(tabId, idleState());
     });
     if (orphanOverlay && revisions.get(tabId) === rev && !removedTabs.has(tabId)) {
       await deps.sendToTab(tabId, { type: "RESTORE", immediate: true }).catch(() => undefined);
     }
-    return idleState();
+    return result;
   }
 
   /**
