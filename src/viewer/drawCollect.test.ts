@@ -336,9 +336,7 @@ describe("図の中での要素の役割（stepRole。#82）", () => {
     return el;
   };
 
-  it("文字・目盛りの点線・点の印・図の地は、補助（カーソルで追わない）", () => {
-    const svg = make("svg");
-    expect(stepRole({ el: svg, kind: "sweep" }, true)).toBe("aux");
+  it("文字・目盛りの点線・点の印は、補助（カーソルで追わない）", () => {
     expect(stepRole({ el: make("text"), kind: "sweep" }, true)).toBe("aux");
     const grid = make("line", { class: "viz-grid" }) as SVGGeometryElement;
     expect(stepRole({ el: grid, kind: "draw", length: 600 }, true)).toBe("aux");
@@ -355,6 +353,8 @@ describe("図の中での要素の役割（stepRole。#82）", () => {
     expect(stepRole({ el: axis, kind: "draw", length: 300 }, true)).toBe("shape");
     expect(stepRole({ el: make("circle", { r: "40" }), kind: "sweep" }, true)).toBe("shape");
     expect(stepRole({ el: make("rect"), kind: "grow-y" }, true)).toBe("shape");
+    // 図の地（svg 自身）は、子を隠す clip-path で現すので、形として先に現し終える（補助にすると、子の線と重なる）
+    expect(stepRole({ el: make("svg"), kind: "sweep" }, true)).toBe("shape");
     // 塗りのある折れ線（面）は、線を引かないので、主役の線ではない
     expect(stepRole({ el: make("polyline"), kind: "sweep" }, true)).toBe("shape");
   });
