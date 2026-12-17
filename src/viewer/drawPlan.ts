@@ -50,7 +50,7 @@ export function isVisibleEnough(top: number, bottom: number, viewportHeight: num
  * 図の中での要素の役割（#82）。図の要素が多く、1 つの図の上限（DRAW_UNIT_MAX_MS）に収まらないときだけ使う。
  *  - "lead"  … 主役の線（塗りのない折れ線・曲線。推移の線や、矢印の線）。カーソルで追い、最低の時間を確保する
  *  - "shape" … そのほかの形（軸などの直線・棒・箱・面）。カーソルで追う
- *  - "aux"   … 補助の要素（文字・目盛りの点線・点の印・図の地）。カーソルで追わず、直前の形を描き終えたところで、まとめて出す
+ *  - "aux"   … 補助の要素（文字・目盛りの点線・点の印）。カーソルで追わず、直前の形を描き終えたところで、まとめて出す
  * 役割を持たない要素は "shape" とみなす。
  */
 export type StepRole = "lead" | "shape" | "aux";
@@ -158,7 +158,12 @@ export function planSteps(steps: readonly { kind: StepKind; role?: StepRole }[])
     const start = anchor < 0 ? 0 : (shapeEnd.get(anchor) ?? 0);
     timings[i] = { delay: start + (positionOf[i] as number) * staggerOf(anchor), duration: auxDuration(i), traced: false };
   });
-  return timings;
+  // 途中の形の後ろに出る補助の要素は、その後ろの形が短いと、上限を越えて出終わることがある（最後の形の後ろの分は、
+  // 上で差し引いた）。越えたときは、順番と重なり方を保ったまま、全体を同じ比率で縮めて上限に収める。
+  const end = Math.max(...timings.map(({ delay, duration }) => delay + duration));
+  if (end <= DRAW_UNIT_MAX_MS) return timings;
+  const fit = DRAW_UNIT_MAX_MS / end;
+  return timings.map(({ delay, duration, traced }) => ({ delay: delay * fit, duration: duration * fit, traced }));
 }
 
 /**
