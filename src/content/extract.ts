@@ -419,7 +419,8 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
     }
     case "pre": {
       // 1 行目のインデントは保ったまま、前後の空行だけを除く。内部に ``` があればより長いフェンスで囲む。
-      const raw = (el.textContent ?? "").replace(/^\r?\n+|\s+$/g, "");
+      // 末尾の空白は trimEnd で除く（`\s+$` は、途中の長い空白で 2 乗の時間がかかる。#87）。
+      const raw = (el.textContent ?? "").replace(/^\r?\n+/, "").trimEnd();
       if (raw.trim()) {
         const fence = codeFenceFor(raw);
         out.push(`${fence}\n${raw}\n${fence}`);

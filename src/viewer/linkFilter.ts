@@ -1,8 +1,15 @@
-// 生成物の HTML から <link> を取り除く（#4。#51 で hints.ts から分けた）。
+// 生成物の HTML から <link> と、フレームを作る要素（iframe・frame・object・embed・fencedframe・portal）を取り除く
+// （#4。#51 で hints.ts から分けた。フレームを作る要素は #84）。
 // DOM にも、window にも触れない、文字列だけの処理（hints.ts が、guardLinkSinks と、文書への書き込みで使う）。
 //
 // <link> は、リソースヒント（prerender・preconnect）で、外のサーバーへ通信できる（e2e/hints.mjs で確かめた）。
 // 生成物は、外部ファイルを使えない（プロンプトも、そう指示している）ので、<link> は、要らない。
+// フレームを作る要素（#84）: <iframe srcdoc> の文書は、通信なしで作られるので、CSP の frame-src では止まらないと考えられる
+// （仕様の読み。実 Chromium では未確認）。その文書は、sandbox のため、viewer とは別の不透明なオリジンになり、viewer の守り
+// （この取り除き・hints.ts の置き換え・disableWebRtc）が入らない。そこで、prerender・WebRTC が、そのまま使えてしまう。
+// 生成物が、フレームを使う正当な理由はないので、<link> と同じく、タグごと取り除く（以下、まとめて「塞ぐ要素」と呼ぶ）。
+// 開始タグだけを取り除く（</iframe> などの終了タグは、対応する開始タグがなければ、HTML のパーサーが無視する）。
+// 中身（<iframe> の中の文字・<object> の代替の内容）は、ふつうの HTML として残るが、その中の塞ぐ要素も、同じ走査で取り除く。
 // 組み込みは、primordials.ts のもの（読み込み時に取り出したもの）を、プロパティを引かずに呼ぶ
 // （生成物が String.prototype.indexOf などを差し替えても、取り除きを、迂回されない。#4・#40）。
 import {
@@ -12,7 +19,23 @@ import {
   stringSlice,
 } from "./primordials";
 
+// ---------- 塞ぐ要素の名前 ----------
+// 接頭辞を除いた名前（ASCII の大文字・小文字を区別しない）。変更不可にして、添字で読む（Array.prototype の反復子を、
+// 生成物が差し替えても、迂回されない）。
+//  - link: リソースヒント（#4）
+//  - iframe・frame・object・embed・fencedframe・portal: 新しい文書（別の実行環境）を作る（#84）
+const BLOCKED_TAG_NAMES: readonly string[] = Object.freeze(["link", "iframe", "frame", "object", "embed", "fencedframe", "portal"]);
+
+// text の [from, to) が、塞ぐ要素の名前か。
+function isBlockedLocalName(text: string, from: number, to: number): boolean {
+  for (let i = 0; i < BLOCKED_TAG_NAMES.length; i += 1) {
+    if (equalsAsciiIgnoreCase(text, from, to, BLOCKED_TAG_NAMES[i] as string)) return true;
+  }
+  return false;
+}
+
 // ---------- <link> の取り除き ----------
+// （ここでの「<link>」は、塞ぐ要素のすべてを指す。規則は、名前の判定のほかは、同じ。）
 // 文字列を、前から 1 回だけ走査する（線形時間）。正規表現や、取り除いた後に走査し直す方法では、閉じていない <link や、
 // <<<<link>link>link>… を、たくさん並べた文字列で、計算量が、文字数の 2 乗になり、viewer を固められる。
 //
@@ -114,7 +137,7 @@ function scan(text: string, state: ScanState): { output: string; held: string } 
       if (equalsAsciiIgnoreCase(text, start + 1, nameEnd, "script")) state.raw = "script";
       else if (equalsAsciiIgnoreCase(text, start + 1, nameEnd, "style")) state.raw = "style";
     }
-    if (!equalsAsciiIgnoreCase(text, localNameStart(text, start + 1, nameEnd), nameEnd, "link")) {
+    if (!isBlockedLocalName(text, localNameStart(text, start + 1, nameEnd), nameEnd)) {
       // タグ名の途中の < は、このタグ名の一部として、いま調べた（同じ所で終わり、接頭辞を除いた名前も同じ）。
       from = nameEnd;
       continue;
@@ -180,4 +203,9 @@ export function stripLinkTags(html: string): string {
 /** 要素の名前（接頭辞つきを含む）の、接頭辞を除いた名前が link か（大文字・小文字を区別しない）。 */
 export function isLinkName(name: string): boolean {
   return equalsAsciiIgnoreCase(name, localNameStart(name, 0, name.length), name.length, "link");
+}
+
+/** 要素の名前（接頭辞つきを含む）の、接頭辞を除いた名前が、塞ぐ要素（link とフレームを作る要素。#84）か。 */
+export function isBlockedTagName(name: string): boolean {
+  return isBlockedLocalName(name, localNameStart(name, 0, name.length), name.length);
 }

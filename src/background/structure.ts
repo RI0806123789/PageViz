@@ -23,7 +23,8 @@ const MAX_HEADING_CHARS = 80;
 // 区画から抜け出したように見せかけられるため、先頭の「<」を全角の「＜」に置き換えて無力化する。
 // 「<」と名前の間、スラッシュの前後には、空白・タブ・改行を挟める（`< /page_content>` など。モデルは、そう書かれていても、
 // 区画の終わりと読みうる）ので、挟まれた空白は、そのまま残して、同じように無力化する。
-const SECTION_TAG = /<(\s*\/?\s*)(page_content|page_outline|page_meta)/gi;
+// 空白の量指定子を隣り合わせない（`\s*\/?\s*` は、長い空白で 2 乗の時間がかかる。#87）。
+const SECTION_TAG = /<(\s*(?:\/\s*)?)(page_content|page_outline|page_meta)/gi;
 
 /** ページ由来の文字列が、データ区画の終わりを偽装できないようにする。 */
 export function neutralizeSectionTags(text: string): string {

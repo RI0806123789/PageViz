@@ -433,6 +433,24 @@ describe("#46: 背景を文字の形に切り抜いた文字（グラデーシ�
   });
 });
 
+describe("#87: <pre> の前後の空行を除く処理", () => {
+  it("途中に長い空白があっても、すぐに終わり、前の空行と末尾の空白だけを除く", () => {
+    // 修正前の /^\r?\n+|\s+$/g は、末尾でない長い空白の各位置から末尾まで調べ直し、2 乗の時間がかかった。
+    const body = `a${" ".repeat(50_000)}b`;
+    const doc = parse(`<body><pre>\n\n${body}\n\n  </pre></body>`);
+    const start = performance.now();
+    const { text } = extractPage(doc);
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(text).toContain(`\n${body}\n`);
+    expect(text).not.toContain(`${body}\n\n`);
+  });
+
+  it("1 行目のインデントは保つ", () => {
+    const doc = parse(`<body><pre>\n  indented\nnext\n</pre></body>`);
+    expect(extractPage(doc).text).toContain("```\n  indented\nnext\n```");
+  });
+});
+
 describe("colorAlpha", () => {
   it.each([
     ["transparent", 0],

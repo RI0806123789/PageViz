@@ -13,6 +13,8 @@
 import { VIEWER_INIT, type ViewerInitMessage, parseViewerInit } from "../shared/messages";
 
 // 親が、iframe の URL のフラグメントに入れたトークン。子フレームにも、同じ値を渡す。
+// iframe を作った者（親）が決める値なので、サイトが自分で殻を埋め込めば、サイトはトークンを知っている（#85）。
+// 防げるのは、iframe を作っていない者（コンテンツスクリプトが作った iframe に対する、ホストページ）の割り込みだけ。
 const token = window.location.hash.slice(1);
 let connected = false;
 
