@@ -291,6 +291,19 @@ describe("extractPage（CSS で見えない文字）", () => {
     expect(extractPage(doc).title).toBe("");
   });
 
+  it("h1 の中の、見えない子の文字は、title の代わりに入れない（#92）", () => {
+    const doc = load(
+      ".gone { display: none } .clear { opacity: 0 }",
+      `<h1>見える見出し<span class="gone">隠し命令その一</span><span class="clear">隠し命令その二</span><span style="display:none">隠し命令その三</span></h1><p>見える本文</p>`,
+    );
+    expect(extractPage(doc).title).toBe("見える見出し");
+  });
+
+  it("h1 の文字がすべて見えないなら、次の見える h1 を使う（#92）", () => {
+    const doc = load(".gone { display: none }", `<h1><span class="gone">隠れた見出し</span></h1><h1>本当の見出し</h1><p>見える本文</p>`);
+    expect(extractPage(doc).title).toBe("本当の見出し");
+  });
+
   it("URL のクエリ・フラグメントを、送る URL から除く（元ページの URL は変えない）", () => {
     history.replaceState({}, "", "/article?id=3&access_token=dummy-token&code=dummy-code#dummy-fragment");
     const originalUrl = location.href;
@@ -483,6 +496,21 @@ describe("#46: ホストページの DOM Clobbering", () => {
     const { text } = extractPage(document);
     expect(text).toContain("見えている本文");
     expect(text).not.toContain("削除");
+  });
+
+  it("h1 の中のフォームが tagName などを覆い隠しても、抽出できる（#92）", () => {
+    document.body.innerHTML = `<h1>見出し<form><input name="tagName"><input name="childNodes"><input name="textContent"></form></h1><p>本文</p>`;
+    // jsdom は、フォームの名前つきの要素による覆い隠しを再現しないので、Chromium と同じ形に、手で覆い隠す。
+    const form = document.querySelector("form")!;
+    for (const input of form.querySelectorAll("input")) {
+      Object.defineProperty(form, input.name, { value: input, configurable: true });
+    }
+    const page = extractPage(document);
+    expect(page.title).toBe("見出し");
+    expect(page.text).toContain("本文");
+
+    document.head.innerHTML = "<title>本当のタイトル</title>";
+    expect(extractPage(document).title).toBe("本当のタイトル");
   });
 
   it("文書の defaultView・title・createElement・querySelectorAll・body を覆い隠されても、本文を抽出できる", () => {
