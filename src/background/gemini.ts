@@ -10,7 +10,14 @@ import {
 } from "../shared/constants";
 import { INVALID_API_KEY_FORMAT_MESSAGE, isValidApiKeyFormat } from "../shared/apiKey";
 import { createFetchGuard } from "../shared/fetchGuard";
-import { type ApiErrorBody, describeApiError, parseApiError } from "../shared/geminiError";
+import {
+  type ApiErrorBody,
+  GEMINI_MALFORMED_RESPONSE_MESSAGE,
+  GEMINI_NETWORK_ERROR_MESSAGE,
+  describeApiError,
+  describeHttpError,
+  parseApiError,
+} from "../shared/geminiError";
 import { assertNever } from "../shared/guards";
 import { JobCancelledError } from "./cancel";
 import { stripCodeFence } from "./codeFence";
@@ -72,7 +79,7 @@ function throwIfBlocked(body: GeminiResponseBody): void {
 
 export function parseGeminiResponse(body: GeminiResponseBody): string {
   if (typeof body !== "object" || body === null) {
-    throw new GeminiError("API_ERROR", "Gemini API から不正な形式の応答が返されました。");
+    throw new GeminiError("API_ERROR", GEMINI_MALFORMED_RESPONSE_MESSAGE);
   }
   throwIfBlocked(body);
 
@@ -201,15 +208,15 @@ async function forEachChunk(
     try {
       parsed = JSON.parse(rawText);
     } catch {
-      throw new GeminiError("API_ERROR", "Gemini API から不正な形式の応答が返されました。");
+      throw new GeminiError("API_ERROR", GEMINI_MALFORMED_RESPONSE_MESSAGE);
     }
     if (typeof parsed !== "object" || parsed === null) {
-      throw new GeminiError("API_ERROR", "Gemini API から不正な形式の応答が返されました。");
+      throw new GeminiError("API_ERROR", GEMINI_MALFORMED_RESPONSE_MESSAGE);
     }
     const list = Array.isArray(parsed) ? parsed : [parsed];
     for (const chunk of list) {
       if (typeof chunk !== "object" || chunk === null) {
-        throw new GeminiError("API_ERROR", "Gemini API から不正な形式の応答が返されました。");
+        throw new GeminiError("API_ERROR", GEMINI_MALFORMED_RESPONSE_MESSAGE);
       }
       await handle(chunk as GeminiResponseBody);
     }
@@ -321,8 +328,13 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     });
 
     if (!response.ok) {
-      const body = (await response.json().catch(() => ({}))) as GeminiResponseBody;
-      throw new GeminiError("API_ERROR", describeApiError(parseApiError(response.status, body), [apiKey]));
+      // 本体を読む途中の時間切れは、下の catch で TIMEOUT に分ける（describeHttpError は、打ち切りを握りつぶさない）
+      const message = await describeHttpError(response, {
+        secrets: [apiKey],
+        maxChars: sizeLimits.responseChars,
+        signal: guard.signal,
+      });
+      throw new GeminiError("API_ERROR", message);
     }
 
     await forEachChunk(response, async (chunk) => {
@@ -390,7 +402,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     if (received > 0) {
       throw new GeminiError("API_ERROR", "Gemini の応答が途中で途切れました。ネットワークを確認してください。");
     }
-    throw new GeminiError("API_ERROR", "Gemini API に接続できませんでした。ネットワークを確認してください。");
+    throw new GeminiError("API_ERROR", GEMINI_NETWORK_ERROR_MESSAGE);
   } finally {
     // タイマーと購読を片付け、通信を打ち切る。読み終えていれば、何も起きない。
     // 途中で呼び出し側が失敗・中断したときは、応答の通信を開いたままにしない。
