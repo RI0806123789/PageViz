@@ -57,6 +57,10 @@ function fakeView() {
   }
   Object.defineProperty(elementProto, "innerHTML", accessor("innerHTML"));
   Object.defineProperty(elementProto, "outerHTML", accessor("outerHTML"));
+  elementProto.setAttribute = recorder("setAttribute");
+  elementProto.setAttributeNS = recorder("setAttributeNS");
+  const iframeProto: Record<string, unknown> = {};
+  Object.defineProperty(iframeProto, "srcdoc", accessor("srcdoc"));
   const shadowProto: Record<string, unknown> = { setHTMLUnsafe: recorder("shadow.setHTMLUnsafe") };
   Object.defineProperty(shadowProto, "innerHTML", accessor("shadow.innerHTML"));
   const view = {
@@ -66,6 +70,7 @@ function fakeView() {
       parseHTML: recorder("parseHTML"),
     }),
     Element: { prototype: elementProto },
+    HTMLIFrameElement: { prototype: iframeProto },
     ShadowRoot: { prototype: shadowProto },
     Range: { prototype: { createContextualFragment: recorder("createContextualFragment") } },
     DOMParser: { prototype: { parseFromString: recorder("parseFromString") } },
@@ -74,7 +79,7 @@ function fakeView() {
     XSLTProcessor: class {},
     DOMException,
   };
-  return { view: view as unknown as Window & typeof globalThis, calls, documentProto, elementProto };
+  return { view: view as unknown as Window & typeof globalThis, calls, documentProto, elementProto, iframeProto };
 }
 
 type Fn = (...args: unknown[]) => unknown;
@@ -386,6 +391,61 @@ describe("guardLinkSinks（<link> を作る経路を、足される前に塞ぐ�
 
   it("window にない API（古いブラウザ）は、飛ばす", () => {
     expect(() => guardLinkSinks({} as unknown as Window & typeof globalThis)).not.toThrow();
+  });
+});
+
+describe("#84: フレームを作る要素と srcdoc", () => {
+  it("createElement・createElementNS・createDocument: iframe・frame・object・embed・fencedframe・portal は、span にする", () => {
+    const { view, calls, documentProto } = fakeView();
+    guardLinkSinks(view);
+    const proto = documentProto as { createElement: Fn; createElementNS: Fn };
+    for (const name of ["iframe", "IFRAME", "frame", "object", "embed", "fencedframe", "portal"]) proto.createElement(name);
+    proto.createElementNS(NS_HTML, "h:iframe");
+    proto.createElementNS(NS_SVG, "iframe"); // 別の名前空間は、対象にしない
+    (view.DOMImplementation.prototype as unknown as { createDocument: Fn }).createDocument(NS_HTML, "iframe");
+    expect(calls.createElement).toEqual(Array.from({ length: 7 }, () => ["span"]));
+    expect(calls.createElementNS).toEqual([[NS_HTML, "span"], [NS_SVG, "iframe"]]);
+    expect(calls.createDocument).toEqual([[NS_HTML, "span"]]);
+  });
+
+  it("customElements.define: extends: iframe・object・embed は、拒否する", () => {
+    const { view } = fakeView();
+    guardLinkSinks(view);
+    const define = (view.CustomElementRegistry.prototype as unknown as { define: Fn }).define;
+    for (const name of ["iframe", "IFrame", "object", "embed"]) {
+      expect(() => define(`x-${name.toLowerCase()}`, class {}, { extends: name })).toThrow(/拡張できません/);
+    }
+  });
+
+  it("srcdoc の書き込み・setAttribute・setAttributeNS（大文字・接頭辞つきも）は、NotSupportedError で拒否し、元の関数を呼ばない", () => {
+    const { view, calls, elementProto, iframeProto } = fakeView();
+    guardLinkSinks(view);
+    const frame = Object.create(iframeProto) as { srcdoc: unknown };
+    const element = Object.create(elementProto) as { setAttribute: Fn; setAttributeNS: Fn };
+    expect(() => {
+      frame.srcdoc = "<p>x</p>";
+    }).toThrow(expect.objectContaining({ name: "NotSupportedError" }));
+    for (const name of ["srcdoc", "SRCDOC", "srcDoc"]) {
+      expect(() => element.setAttribute(name, "<p>x</p>")).toThrow(expect.objectContaining({ name: "NotSupportedError" }));
+    }
+    expect(() => element.setAttributeNS(null, "srcdoc", "x")).toThrow(expect.objectContaining({ name: "NotSupportedError" }));
+    expect(() => element.setAttributeNS("urn:x", "p:srcdoc", "x")).toThrow(expect.objectContaining({ name: "NotSupportedError" }));
+    expect(calls.srcdoc).toBeUndefined();
+    expect(calls.setAttribute).toBeUndefined();
+    expect(calls.setAttributeNS).toBeUndefined();
+  });
+
+  it("srcdoc 以外の属性は、そのまま渡す（名前は 1 回だけ文字列にする）", () => {
+    const { view, calls, elementProto } = fakeView();
+    guardLinkSinks(view);
+    const element = Object.create(elementProto) as { setAttribute: Fn; setAttributeNS: Fn };
+    const name = flipping("class", "srcdoc");
+    element.setAttribute(name, "a");
+    element.setAttribute("src", "b");
+    element.setAttributeNS(null, "data-srcdoc", "c");
+    expect(calls.setAttribute).toEqual([["class", "a"], ["src", "b"]]);
+    expect(name.reads).toBe(1);
+    expect(calls.setAttributeNS).toEqual([[null, "data-srcdoc", "c"]]);
   });
 });
 
