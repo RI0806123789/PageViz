@@ -46,17 +46,119 @@ export function isVisibleEnough(top: number, bottom: number, viewportHeight: num
   return visible >= needed;
 }
 
-/** 1 つの図表の要素を順につなぐ。上限を超える場合は各要素の所要時間を同じ比率で縮める。 */
-export function planSteps(steps: readonly { kind: StepKind }[]): { delay: number; duration: number }[] {
-  const total = steps.reduce((sum, step) => sum + STEP_DURATIONS_MS[step.kind], 0);
-  const scale = Math.min(1, DRAW_UNIT_MAX_MS / total);
-  let delay = 0;
-  return steps.map(({ kind }) => {
-    const duration = STEP_DURATIONS_MS[kind] * scale;
-    const timing = { delay, duration };
-    delay += duration;
-    return timing;
+/**
+ * 図の中での要素の役割（#82）。図の要素が多く、1 つの図の上限（DRAW_UNIT_MAX_MS）に収まらないときだけ使う。
+ *  - "lead"  … 主役の線（塗りのない折れ線・曲線。推移の線や、矢印の線）。カーソルで追い、最低の時間を確保する
+ *  - "shape" … そのほかの形（軸などの直線・棒・箱・面）。カーソルで追う
+ *  - "aux"   … 補助の要素（文字・目盛りの点線・点の印・図の地）。カーソルで追わず、直前の形を描き終えたところで、まとめて出す
+ * 役割を持たない要素は "shape" とみなす。
+ */
+export type StepRole = "lead" | "shape" | "aux";
+
+/** 主役の線（"lead"）に確保する、最低の描画時間。 */
+export const LEAD_MIN_MS = 600;
+/** 主役の線の最低時間に回してよい、カーソルで追う時間の割合の上限（ほかの形が残らないほど、線に取らない）。 */
+const LEAD_SHARE_MAX = 0.6;
+/** 補助の要素の、1 つあたりの時間の上限。 */
+export const AUX_MAX_MS = 420;
+/** まとめて出す補助の要素を、少しずつずらす間隔と、1 つのまとまりの中でずらす幅の上限。 */
+export const AUX_STAGGER_MS = 30;
+export const AUX_SPREAD_MAX_MS = 300;
+
+export interface StepTiming {
+  delay: number;
+  duration: number;
+  /** カーソルで追うか。追わない要素は、ほかの要素と並行して現れる。 */
+  traced: boolean;
+}
+
+/**
+ * 1 つの図表の要素の時間を決める。
+ * 上限（DRAW_UNIT_MAX_MS）に収まる図表は、文書の順に 1 つずつつなぎ、すべてカーソルで追う（#79 からの描き方）。
+ * 収まらない図表（要素の多い折れ線グラフなど）は、一律に縮めると主役の線が 0.1 秒ほどで終わってしまうため（#82）、
+ *  - 補助の要素（"aux"）はカーソルで追わず、文書の順で直前にある形を描き終えた時点で、まとめて現れる
+ *    （先頭の見出し・目盛りは最初に、線の後ろの点・値・軸のラベルは、線を引き終えてから）
+ *  - 形（"lead" / "shape"）だけを、文書の順に 1 つずつカーソルで追う。主役の線には LEAD_MIN_MS を先に確保し、
+ *    残りの時間を、ほかの形で同じ比率で分ける
+ * 最後の要素が出終わるまでは、DRAW_UNIT_MAX_MS を超えない。
+ */
+export function planSteps(steps: readonly { kind: StepKind; role?: StepRole }[]): StepTiming[] {
+  const natural = steps.map(({ kind }) => STEP_DURATIONS_MS[kind]);
+  const total = natural.reduce((sum, ms) => sum + ms, 0);
+  if (total <= DRAW_UNIT_MAX_MS) {
+    let delay = 0;
+    return natural.map((duration) => {
+      const timing = { delay, duration, traced: true };
+      delay += duration;
+      return timing;
+    });
+  }
+
+  const roles = steps.map(({ role }) => role ?? "shape");
+  // 補助の要素を、文書の順で直前にある形（なければ -1 = 図の始まり）ごとのまとまりに分ける。
+  const anchorOf: number[] = [];
+  const positionOf: number[] = [];
+  const groupSize = new Map<number, number>();
+  let lastShape = -1;
+  roles.forEach((role, i) => {
+    if (role !== "aux") {
+      lastShape = i;
+      return;
+    }
+    anchorOf[i] = lastShape;
+    positionOf[i] = groupSize.get(lastShape) ?? 0;
+    groupSize.set(lastShape, (positionOf[i] as number) + 1);
   });
+  const staggerOf = (anchor: number): number => {
+    const size = groupSize.get(anchor) ?? 1;
+    return size <= 1 ? 0 : Math.min(AUX_STAGGER_MS, AUX_SPREAD_MAX_MS / (size - 1));
+  };
+  const auxDuration = (i: number): number => Math.min(natural[i] as number, AUX_MAX_MS);
+
+  // 最後の形の後ろに出る補助の要素の分だけ、形に使える時間を減らす（全体が上限に収まるように）。
+  let trailing = 0;
+  roles.forEach((role, i) => {
+    if (role === "aux" && anchorOf[i] === lastShape) {
+      trailing = Math.max(trailing, (positionOf[i] as number) * staggerOf(lastShape) + auxDuration(i));
+    }
+  });
+  const budget = DRAW_UNIT_MAX_MS - trailing;
+
+  // 形の時間: 主役の線に最低の時間を確保し、残りを、ほかの形で同じ比率で分ける。
+  const shapes = roles.flatMap((role, i) => (role === "aux" ? [] : [i]));
+  const leads = shapes.filter((i) => roles[i] === "lead");
+  const shapeTotal = shapes.reduce((sum, i) => sum + (natural[i] as number), 0);
+  const othersTotal = shapes.reduce((sum, i) => sum + (roles[i] === "lead" ? 0 : (natural[i] as number)), 0);
+  const scale = shapeTotal > 0 ? Math.min(1, budget / shapeTotal) : 1;
+  const leadFloor =
+    leads.length > 0 ? Math.min(LEAD_MIN_MS, (budget * (othersTotal > 0 ? LEAD_SHARE_MAX : 1)) / leads.length) : 0;
+  const durations = new Map<number, number>();
+  let leadUsed = 0;
+  for (const i of leads) {
+    const ms = natural[i] as number;
+    const duration = Math.min(ms, Math.max(ms * scale, leadFloor));
+    durations.set(i, duration);
+    leadUsed += duration;
+  }
+  const otherScale = othersTotal > 0 ? Math.min(1, Math.max(0, budget - leadUsed) / othersTotal) : 1;
+
+  const timings: StepTiming[] = [];
+  const shapeEnd = new Map<number, number>();
+  let cursorAt = 0;
+  roles.forEach((role, i) => {
+    if (role === "aux") return;
+    const duration = durations.get(i) ?? (natural[i] as number) * otherScale;
+    timings[i] = { delay: cursorAt, duration, traced: true };
+    cursorAt += duration;
+    shapeEnd.set(i, cursorAt);
+  });
+  roles.forEach((role, i) => {
+    if (role !== "aux") return;
+    const anchor = anchorOf[i] as number;
+    const start = anchor < 0 ? 0 : (shapeEnd.get(anchor) ?? 0);
+    timings[i] = { delay: start + (positionOf[i] as number) * staggerOf(anchor), duration: auxDuration(i), traced: false };
+  });
+  return timings;
 }
 
 /**
