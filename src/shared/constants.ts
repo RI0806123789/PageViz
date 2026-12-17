@@ -84,8 +84,22 @@ export const ARTIFACT_COLOR_ROLES = ["primary", "accent", "caution", "positive"]
 // - 図（SVG）の viewBox の幅。部品集の svg.viz-fig の最大幅も同じにして、大きな画面で 1:1 に表示する
 //   （図の中の文字が、本文の 16px とそろう）。
 export const FIGURE_WIDTH = 720;
-// - 図解の本文（main）の最大幅。
+// - 図解の本文（main）の最大幅（1 画面の図解ではない、従来の縦 1 列の表示だけ）。
 export const ARTIFACT_MAX_WIDTH = 960;
+
+// 1 画面の図解（#80）。図解の全体を、スクロールせずに、画面の縦横いっぱいに収める。
+// - 基準の画面の大きさ。プロンプトでモデルに伝える（npm run measure の画面と同じ）。
+export const SCREEN_WIDTH = 1280;
+export const SCREEN_HEIGHT = 800;
+// - 1 画面の図解の印。生成物の <main> に付けさせる。付いているときだけ、部品集が画面いっぱいの段組みにし、
+//   viewer が画面に収める（付いていない従来の生成物・E2E の検証用の図解は、今までどおり縦 1 列で表示する）。
+export const SCREEN_CLASS = "viz-screen";
+// - 1 画面の図解の、図（SVG）の viewBox の幅。段組みの枠（1280 の画面で、3 列なら約 400px）に合わせて縮むので、
+//   従来の FIGURE_WIDTH（720）より小さくし、縮めたときの図の中の文字（ラベル 15）が、小さくなりすぎないようにする。
+export const SCREEN_FIGURE_WIDTH = 480;
+// - 画面に収まらないときに、viewer が全体を縮める倍率の下限（本文 16px が 12px、注記が約 10px になる）。
+//   これより縮めないと収まらないときは、下限で止め、はみ出した分はスクロールで見る（内容を切り捨てない）。
+export const SCREEN_MIN_SCALE = 0.75;
 
 // 結果を上から下へ塗り替える時間と、解除（下から上へ引き戻す）の時間（ミリ秒）。
 // ページ上のオーバーレイ（src/content/overlay.ts）が使い、E2E（e2e/animation.mjs ほか）も同じ値を読む。
