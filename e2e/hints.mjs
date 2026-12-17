@@ -157,31 +157,54 @@ try {
       await page.close();
     }
 
-    // 同じ文書の中に、同じオリジンの、新しい window を作る経路が、ほかにないか（作れれば、そこでは、消した API も、足した見張りも、効かない）。
+    // 新しい window（別の実行環境）を作る経路（#84）。作れれば、そこでは、消した API も、足した見張りも、効かない。
+    // 子の文書は、sandbox のため、viewer とは別の不透明なオリジンになりうる。そのとき、viewer の側から子の window の
+    // RTCPeerConnection を読むと、読み込まれたかに関係なく SecurityError になり、以前の検査は、必ず合格していた。
+    // そこで、① フレームを作る要素が、文書に 1 つも入らないこと（変更前のビルドでは入る）、② 子の文書の中に書いた
+    // prerender・STUN が、外のサーバーに届かないこと、の 2 つを確かめる。
     {
+      udp.packets = 0;
+      reset();
+      // 子の文書の HTML。生成物のスクリプトの中では、< を [LT] にして運び、実行時に戻す（スクリプトの中の <link は、
+      // viewer の取り除きで </**/link になり、変更前のビルドでも、子の文書で <link> にならないため）。
+      const child = (name) => `<link rel=prerender href='${PROBE}/srcdoc-${name}?d=secret'><script>try { const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${UDP_PORT}' }] }); pc.createDataChannel('x'); pc.createOffer().then((o) => pc.setLocalDescription(o)); } catch (e) {}</script>`;
       await mockGemini(sw, artifact("", `
+        const child = ${JSON.stringify(child("script").replaceAll("<", "[LT]"))}.replaceAll("[LT]", "<");
         const routes = {
-          srcdoc: () => { const f = document.createElement("iframe"); f.srcdoc = "<p>x</p>"; document.body.append(f); return f.contentWindow; },
-          javascript: () => { const f = document.createElement("iframe"); f.src = "javascript:void 0"; document.body.append(f); return f.contentWindow; },
-          data: () => { const f = document.createElement("iframe"); f.src = "data:text/html,<p>x</p>"; document.body.append(f); return f.contentWindow; },
-          object: () => { const o = document.createElement("object"); o.data = "about:blank"; document.body.append(o); return o.contentWindow; },
-          embed: () => { const e = document.createElement("embed"); e.src = "about:blank"; document.body.append(e); return e.contentWindow; },
+          srcdoc: () => { const f = document.createElement("iframe"); f.srcdoc = child; document.body.append(f); return f; },
+          "setAttribute(srcdoc)": () => { const f = document.createElement("iframe"); f.setAttribute("srcdoc", child); document.body.append(f); return f; },
+          "innerHTML（srcdoc）": () => { const d = document.createElement("div"); d.innerHTML = '<iframe srcdoc="' + child.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;") + '"></iframe>'; document.body.append(d); return d.firstElementChild; },
+          javascript: () => { const f = document.createElement("iframe"); f.src = "javascript:void 0"; document.body.append(f); return f; },
+          data: () => { const f = document.createElement("iframe"); f.src = "data:text/html,<p>x</p>"; document.body.append(f); return f; },
+          frame: () => { const f = document.createElement("frame"); document.body.append(f); return f; },
+          object: () => { const o = document.createElement("object"); o.data = "about:blank"; document.body.append(o); return o; },
+          embed: () => { const e = document.createElement("embed"); e.src = "about:blank"; document.body.append(e); return e; },
         };
         const result = {};
         for (const [name, make] of Object.entries(routes)) {
-          try { const w = make(); result[name] = w ? (w.RTCPeerConnection === undefined ? "window・RTC なし" : "RTC あり") : "window なし"; } catch (e) { result[name] = e.name; }
+          try { const el = make(); result[name] = el && el.contentWindow ? "window あり" : "window なし"; } catch (e) { result[name] = e.name; }
         }
-        document.title = "R:" + JSON.stringify(result);`));
+        setTimeout(() => { document.title = "R:" + JSON.stringify({ result, frames: document.querySelectorAll("iframe,frame,object,embed,fencedframe,portal").length }); }, 800);`)
+        // 生成物の HTML に書いた srcdoc（文字参照の <link> は、viewer の文字列の検査では <link> に見えない）
+        .replace("<h1", `<iframe srcdoc="&lt;link rel=prerender href='${PROBE}/srcdoc-html?d=secret'&gt;"></iframe><h1`));
       const page = await context.newPage();
       await page.goto(url("/"));
       await page.bringToFront();
       const tabId = await tabIdOf(sw, `${origin}/*`);
       await send({ type: "START", tabId });
-      await sleep(3000);
+      await sleep(4000);
       const viewer = findViewerFrame(page);
       const report = viewer ? await viewer.evaluate(() => document.title) : "（viewer なし）";
-      console.log(`INFO  新しい window を作る経路ごとの結果: ${report}`);
-      check("H: 新しい window を作る経路（srcdoc・javascript:・data:・object・embed）のどれからも、RTCPeerConnection を取り出せない", report.startsWith("R:") && !report.includes("RTC あり"), report);
+      console.log(`INFO  新しい window を作る経路ごとの結果: ${report} / 要求=${JSON.stringify(probe.requests)} / UDP=${udp.packets}`);
+      let parsed = null;
+      try {
+        parsed = JSON.parse(report.replace(/^R:/, ""));
+      } catch {
+        // 下の check で、失敗として出る
+      }
+      const opened = parsed ? Object.entries(parsed.result).filter(([, v]) => v === "window あり").map(([k]) => k) : ["（結果なし）"];
+      check("H: 新しい window を作る経路（HTML の srcdoc・スクリプトの srcdoc・setAttribute・innerHTML・javascript:・data:・frame・object・embed）で、フレームを作る要素が、文書に入らない（#84）", !!parsed && parsed.frames === 0 && opened.length === 0, JSON.stringify({ opened, frames: parsed?.frames }));
+      check("H: srcdoc の文書の中に書いた prerender・STUN が、外のサーバーに届かない（#84）", probe.requests.length === 0 && probe.connections === 0 && udp.packets === 0, JSON.stringify({ connections: probe.connections, requests: probe.requests, udp: udp.packets }));
       await send({ type: "RESTORE", tabId });
       await page.close();
     }

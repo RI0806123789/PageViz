@@ -5,7 +5,7 @@
 // lint の例外: unbound-method。生成物の手口を再現するため、組み込みのメソッドを、退避して差し替え、元に戻す（それが目的）。
 /* oxlint-disable typescript/unbound-method */
 import { describe, expect, it } from "vitest";
-import { createLinkFilter, isLinkName, stripLinkTags } from "./linkFilter";
+import { createLinkFilter, isBlockedTagName, isLinkName, stripLinkTags } from "./linkFilter";
 
 // 取り除いた場所には、空白を 1 つ置く（< の直後が空白なら、タグにならない）。
 const GAP = " ";
@@ -270,5 +270,59 @@ describe("isLinkName", () => {
   it("接頭辞を除いた名前が link か（ASCII の大文字・小文字を区別しない）", () => {
     expect(["link", "LINK", "Link", "html:link", "h:LINK", "a:b:link"].map(isLinkName)).toEqual([true, true, true, true, true, true]);
     expect(["links", "link-x", "xlink", "link:x", "linK", "", "span"].map(isLinkName)).toEqual([false, false, false, false, false, false, false]);
+  });
+});
+
+// #84: フレームを作る要素（iframe・frame・object・embed・fencedframe・portal）も、<link> と同じく取り除く。
+// <iframe srcdoc> の文書には、viewer の守りが入らない（prerender・WebRTC が使える）ため。
+const framesIn = (html: string): number =>
+  new DOMParser().parseFromString(html, "text/html").querySelectorAll("iframe,frame,object,embed,fencedframe,portal").length;
+
+describe("#84: フレームを作る要素", () => {
+  it("iframe（srcdoc・文字参照で書いた <link> を含む）・frame・object・embed・fencedframe・portal の開始タグを取り除く", () => {
+    const srcdoc = '<iframe srcdoc="&lt;link rel=prerender href=\'https://e.example/?d=1\'&gt;"></iframe>after';
+    expect(stripLinkTags(srcdoc)).toBe(`${GAP}</iframe>after`);
+    expect(framesIn(stripLinkTags(srcdoc))).toBe(0);
+    for (const html of [
+      '<IFRAME src="javascript:1">x</IFRAME>',
+      '<iframe\nsrc="data:text/html,x">',
+      "<frame src=x>",
+      '<object data="about:blank"><p>fallback</p></object>',
+      '<embed src="about:blank">',
+      '<fencedframe config="x"></fencedframe>',
+      '<portal src="x"></portal>',
+      '<h:iframe xmlns:h="http://www.w3.org/1999/xhtml" srcdoc="x"/>',
+    ]) {
+      expect(framesIn(stripLinkTags(html)), html).toBe(0);
+    }
+    // 代替の内容は、残す
+    expect(stripLinkTags('<object data="x"><p>fallback</p></object>')).toBe(`${GAP}<p>fallback</p></object>`);
+  });
+
+  it("似た名前（<iframes>・<embedded>・<object-x>）と、文字としての iframe は、そのまま", () => {
+    for (const html of ["<iframes>x</iframes>", "<embedded>x</embedded>", "<object-x>y</object-x>", "<p>iframe と embed</p>"]) {
+      expect(stripLinkTags(html)).toBe(html);
+    }
+  });
+
+  it("取り除いた後の連結（<<iframe>iframe …>）と、書き込みをまたぐ <iframe も、通さない", () => {
+    expect(framesIn(stripLinkTags('<<iframe>iframe srcdoc="x">'))).toBe(0);
+    expect(framesIn(stripLinkTags('<i<iframe>frame srcdoc="x">'))).toBe(0);
+    const filter = createLinkFilter();
+    const out = filter.push('<p>a</p><ifr') + filter.push('ame srcdoc="') + filter.push('x">b');
+    expect(out).toBe(`<p>a</p>${GAP}b`);
+    expect(framesIn(out)).toBe(0);
+  });
+
+  it("<script> の中の <iframe は、取り除かず、タグにならない形にする（式・文字列を壊さない）", () => {
+    const out = stripLinkTags('<script>const s = "<iframe srcdoc=x>";</script>');
+    expect(out).toBe('<script>const s = "</**/iframe srcdoc=x>";</script>');
+  });
+
+  it("isBlockedTagName: link と、フレームを作る要素（接頭辞つき・大文字も）", () => {
+    expect(["link", "IFRAME", "h:iframe", "frame", "Object", "embed", "fencedframe", "portal"].map(isBlockedTagName)).toEqual(
+      [true, true, true, true, true, true, true, true],
+    );
+    expect(["iframes", "span", "frameset", "objects", "", "div"].map(isBlockedTagName)).toEqual([false, false, false, false, false, false]);
   });
 });

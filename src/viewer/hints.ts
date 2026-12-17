@@ -10,6 +10,7 @@
 //
 // 対策（どれも、生成物のスクリプトが動く前に、この window の中に入れる）:
 //   1. <link> を、足される前に、塞ぐ。<link> は、要らない（生成物は、外部ファイルを使えない。プロンプトも、そう指示している）。
+//      フレームを作る要素（iframe など。#84）も、同じ経路で、同じように塞ぐ（下の「これらが効くのは」）。
 //      - 生成物の HTML から、すべて取り除く（stripLinkTags。文字列だけの処理で、linkFilter.ts に分けた。#51）。rel の値では選ばないので、rel="pre&#99;onnect" のような
 //        文字参照や、大文字・小文字の違いでは、すり抜けられない。
 //      - スクリプトが作る経路も、塞ぐ（guardLinkSinks）: createElement・createElementNS・innerHTML・outerHTML・
@@ -41,8 +42,12 @@
 //   - 取り除いた後に、つながってできる <link>（<<link>link …>。#40）: 下の「<link> の取り除き」。
 //
 // これらが効くのは、生成物が、この window の中でしか動けないため。新しい window（別の実行環境）を作る経路
-// （about:blank・srcdoc・javascript:・data: の iframe、object、embed）は、CSP の frame-src で止まることを、
-// 実 Chromium で確かめた（e2e/hints.mjs）。これが崩れると（CSP を緩めるなど）、ここの対策は、迂回される。
+// （about:blank・srcdoc・javascript:・data: の iframe、frame、object、embed、fencedframe、portal）は、CSP に頼らず、
+// 要素そのものを作らせないことで塞ぐ（#84。<link> と同じ扱い。linkFilter.ts の「塞ぐ要素」と、下の createElement など）。
+// 以前は「CSP の frame-src で止まることを、実 Chromium で確かめた」としていたが、その検査（e2e/hints.mjs）は、
+// viewer の側から子の window を読むだけで、子が cross-origin（sandbox で、不透明なオリジン）だと、読み込まれたかに
+// 関係なく合格していた。srcdoc の文書は、通信なしで作られるので、frame-src の対象外と考えられ（仕様の読み）、
+// その文書には、ここの守りが入らない。srcdoc の書き込みも、二重の備えとして、使えなくする。
 //
 // 限界（残る経路）:
 //   - 上の経路の、取りこぼし。DOM の、文字列を DOM にする経路は多く、新しい API が足されると、塞げていない口が増えうる
@@ -60,8 +65,8 @@
 //  - unbound-method: プロトタイプのアクセサ・メソッドを、取り出して、置き換える（this は、置き換えの中で、Reflect.apply で渡す）。
 /* oxlint-disable typescript/unbound-method */
 
-import { createLinkFilter, isLinkName, stripLinkTags } from "./linkFilter";
-import { domException, equalsAsciiIgnoreCase, reflectApply, toText } from "./primordials";
+import { createLinkFilter, isBlockedTagName, stripLinkTags } from "./linkFilter";
+import { domException, equalsAsciiIgnoreCase, reflectApply, stringCharCodeAt, toText } from "./primordials";
 
 // 値を、1 回だけ文字列にして、<link> を取り除く（toString が、呼ぶたびに違う値を返しても、調べた文字列を渡す）。
 const stripValue = (value: unknown): string => stripLinkTags(toText(value));
@@ -214,7 +219,7 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
     function (this: unknown, ...args: unknown[]) {
       if (args.length > 0) {
         const tag = toText(args[0]);
-        args[0] = isLinkName(tag) ? "span" : tag;
+        args[0] = isBlockedTagName(tag) ? "span" : tag;
       }
       return reflectApply(original, this, args);
     });
@@ -224,7 +229,7 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
         const namespace = namespaceOf(args[0]);
         const name = toText(args[1]);
         args[0] = namespace;
-        args[1] = namespace === NS_HTML && isLinkName(name) ? "span" : name;
+        args[1] = namespace === NS_HTML && isBlockedTagName(name) ? "span" : name;
       }
       return reflectApply(original, this, args);
     });
@@ -235,7 +240,7 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
         const namespace = namespaceOf(args[0]);
         const name = args[1] === null ? "" : toText(args[1]);
         args[0] = namespace;
-        args[1] = namespace === NS_HTML && isLinkName(name) ? "span" : name;
+        args[1] = namespace === NS_HTML && isBlockedTagName(name) ? "span" : name;
       }
       return reflectApply(original, this, args);
     });
@@ -249,7 +254,7 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
         if ((typeof options === "object" && options !== null) || typeof options === "function") {
           const raw = (options as { extends?: unknown }).extends;
           const extended = raw === undefined ? undefined : toText(raw);
-          if (extended !== undefined && isLinkName(extended)) throw domException("link は、拡張できません。", "NotSupportedError");
+          if (extended !== undefined && isBlockedTagName(extended)) throw domException(`${extended} は、拡張できません。`, "NotSupportedError");
           args[2] = { extends: extended };
         }
       }
@@ -310,6 +315,37 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
         return reflectApply(original, this, [scriptWriteFilter.push(joined)]);
       });
   }
+  // srcdoc（#84）。フレームを作る要素は、上の経路で、すべて塞いでいるので、srcdoc を持つ要素は、生成物には作れない
+  // はずだが、取りこぼし（新しい API など）に備えて、srcdoc の書き込みも、使えなくする（二重の備え）。
+  // 属性のノード（createAttribute・setAttributeNode・Attr の value）の経路は、塞いでいない（要素を作れないことに頼る）。
+  replaceSetter(view.HTMLIFrameElement?.prototype, "srcdoc", () => disabled("srcdoc"));
+  replaceMethod(view.Element?.prototype, "setAttribute", (original) =>
+    function (this: unknown, ...args: unknown[]) {
+      if (args.length > 0) {
+        const name = toText(args[0]);
+        args[0] = name;
+        if (equalsAsciiIgnoreCase(name, 0, name.length, "srcdoc")) throw domException("srcdoc は、使えません。", "NotSupportedError");
+      }
+      return reflectApply(original, this, args);
+    });
+  replaceMethod(view.Element?.prototype, "setAttributeNS", (original) =>
+    function (this: unknown, ...args: unknown[]) {
+      if (args.length > 1) {
+        args[0] = namespaceOf(args[0]);
+        const name = toText(args[1]);
+        args[1] = name;
+        // 修飾名（接頭辞:名前）の、接頭辞を除いた名前
+        let local = 0;
+        for (let i = name.length - 1; i >= 0; i -= 1) {
+          if (stringCharCodeAt(name, i) === 58) {
+            local = i + 1;
+            break;
+          }
+        }
+        if (equalsAsciiIgnoreCase(name, local, name.length, "srcdoc")) throw domException("srcdoc は、使えません。", "NotSupportedError");
+      }
+      return reflectApply(original, this, args);
+    });
   // XSLT（変換の結果として、任意の要素を作れる）。この Chromium には、ない（あれば、使えなくする）
   removeGlobals(view, ["XSLTProcessor"]);
 }
