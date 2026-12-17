@@ -148,6 +148,11 @@ export function isExtractResponse(response: ContentResponse): response is Extrac
 //   2. iframe の load の後、コンテンツスクリプトが VIEWER_INIT（{ token }）と MessagePort を、1 回だけ送る。
 //      viewer は、送信元が親で、token が自分の URL のフラグメントと一致し、ポートが添えられているときだけ、受け付ける。
 //      トークンを知らないホストページが、同じ window.postMessage で割り込んでも、無視される。
+//      トークンが防ぐのは、「iframe を作っていない者」の割り込みだけ（#85）。shell.html・viewer.html は、静的な URL で、
+//      すべてのページに公開している（web_accessible_resources）ので、どのサイトも、自分で決めたトークンをフラグメントに
+//      入れて、自分で埋め込み、同じトークンで VIEWER_INIT を送れば、viewer を動かせる（VIEWER_RENDER を送り、
+//      VIEWER_OPEN_LINK を受け取れる）。sandbox の中なので、拡張機能の権限は得られず、サイトは、自分のページに
+//      もともと何でも描けるので、影響は小さいとして、受け入れている。トークンを「第三者からの保護」に使わないこと。
 //   3. 以後は、すべて、このポートの上でやりとりする（ホストページの window には、何も出ない）。
 //      viewer が、ポートの上で VIEWER_READY を返して、接続の完了を伝える。
 // 表示:
