@@ -6,6 +6,7 @@
 //   - 図解: <svg> の数と要素数、<table> の数と行数、<section> の数、SVG の文字の表示上の大きさ（px）と本文の文字
 //   - 色: 限定パレットの変数（--primary など）と tone のクラス（viz-primary など）を使った回数、パレットにない色の値
 //   - 部品集（#16 段階 2）: 生成物の <style> の文字数、部品ごとの使用数、一覧にないアイコン名、viz-fig のない SVG の数
+//   - 1 画面（#80）: 1280×800 のまま、スクロールなしで収まったか（screen.fits）、縮小の倍率（screen.scale）
 //
 // 事前に: npm run build と npx playwright install chromium
 // 使い方:
@@ -255,6 +256,22 @@ export async function main(argv = process.argv.slice(2)) {
         // 図解の中身（viewer の中の DOM）。画面の外の図も描かれるよう、ウィンドウを文書の高さまで広げてから待つ。
         const viewer = page.frames().find((f) => f.url().startsWith(`chrome-extension://${id}/viewer.html`));
         if (started?.status === "done" && viewer) {
+          // 1 画面の図解（#80）: ウィンドウを広げる前の、1280×800 のままで、スクロールなしで収まったかを記録する。
+          // 縮小（src/viewer/fit.ts）が当たるのを少し待ってから読み、その画面の画像（-screen.png）も保存する。
+          await page.waitForTimeout(300);
+          result.screen = await viewer.evaluate(() => {
+            const rootEl = document.documentElement;
+            const main = document.querySelector("body > main.viz-screen");
+            const scale = /scale\(([\d.]+)\)/.exec(main instanceof HTMLElement ? main.style.transform : "")?.[1];
+            return {
+              layout: Boolean(main), // 1 画面の段組み（<main class="viz-screen">）で書かれたか
+              viewport: { width: rootEl.clientWidth, height: rootEl.clientHeight },
+              scrollHeight: rootEl.scrollHeight,
+              fits: rootEl.scrollHeight <= rootEl.clientHeight + 1,
+              scale: scale ? Number(scale) : 1, // 縮小の倍率（1 = 縮めていない）
+            };
+          });
+          await page.screenshot({ path: path.join(out, `${filePrefix}-${run}-${scheme}-screen.png`) });
           const height = await viewer.evaluate(() => document.documentElement.scrollHeight);
           await page.setViewportSize({ width: 1280, height: Math.min(Math.max(height, 800), 12000) });
           const settled = await viewer

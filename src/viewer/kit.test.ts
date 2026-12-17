@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ARTIFACT_COLOR_ROLES, ARTIFACT_PALETTE } from "../shared/constants";
+import { ARTIFACT_COLOR_ROLES, ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE, SCREEN_CLASS } from "../shared/constants";
 import { ICONS, ICON_NAMES, iconSvg } from "../shared/icons";
 import { DOCUMENT_PREAMBLE, KIT_CSS, KIT_STYLE_ID, prepareDocument } from "./kit";
 
@@ -208,5 +208,32 @@ describe("prepareDocument（生成物の先頭に、固定の前置きを置く�
     const out = prepareDocument(html);
     expect(performance.now() - start).toBeLessThan(200);
     expect(out.endsWith(html)).toBe(true);
+  });
+});
+
+describe("部品集の CSS: 1 画面の図解（#80）", () => {
+  const main = `main.${SCREEN_CLASS}`;
+
+  it("main.viz-screen を、画面の縦横いっぱいの段組みにする（従来の最大幅 960 を外す）", () => {
+    expect(KIT_CSS).toContain(`${main}{box-sizing:border-box;max-width:none;width:100%;min-height:100vh;`);
+    expect(KIT_CSS).toMatch(new RegExp(`${main}\\{[^}]*display:grid`));
+  });
+
+  it("1 つ目の section（見出しと結論）は、全幅の帯にする", () => {
+    expect(KIT_CSS).toContain(`${main}>section:first-of-type{grid-column:1/-1}`);
+  });
+
+  it("section の数に応じて、列の数を変える（2 → 1 列、3・5 → 2 列、ほか 3 列）", () => {
+    expect(KIT_CSS).toContain(`${main}:has(>section:nth-of-type(2):last-of-type){grid-template-columns:minmax(0,1fr)}`);
+    expect(KIT_CSS).toContain(`${main}:has(>section:nth-of-type(3):last-of-type),${main}:has(>section:nth-of-type(5):last-of-type){grid-template-columns:repeat(2,minmax(0,1fr))}`);
+    expect(KIT_CSS).toMatch(new RegExp(`${main}\\{[^}]*grid-template-columns:repeat\\(3,minmax\\(0,1fr\\)\\)`));
+  });
+
+  it("図（SVG）は、段組みの枠の高さに合わせて縮む（従来の最大幅 720 を外す）", () => {
+    expect(KIT_CSS).toContain(`${main} svg.viz-fig{flex:1 1 0;min-height:120px;width:100%;height:auto;max-width:none;`);
+  });
+
+  it("従来の図解（クラスなしの main）の段組みは、変えない", () => {
+    expect(KIT_CSS).toContain(`main{max-width:${ARTIFACT_MAX_WIDTH}px`);
   });
 });

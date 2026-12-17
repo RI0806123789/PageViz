@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>優先度スケジューリング（1 画面の見本）</title>
+<!-- 1 画面の図解（#80）の見本。プロンプト（src/background/prompt.ts）の指示に従って手で書いたもので、実際の Gemini の
+     出力ではない。<main class="viz-screen"> の中に、見出しと結論の <section> と、図か表を 1 つずつ持つ <section> を置く。
+     node scripts/measure.mjs --mock=e2e/fixtures/screen-artifact.html で、1280×800 に収まるか（screen.fits）を見る。
+     従来の形の見本は sample-artifact.html（e2e が使う）。 -->
+</head>
+<body>
+<main class="viz-screen">
+<section>
+<h1>優先度スケジューリング</h1>
+<p class="viz-lead">優先度の高いプロセスから CPU を割り当てる。低い優先度は待たされ続ける（飢餓）ので、エージングで防ぐ。</p>
+<div class="viz-tiles">
+<div class="viz-tile viz-primary"><i class="viz-icon" data-icon="clock" aria-hidden="true"></i><b>8.2<small>ms</small></b>平均待ち時間</div>
+<div class="viz-tile viz-accent"><i class="viz-icon" data-icon="alert" aria-hidden="true"></i><b>18<small>ms</small></b>最長の待ち（P4）</div>
+<div class="viz-tile"><i class="viz-icon" data-icon="flag" aria-hidden="true"></i><b>19<small>ms</small></b>すべて終わるまで</div>
+</div>
+<p class="viz-note">出典: 優先度スケジューリング（見本）</p>
+</section>
+<section>
+<h2>全体像: 到着から実行まで</h2>
+<svg class="viz-fig" viewBox="0 0 480 260" role="img" aria-label="全体像">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<rect class="viz-node" x="16" y="24" width="120" height="52" rx="8"/><text class="viz-label viz-mid" x="76" y="55">プロセス到着</text>
+<rect class="viz-node viz-primary" x="180" y="24" width="120" height="52" rx="8"/><text class="viz-label viz-mid" x="240" y="47">レディキュー</text><text class="viz-caption viz-mid" x="240" y="66">優先度の高い順</text>
+<rect class="viz-node viz-primary" x="344" y="24" width="120" height="52" rx="8"/><text class="viz-label viz-mid" x="404" y="55">CPU で実行</text>
+<path class="viz-line" d="M136 50H176" marker-end="url(#a1)"/>
+<path class="viz-line" d="M300 50H340" marker-end="url(#a1)"/>
+<rect class="viz-node viz-caution" x="16" y="164" width="200" height="52" rx="8"/><text class="viz-label viz-mid" x="116" y="187">エージング</text><text class="viz-caption viz-mid" x="116" y="206">待つほど優先度を上げる</text>
+<rect class="viz-node viz-accent" x="264" y="164" width="200" height="52" rx="8"/><text class="viz-label viz-mid" x="364" y="187">プリエンプション</text><text class="viz-caption viz-mid" x="364" y="206">実行中を中断して切り替える</text>
+<path class="viz-line" d="M404 76V160" marker-end="url(#a1)"/>
+<path class="viz-line" d="M116 164V120H220V80" marker-end="url(#a1)"/><text class="viz-caption" x="124" y="114">飢餓を防ぐ</text>
+<text class="viz-caption" x="16" y="244">青 = 主な流れ ／ 赤 = 割り込み ／ 琥珀 = 対策</text>
+</svg>
+</section>
+<section>
+<h2>実行順（ガント図）</h2>
+<svg class="viz-fig" viewBox="0 0 480 230" role="img" aria-label="ガント図">
+<path class="viz-grid" d="M120 16V186M138 16V186M228 16V186M408 16V186M444 16V186M462 16V186"/>
+<text class="viz-label" x="16" y="41">P2（1）</text><rect class="viz-bar viz-primary" x="120" y="24" width="18" height="24"/>
+<text class="viz-label" x="16" y="77">P5（2）</text><rect class="viz-bar viz-primary" x="138" y="60" width="90" height="24"/>
+<text class="viz-label" x="16" y="113">P1（3）</text><rect class="viz-bar viz-primary" x="228" y="96" width="180" height="24"/>
+<text class="viz-label" x="16" y="149">P3（4）</text><rect class="viz-bar viz-primary" x="408" y="132" width="36" height="24"/>
+<text class="viz-label" x="16" y="185">P4（5）</text><rect class="viz-bar viz-accent" x="444" y="168" width="18" height="24"/>
+<text class="viz-caption viz-mid" x="120" y="210">0</text><text class="viz-caption viz-mid" x="228" y="210">6</text><text class="viz-caption viz-mid" x="408" y="210">16</text><text class="viz-caption viz-end" x="464" y="210">19</text>
+<text class="viz-caption" x="16" y="226">時間（ms）。括弧は優先度</text>
+</svg>
+</section>
+<section>
+<h2>待ち時間の比較</h2>
+<svg class="viz-fig" viewBox="0 0 480 220" role="img" aria-label="待ち時間の棒グラフ">
+<path class="viz-grid" d="M100 16V176"/>
+<text class="viz-label" x="16" y="41">P2</text><rect class="viz-bar viz-primary" x="100" y="24" width="2" height="24"/><text class="viz-value" x="110" y="41">0</text>
+<text class="viz-label" x="16" y="73">P5</text><rect class="viz-bar viz-primary" x="100" y="56" width="17" height="24"/><text class="viz-value" x="125" y="73">1</text>
+<text class="viz-label" x="16" y="105">P1</text><rect class="viz-bar viz-primary" x="100" y="88" width="100" height="24"/><text class="viz-value" x="208" y="105">6</text>
+<text class="viz-label" x="16" y="137">P3</text><rect class="viz-bar viz-primary" x="100" y="120" width="267" height="24"/><text class="viz-value" x="375" y="137">16</text>
+<text class="viz-label" x="16" y="169">P4</text><rect class="viz-bar viz-accent" x="100" y="152" width="300" height="24"/><text class="viz-value" x="408" y="169">18</text>
+<text class="viz-caption" x="16" y="206">待ち時間（ms）。優先度の低い P4 が最も待つ</text>
+</svg>
+</section>
+<section>
+<h2>方式の比較</h2>
+<table>
+<thead><tr><th>方式</th><th>中断</th><th>飢餓</th></tr></thead>
+<tbody>
+<tr><td>非プリエンプティブ</td><td>×</td><td>起きる</td></tr>
+<tr><td>プリエンプティブ</td><td>○</td><td>起きる</td></tr>
+<tr><td>＋エージング</td><td>○</td><td>防げる</td></tr>
+</tbody>
+</table>
+<p class="viz-note">○ = あり、× = なし。</p>
+</section>
+</main>
+</body>
+</html>
