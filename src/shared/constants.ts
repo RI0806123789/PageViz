@@ -24,10 +24,6 @@ export const API_MAX_PENDING_CHARS = 1_000_000;
 // - 本文（モデルの出力）の累計の上限。超えたとき、届いた単位があれば、そこまでを表示して打ち切り（MAX_TOKENS と同じ扱い）。なければ、エラー。
 export const API_MAX_RESPONSE_CHARS = 1_000_000;
 
-// 「処理中」のまま、これだけ時間が経った状態は、止まったものとみなして無視する。
-// （API の全体の上限 + 抽出・表示の余裕。サービスワーカーが途中で止まった場合の保険）
-export const STALE_JOB_MS = API_TOTAL_TIMEOUT_MS + 60_000;
-
 // Gemini へ送る本文の最大文字数。超えた分は切り捨てる。
 export const MAX_PAGE_CHARS = 60_000;
 
