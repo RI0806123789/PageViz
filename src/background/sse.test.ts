@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { takeSseEvents } from "./sse";
+import { flushSseEvents, takeSseEvents } from "./sse";
 
 describe("takeSseEvents", () => {
   it("空行で区切られたイベントから、data を取り出す", () => {
@@ -53,5 +53,26 @@ describe("takeSseEvents", () => {
 
   it("何もなければ、空を返す", () => {
     expect(takeSseEvents("")).toEqual({ events: [], rest: "" });
+  });
+});
+
+describe("flushSseEvents（ストリームの終端。#95）", () => {
+  it("区切りの空行がないまま終わった最後のイベントも、取り出す", () => {
+    expect(flushSseEvents('data: {"a":1}')).toEqual({ events: ['{"a":1}'], incomplete: false });
+  });
+
+  it("BOM・単独の CR で終わっていても、takeSseEvents と同じに正規化して取り出す", () => {
+    expect(flushSseEvents('\uFEFFdata: {"a":1}\r')).toEqual({ events: ['{"a":1}'], incomplete: false });
+  });
+
+  it("書きかけの行（イベントにならない）が残っていたら、incomplete", () => {
+    expect(flushSseEvents("dat")).toEqual({ events: [], incomplete: true });
+    expect(flushSseEvents("event: ping\r\nid: 3")).toEqual({ events: [], incomplete: true });
+  });
+
+  it("空・空行・コメントだけなら、incomplete ではない", () => {
+    expect(flushSseEvents("")).toEqual({ events: [], incomplete: false });
+    expect(flushSseEvents("\n\r\n")).toEqual({ events: [], incomplete: false });
+    expect(flushSseEvents(": keep-alive\n")).toEqual({ events: [], incomplete: false });
   });
 });
