@@ -165,4 +165,14 @@ describe("neutralizeSectionTags（データ区画の偽装を防ぐ）", () => {
   it("無関係なタグや本文は、そのまま残す", () => {
     expect(neutralizeSectionTags("<div>とても<b>大事</b></div>")).toBe("<div>とても<b>大事</b></div>");
   });
+
+  it("#87: '<' の後に長い空白が続いても、すぐに終わる（入れ子の \\s* による、2 乗の時間をかけない）", () => {
+    // 修正前は、5 万字の空白で数秒かかった。直線時間なら、数ミリ秒で終わる。
+    const text = `<${" ".repeat(50_000)}x`;
+    const start = performance.now();
+    expect(neutralizeSectionTags(text)).toBe(text);
+    expect(performance.now() - start).toBeLessThan(200);
+    // 空白の後に名前が来れば、これまでどおり無力化する。
+    expect(neutralizeSectionTags(`<${" ".repeat(1000)}/ page_content>`)).toBe(`＜${" ".repeat(1000)}/ page_content>`);
+  });
 });
