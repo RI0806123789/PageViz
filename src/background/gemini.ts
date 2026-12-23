@@ -17,6 +17,7 @@ import {
   describeApiError,
   describeHttpError,
   parseApiError,
+  readTextUpTo,
 } from "../shared/geminiError";
 import { assertNever, isRecord } from "../shared/guards";
 import { JobCancelledError } from "./cancel";
@@ -195,14 +196,15 @@ async function forEachChunk(
     // SSE ではない応答。全体を JSON として読む（配列なら、チャンクの並び）。読み終わるまでは、途切れの待ちで見張る。
     // 通信中断・タイムアウトの例外は握りつぶさずそのまま呼び出し元へ伝え、不正 JSON は API_ERROR に分類する。
     // 申告された大きさが、上限を超えるときは、読み込まない。Content-Length は UTF-8 のバイト数で、
-    // 上限は文字数。日本語は 1 文字が最大 4 バイトなので、文字数の上限の 4 倍で比べる（超えても、読んだ後に文字数で確かめる）。
+    // 上限は文字数。日本語は 1 文字が最大 4 バイトなので、文字数の上限の 4 倍で比べる。
+    // Content-Length は、ないことがある（chunked・圧縮）ので、読みながらも文字数で打ち切る（#105）。
     const declared = Number(response.headers.get("content-length"));
     if (Number.isFinite(declared) && declared > limits.responseChars * MAX_UTF8_BYTES_PER_CHAR) {
       throw new ResponseTooLargeError();
     }
     onData(true); // 全体を生成し終えてから返る応答なので、ここからは途切れの待ちで見張る
-    const rawText = await response.text();
-    if (rawText.length > limits.responseChars) throw new ResponseTooLargeError();
+    const rawText = await readTextUpTo(response, limits.responseChars);
+    if (rawText === null) throw new ResponseTooLargeError();
     let parsed: unknown;
     try {
       parsed = JSON.parse(rawText);

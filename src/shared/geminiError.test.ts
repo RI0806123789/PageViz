@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeApiError, describeHttpError, parseApiError, redactSecrets } from "./geminiError";
+import { describeApiError, describeHttpError, parseApiError, readTextUpTo, redactSecrets } from "./geminiError";
 
 describe("parseApiError", () => {
   it("理由（details[].reason）・状態・メッセージを取り出す", () => {
@@ -195,5 +195,27 @@ describe("describeHttpError（#94）", () => {
     const text = await describeHttpError(new Response(null, { status: 404 }), { secrets: [], maxChars: 100, signal: signal() });
 
     expect(text).toBe(describeApiError(parseApiError(404, {})));
+  });
+});
+
+describe("readTextUpTo（#105）", () => {
+  it("上限までは、response.text() と同じ内容を返す（BOM を除き、区切りをまたぐ文字も読む）", async () => {
+    const bytes = new TextEncoder().encode("\uFEFFあい");
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      },
+    });
+
+    expect(await readTextUpTo(new Response(body), 2)).toBe("あい");
+    expect(await readTextUpTo(new Response(null), 2)).toBe("");
+  });
+
+  it("最後の書きかけの文字（置き換え文字になる）で上限を超える場合も、null を返す", async () => {
+    // "ab" の後ろに、3 バイト文字の 1 バイト目だけがある
+    const response = new Response(Uint8Array.of(0x61, 0x62, 0xe3));
+
+    expect(await readTextUpTo(response, 2)).toBeNull();
   });
 });
