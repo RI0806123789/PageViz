@@ -11,3 +11,15 @@ export function sliceSafe(text: string, end: number): string {
   const last = text.charCodeAt(end - 1);
   return text.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end);
 }
+
+// 長さで切るときに付ける印
+export const ELLIPSIS = "…";
+
+/**
+ * max 文字（UTF-16 のコード単位。印を含む）以内に切り詰める。切ったときは、末尾に「…」を付ける。
+ * サロゲートペアを途中で分断しない（sliceSafe）。ページの題名・URL と、Gemini のエラー文の、両方で使う（#121）。
+ */
+export function clipWithEllipsis(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `${sliceSafe(text, max - ELLIPSIS.length)}${ELLIPSIS}`;
+}

@@ -109,6 +109,16 @@ describe("analyzeStructure", () => {
   });
 });
 
+describe("analyzeStructure の見出しの切り詰め（#121）", () => {
+  it("長い見出しは 80 文字で切り、絵文字のサロゲートペアを分断しない", () => {
+    // 79 文字 + 絵文字（80 文字目が上位サロゲートになる境界）
+    const text = `# ${"a".repeat(79)}😀続き`;
+    const [heading] = analyzeStructure(text).headings;
+    expect(heading!.text).toBe("a".repeat(79));
+    expect(heading!.text).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
+  });
+});
+
 describe("formatOutline", () => {
   it("見出しをレベルに応じてインデントし、表と箇条書きの数を添える", () => {
     const out = formatOutline(

@@ -38,6 +38,14 @@ export type JobState =
   | { status: "done"; streamId?: string }
   | { status: "error"; code: ErrorCode; message: string };
 
+// streamId は、サービスワーカーが作る短い文字列（<tabId>-<UUID>。jobs.ts の createStreamId）。異常に長いものは受け付けない。
+// メッセージの検証（messageGuard.ts）と、ストレージから読む処理状態（parseJobState）の、両方がこれを使う（#121）。
+export const MAX_STREAM_ID_CHARS = 200;
+
+/** 空でなく、MAX_STREAM_ID_CHARS 文字以内の文字列。 */
+export const isStreamId = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= MAX_STREAM_ID_CHARS;
+
 // 「待機」の状態の唯一の作り方（#96）。呼び出し側が受け取って変更しても、ほかに影響しないよう、毎回新しい値を作る。
 export const idleState = (): JobState => ({ status: "idle" });
 
@@ -51,7 +59,7 @@ export function parseJobState(value: unknown): JobState | null {
     case "idle":
       return idleState();
     case "done":
-      return { status: "done", ...(typeof value.streamId === "string" && value.streamId !== "" ? { streamId: value.streamId } : {}) };
+      return { status: "done", ...(isStreamId(value.streamId) ? { streamId: value.streamId } : {}) };
     case "loading": {
       const { stage, startedAt, stageStartedAt } = value;
       if (!isLoadingStage(stage)) return null;
@@ -139,7 +147,7 @@ export interface FailureResponse {
 export type ContentResponse = ExtractResponse | AckResponse | FailureResponse;
 
 export function isExtractResponse(response: ContentResponse): response is ExtractResponse {
-  return response.ok && "page" in response && typeof response.page === "object" && response.page !== null;
+  return response.ok && "page" in response && isRecord(response.page);
 }
 
 // コンテンツスクリプト ⇔ サンドボックス表示ページ（viewer）
