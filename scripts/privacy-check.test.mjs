@@ -598,7 +598,10 @@ describe("コマンド全体（使い捨ての git リポジトリで実行す�
       const termsFile = path.join(dir, "..", `${path.basename(dir)}.terms.txt`);
       fs.writeFileSync(termsFile, `${fakeName()}\n`);
       fs.mkdirSync(path.join(dir, "scripts"));
-      fs.copyFileSync(path.join(process.cwd(), "scripts", "privacy-check.mjs"), path.join(dir, "scripts", "privacy-check.mjs"));
+      // コマンドと、その部品（#119 で分けた）を写す
+      for (const name of ["privacy-check.mjs", "privacyPatterns.mjs", "privacyGit.mjs"]) {
+        fs.copyFileSync(path.join(process.cwd(), "scripts", name), path.join(dir, "scripts", name));
+      }
       const result = spawnSync(process.execPath, [path.join(dir, "scripts", "privacy-check.mjs"), "--terms", termsFile], { env, encoding: "utf8" });
       fs.rmSync(termsFile, { force: true });
       fs.rmSync(gitConfig, { force: true });
@@ -622,4 +625,28 @@ describe("コマンド全体（使い捨ての git リポジトリで実行す�
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000); // git を何度も起動する。単独では 2 秒ほどだが、全体のテストの並列実行で負荷が高いと、既定の 5 秒を超えることがある
+});
+
+// #119: 部品の分け方（配布用ビルドの混入検査が、Git 向けのコマンドに依存しない）と、ロックファイルの定義の一本化
+describe("privacy-check の部品の分け方（#119）", () => {
+  it("leakCheck.mjs は、privacy-check.mjs ではなく、privacyPatterns.mjs から読む", () => {
+    const source = fs.readFileSync(path.join(process.cwd(), "scripts", "leakCheck.mjs"), "utf8");
+    expect(source).toContain('from "./privacyPatterns.mjs"');
+    expect(source).not.toContain('from "./privacy-check.mjs"');
+  });
+
+  it("ロックファイルは、LOCKFILE_NAMES の 4 種を、どの階層でも、中身を調べない。履歴の除外も、同じ一覧から作る", async () => {
+    const { LOCKFILE_NAMES, isSkippedFile } = await import("./privacyPatterns.mjs");
+    expect([...LOCKFILE_NAMES].sort()).toEqual(["npm-shrinkwrap.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"]);
+    for (const name of LOCKFILE_NAMES) {
+      expect(isSkippedFile(name)).toBe(true);
+      expect(isSkippedFile(`a/b/${name}`)).toBe(true);
+      expect(isSkippedFile(`a\\${name.toUpperCase()}`)).toBe(true);
+      expect(isSkippedFile(`${name}.bak`)).toBe(false);
+      expect(isSkippedFile(`x${name}`)).toBe(false);
+    }
+    const cli = fs.readFileSync(path.join(process.cwd(), "scripts", "privacy-check.mjs"), "utf8");
+    expect(cli).toContain("LOCKFILE_NAMES.map((name) => `:(exclude,glob)**/${name}`)");
+    expect(cli).not.toContain(":(exclude,glob)**/package-lock.json");
+  });
 });
