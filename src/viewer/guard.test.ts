@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 // lint の例外: unbound-method・no-extend-native。生成物の手口（組み込みの差し替え）を再現するため、組み込みを、退避して差し替え、元に戻す。
 /* oxlint-disable typescript/unbound-method */
-import { clickedAnchor, clickedAnchorId, clickedLinkUrl, isLinkClick, linkOf, openableUrl } from "./guard";
+import { clickedAnchor, clickedLinkUrl, isLinkClick, linkOf, openableUrl } from "./guard";
 
 describe("clickedLinkUrl", () => {
   const base = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/viewer.html";
@@ -40,7 +40,10 @@ describe("clickedLinkUrl", () => {
     expect(clickedLinkUrl(window, base)).toBeNull();
   });
 
-  it("clickedAnchorId: 同一文書内の #アンカー だけをデコードして返し、外部リンクや相対パスは null", () => {
+  // 削除した clickedAnchorId（使われていなかった）の検査を、clickedAnchor のデコードした形で引き継ぐ（#123）
+  const clickedAnchorId = (target: EventTarget | null): string | null => clickedAnchor(target)?.decoded ?? null;
+
+  it("clickedAnchor: 同一文書内の #アンカー だけをデコードして返し、外部リンクや相対パスは null", () => {
     expect(clickedAnchorId(link('<a href="#section-2"><span id="t">目次</span></a>', "#t"))).toBe("section-2");
     expect(clickedAnchorId(link('<a id="t" href="#%E6%A6%82%E8%A6%81">概要</a>', "#t"))).toBe("概要");
     expect(clickedAnchorId(link('<a id="t" href="#">先頭へ</a>', "#t"))).toBe("");

@@ -28,7 +28,7 @@ import { JobError, UNSUPPORTED_PAGE_MESSAGE, errorState, toErrorState } from "./
 import { createRenderSession } from "./renderSession";
 
 /** 閉じたタブとして覚えておく数の上限（古いものから忘れる）。 */
-export const MAX_REMOVED_TABS = 1000;
+const MAX_REMOVED_TABS = 1000;
 
 /** 処理が外の世界に頼るもの。実際の実装は jobs.ts（chrome.* を使う）、テストでは偽物。 */
 export interface JobDeps {

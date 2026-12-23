@@ -5,7 +5,7 @@
 // lint の例外: unbound-method。生成物の手口を再現するため、組み込みのメソッドを、退避して差し替え、元に戻す（それが目的）。
 /* oxlint-disable typescript/unbound-method */
 import { describe, expect, it } from "vitest";
-import { createLinkFilter, isBlockedTagName, isLinkName, stripLinkTags } from "./linkFilter";
+import { createLinkFilter, isBlockedTagName, stripLinkTags } from "./linkFilter";
 
 // 取り除いた場所には、空白を 1 つ置く（< の直後が空白なら、タグにならない）。
 const GAP = " ";
@@ -130,7 +130,7 @@ describe("stripLinkTags", () => {
       Function.prototype.call = () => LINK_TAG;
       Function.prototype.apply = () => LINK_TAG;
       out = stripLinkTags(`<p>a</p>${LINK_TAG}<p>b</p>`);
-      linkName = isLinkName("LINK");
+      linkName = isBlockedTagName("LINK");
     } finally {
       Object.assign(String.prototype, { indexOf: saved.indexOf, slice: saved.slice, charCodeAt: saved.charCodeAt, toLowerCase: saved.toLowerCase });
       RegExp.prototype.test = saved.test;
@@ -266,10 +266,10 @@ describe("createLinkFilter（書き込みをまたぐ）", () => {
   });
 });
 
-describe("isLinkName", () => {
+describe("isBlockedTagName の link（#123: 削除した isLinkName の検査を引き継ぐ）", () => {
   it("接頭辞を除いた名前が link か（ASCII の大文字・小文字を区別しない）", () => {
-    expect(["link", "LINK", "Link", "html:link", "h:LINK", "a:b:link"].map(isLinkName)).toEqual([true, true, true, true, true, true]);
-    expect(["links", "link-x", "xlink", "link:x", "linK", "", "span"].map(isLinkName)).toEqual([false, false, false, false, false, false, false]);
+    expect(["link", "LINK", "Link", "html:link", "h:LINK", "a:b:link"].map(isBlockedTagName)).toEqual([true, true, true, true, true, true]);
+    expect(["links", "link-x", "xlink", "link:x", "linK", "", "span"].map(isBlockedTagName)).toEqual([false, false, false, false, false, false, false]);
   });
 });
 

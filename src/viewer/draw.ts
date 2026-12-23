@@ -60,7 +60,7 @@ export interface Drawing {
   settle(): void;
 }
 
-// 暴走を避ける上限（生成物は約 3 万字なので、通常はここに届かない）
+// 暴走を避ける上限（生成物は約 1.5 万字（OUTPUT_BUDGET_CHARS）なので、通常はここに届かない）
 const MAX_UNITS = 2_000;
 const MAX_STEPS = 4_000;
 

@@ -19,7 +19,7 @@ export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 生成物を表示する viewer.html のフレームか。拡張機能の ID には、依存しない
 // （web_accessible_resources の use_dynamic_url: true では、URL のホストが、ID ではなく、セッションごとの GUID になる）。
-export const isViewerFrame = (frame) => /^chrome-extension:\/\/[^/]+\/viewer\.html/.test(frame.url());
+const isViewerFrame = (frame) => /^chrome-extension:\/\/[^/]+\/viewer\.html/.test(frame.url());
 
 /** ページの中の、viewer のフレーム（なければ undefined）。 */
 export const findViewerFrame = (page) => page.frames().find(isViewerFrame);
@@ -34,7 +34,7 @@ export const setStorage = (sw, items) => sw.evaluate((i) => chrome.storage.local
 export const seedStorage = (sw, { apiKey = "k" } = {}) => setStorage(sw, { apiKey, consent: consentValue() });
 
 /** Gemini の応答（全体が 1 つの JSON）の本文。html を、そのまま 1 つのパートに入れる。 */
-export const geminiBody = (html) =>
+const geminiBody = (html) =>
   JSON.stringify({ candidates: [{ content: { parts: [{ text: html }] }, finishReason: "STOP" }] });
 
 /** サービスワーカーの fetch を、常に html を返すものに差し替える。 */
