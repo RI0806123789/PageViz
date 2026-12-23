@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { OPENING_FENCE, stripClosingFence } from "./codeFence";
 import { SectionSplitter } from "./sectionSplitter";
 
 // 文書全体を、指定の長さで区切って渡し、切り出された単位と残りを返す。
@@ -211,6 +212,10 @@ describe("SectionSplitter", () => {
     it("フェンスがなければ、先頭の空白だけ取り除き、本文は変えない", () => {
       expect(run("\n  " + DOC, 9).units).toEqual([HEAD + A, B]);
     });
+
+    it("同じ差分に、行頭の文書の始まりとフェンスの行があれば、フェンスの後ろから始める", () => {
+      expect(new SectionSplitter().push(`次の形で書きます。\n<main>\n\`\`\`html\n${A}`)).toEqual([A]);
+    });
   });
 
   describe("途中で打ち切られた（truncated）", () => {
@@ -230,5 +235,113 @@ describe("SectionSplitter", () => {
 
   it("何も届かないまま終わっても、落ちない", () => {
     expect(new SectionSplitter().finish(false)).toBe("");
+  });
+});
+
+// ---------- 旧実装との比較（#104） ----------
+// 前置きの判定を、「届くたびに、全体を正規表現で調べ直す」方法から、「届いた分だけを 1 回読む」方法へ変えた。
+// 区切り方まで含めて、結果が同じであることを確かめる（フェンスと文書の始まりのどちらを採るかは、区切り方で変わる）。
+
+const LEGACY_PREAMBLE_FENCE = /(?:^|\n)[ \t]*`{3,}[^\r\n`]*\r?\n/;
+const LEGACY_DOCUMENT_START = /(?:^|\n)[ \t]*(<(?:!doctype\b|(?:html|head|body|main|section)[\s/>]))/i;
+const LEGACY_FIRST_TAG = /<(?:!doctype\b|[a-z][a-z0-9-]*[\s/>])/i;
+
+function legacyBody(buffer: string): string | undefined {
+  const text = buffer.trimStart();
+  if (text.startsWith("<")) return text;
+  const fence = LEGACY_PREAMBLE_FENCE.exec(text);
+  if (fence) return text.slice(fence.index + fence[0].length);
+  const start = LEGACY_DOCUMENT_START.exec(text);
+  return start ? text.slice(start.index + start[0].length - start[1]!.length) : undefined;
+}
+
+// 区切った差分を順に渡したときの、前置きを除いた全体（旧実装）。
+function legacyDocument(deltas: string[]): string {
+  let buffer = "";
+  let body: string | undefined;
+  for (const delta of deltas) {
+    if (body !== undefined) {
+      body += delta;
+      continue;
+    }
+    buffer += delta;
+    body = legacyBody(buffer);
+  }
+  if (body === undefined) {
+    const text = buffer.trimStart();
+    const tag = LEGACY_FIRST_TAG.exec(text);
+    body = tag ? text.slice(tag.index) : text.replace(OPENING_FENCE, "");
+  }
+  return stripClosingFence(body);
+}
+
+// 乱数（再現できるよう、種を固定する。mulberry32）
+function random(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe("前置きの判定: 旧実装（正規表現）との比較", () => {
+  // フェンス・文書の始まりの候補と、その一部だけのもの。"/" は単独では入れない（</section> を作らないため）
+  const PARTS = [
+    "`", "``", "```", "\n", "\n", "\n", "\r", "\r\n", " ", "\t", "\u3000", "\u00a0", "\f", "\v", "\ufeff", "\u2028",
+    "<", "<", "!doc", "!DOCTYPE", "type", "html", "HEAD", "body", "main", "Main", "section", "sect", "ion",
+    "<main/", ">", "a", "x", "_", "5", "-", "。", "\u017f", "\u0130", "<p", "<!doctype", "<section ",
+    // 行全体（フェンスと文書の始まりが、同じ入力に並びやすくする）
+    "\n```html\n", "\n  ```\r\n", "\n<main>", "\n\t<!doctype html>",
+  ];
+
+  it("フェンス・文書の始まりを組み合わせた入力を、ランダムに区切っても、結果が同じ", () => {
+    const next = random(104);
+    for (let i = 0; i < 60_000; i += 1) {
+      const count = Math.floor(next() * 12);
+      let text = "";
+      for (let j = 0; j < count; j += 1) text += PARTS[Math.floor(next() * PARTS.length)]!;
+      const deltas: string[] = [];
+      const maxSize = 1 + Math.floor(next() * 40); // 1 文字ずつに近いものから、全体が 1 つに近いものまで
+      for (let at = 0; at < text.length; ) {
+        const size = Math.floor(next() * (maxSize + 1)); // 空の差分も混ぜる
+        deltas.push(text.slice(at, at + size));
+        at += size;
+      }
+      const splitter = new SectionSplitter();
+      const units: string[] = [];
+      for (const delta of deltas) units.push(...splitter.push(delta));
+      expect([deltas, units.join("") + splitter.finish(false)]).toEqual([deltas, legacyDocument(deltas)]);
+    }
+  });
+});
+
+// ---------- 前置きが長くても、固まらない（#104） ----------
+// 以前は、判断がつくまで、差分が届くたびに全体を調べ直し、文字数の 2 乗の時間がかかった（この入力では、数秒〜数十秒）。
+// 上限は、遅い環境でも超えない余裕を持たせてある（線形時間なら、数十 ms）。
+describe("前置きの判定が続く長い応答でも、線形時間で終わる", () => {
+  const N = 1_000_000; // API_MAX_RESPONSE_CHARS
+  const LIMIT_MS = 1500;
+  const CHUNK = 100;
+
+  const hostile: Record<string, string> = {
+    "改行のない平文": "a".repeat(N),
+    "短い行の平文": "説明の文です。\n".repeat(N / 8),
+    "改行と大量の空白": `\n${" ".repeat(99)}`.repeat(N / 100),
+    "先頭から空白と改行だけ": " \n".repeat(N / 2),
+    "改行のないコードフェンスの言語名": `前置き\n\`\`\`${"x".repeat(N)}`,
+    "` が続くだけの行": `前置き\n${"`".repeat(N)}`,
+    "文書の始まりに似た行の繰り返し": "a\n<sectio\n".repeat(N / 10),
+  };
+
+  it.each(Object.entries(hostile))("%s", (_name, text) => {
+    const splitter = new SectionSplitter();
+    let units = 0;
+    const start = performance.now();
+    for (let i = 0; i < text.length; i += CHUNK) units += splitter.push(text.slice(i, i + CHUNK)).length;
+    const elapsed = performance.now() - start;
+    expect(units).toBe(0);
+    expect(elapsed).toBeLessThan(LIMIT_MS);
   });
 });
