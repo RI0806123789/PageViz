@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DESKTOP_LAUNCH, DRAW_UNIT_MAX_MS, REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, findViewerFrame, openSender, overlayGone, seedStorage, serveHtml, tabIdOf, tallArticle, waitForViewerFrame } from "./helpers/shared.mjs";
+import { DESKTOP_LAUNCH, DRAW_UNIT_MAX_MS, REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, openSender, overlayGone, seedStorage, serveHtml, tabIdOf, tallArticle, waitForViewerFrame } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 import { cursorTips, scrollThroughDrawing, seekDrawStep } from "./helpers/drawing.mjs";

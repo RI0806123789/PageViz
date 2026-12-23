@@ -138,7 +138,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
         }
       }
     },
-    [deps, applyModels, cancelPendingRequest, failWith],
+    [deps, applyModels, cancelPendingRequest, failWith, mountedRef],
   );
 
   // 開いたとき: 保存済みの API キーがあれば、使えるモデルの一覧を取得する。
