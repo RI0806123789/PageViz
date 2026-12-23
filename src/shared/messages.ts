@@ -78,8 +78,8 @@ export function parseJobState(value: unknown): JobState | null {
 
 // 生成中の状態を作る。段階が進むときは、全体の開始時刻を引き継ぐ。
 // 最初の段階（startedAt を省く）では、全体の開始と段階の開始が同じ時刻になるよう、時刻を 1 回だけ読む。
-export function loadingState(stage: LoadingStage, startedAt?: number): JobState {
-  const now = Date.now();
+// now は、段階の開始時刻。サービスワーカーは、注入した時計（deps.now）を渡す（#120。テストで時刻を固定できる）。
+export function loadingState(stage: LoadingStage, startedAt?: number, now: number = Date.now()): JobState {
   return { status: "loading", stage, startedAt: startedAt ?? now, stageStartedAt: now };
 }
 

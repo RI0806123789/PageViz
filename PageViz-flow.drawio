@@ -7,7 +7,7 @@
         <mxCell id="lane_popup" value="ポップアップ（src/popup）&lt;br&gt;&lt;span style=&quot;font-size:11px;font-weight:normal&quot;&gt;設定画面（src/options）: modelSelection.ts（判断）&lt;br&gt;storageSync.ts（書き込み失敗時の参照値の復元）&lt;/span&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
           <mxGeometry x="20" y="70" width="320" height="1560" as="geometry" />
         </mxCell>
-        <mxCell id="lane_sw" value="サービスワーカー（src/background）&lt;br&gt;&lt;span style=&quot;font-size:11px;font-weight:normal&quot;&gt;jobs.ts（結線）→ jobCoordinator.ts（処理の流れ・状態）／jobError.ts（エラーの分類）／gemini.ts&lt;/span&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
+        <mxCell id="lane_sw" value="サービスワーカー（src/background）&lt;br&gt;&lt;span style=&quot;font-size:11px;font-weight:normal&quot;&gt;jobs.ts（結線）→ jobCoordinator.ts（処理の流れ）・tabStateStore.ts（世代・直列キュー）・tabLifecycle.ts（タブの遷移・閉鎖）／jobError.ts（エラーの分類）／gemini.ts&lt;/span&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
           <mxGeometry x="340" y="70" width="360" height="1560" as="geometry" />
         </mxCell>
         <mxCell id="lane_cs" value="コンテンツスクリプト（src/content）&lt;br&gt;&lt;span style=&quot;font-size:11px;font-weight:normal&quot;&gt;overlay.ts（表示の状態）→ overlayDom.ts／topLayer.ts／hostGuard.ts／viewerChannel.ts&lt;/span&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">

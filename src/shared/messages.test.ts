@@ -40,6 +40,13 @@ describe("loadingState", () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
+  it("段階の開始時刻を渡すと、時計を読まない（#120: サービスワーカーは deps.now を渡す）", () => {
+    const spy = vi.spyOn(Date, "now");
+    expect(loadingState("extract", 1_000, 2_000)).toEqual({ status: "loading", stage: "extract", startedAt: 1_000, stageStartedAt: 2_000 });
+    expect(loadingState("prepare", undefined, 3_000)).toEqual({ status: "loading", stage: "prepare", startedAt: 3_000, stageStartedAt: 3_000 });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   it("段階が進むときは、全体の開始時刻を引き継ぎ、段階の開始だけが新しくなる", () => {
     vi.setSystemTime(5_000);
     expect(loadingState("generate", 1_000)).toEqual({
