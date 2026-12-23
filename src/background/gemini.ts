@@ -18,7 +18,7 @@ import {
   describeHttpError,
   parseApiError,
 } from "../shared/geminiError";
-import { assertNever } from "../shared/guards";
+import { assertNever, isRecord } from "../shared/guards";
 import { JobCancelledError } from "./cancel";
 import { stripCodeFence } from "./codeFence";
 import type { ErrorCode, ExtractedPage } from "../shared/messages";
@@ -57,8 +57,7 @@ function extractCandidateText(parts: unknown): string {
   if (!Array.isArray(parts)) return "";
   return parts
     .filter(
-      (part): part is GeminiPart =>
-        typeof part === "object" && part !== null && (part as { thought?: unknown }).thought !== true,
+      (part): part is GeminiPart => isRecord(part) && part.thought !== true,
     )
     .map((part) => (typeof part.text === "string" ? part.text : ""))
     .join("");
@@ -78,7 +77,7 @@ function throwIfBlocked(body: GeminiResponseBody): void {
 }
 
 export function parseGeminiResponse(body: GeminiResponseBody): string {
-  if (typeof body !== "object" || body === null) {
+  if (!isRecord(body)) {
     throw new GeminiError("API_ERROR", GEMINI_MALFORMED_RESPONSE_MESSAGE);
   }
   throwIfBlocked(body);
@@ -210,12 +209,13 @@ async function forEachChunk(
     } catch {
       throw new GeminiError("API_ERROR", GEMINI_MALFORMED_RESPONSE_MESSAGE);
     }
-    if (typeof parsed !== "object" || parsed === null) {
+    // 一括の応答は、1 つのオブジェクトか、オブジェクトの配列（streamGenerateContent の非 SSE 形式）。
+    if (!isRecord(parsed) && !Array.isArray(parsed)) {
       throw new GeminiError("API_ERROR", GEMINI_MALFORMED_RESPONSE_MESSAGE);
     }
-    const list = Array.isArray(parsed) ? parsed : [parsed];
+    const list: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
     for (const chunk of list) {
-      if (typeof chunk !== "object" || chunk === null) {
+      if (!isRecord(chunk)) {
         throw new GeminiError("API_ERROR", GEMINI_MALFORMED_RESPONSE_MESSAGE);
       }
       await handle(chunk as GeminiResponseBody);
@@ -307,6 +307,10 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
   };
 
   const splitter = onUnit ? new SectionSplitter() : null;
+  // 届いた単位を、すでに表示しているなら、そこまでを活かす結果を返す（表示していなければ null）。
+  // 正常な終わり・MAX_TOKENS・本文の上限・全体の時間切れの、3 か所で使う（#121）。
+  const keepStreamed = (truncated: boolean): ArtifactResult | null =>
+    splitter && splitter.emitted > 0 ? { streamed: true, tail: splitter.finish(truncated), truncated } : null;
   // 単位を 1 つも切り出せていない間だけ、ためる（一括の表示への、フォールバック用）。切り出し始めたら、ためない
   // （以前は、全文を、重ねて持っていた）。受け取った本文の累計は、received で数える。
   let text = "";
@@ -375,10 +379,9 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
       throw new GeminiError("API_ERROR", "Gemini の応答が途中で途切れました。ネットワークを確認してください。");
     }
     const truncated = finishReason === "MAX_TOKENS";
-    if (splitter && splitter.emitted > 0) {
-      // 届いた分は、すでに表示している。打ち切られていても、そこまでは活かす。
-      return { streamed: true, tail: splitter.finish(truncated), truncated };
-    }
+    // 届いた分は、すでに表示している。打ち切られていても、そこまでは活かす。
+    const streamed = keepStreamed(truncated);
+    if (streamed) return streamed;
     // 単位を切り出せなかった（<section> がない・閉じない）。一括の表示のために、全体を検証して返す。
     const html = parseGeminiResponse({ candidates: [{ content: { parts: [{ text }] }, finishReason }] });
     return { streamed: false, html };
@@ -388,15 +391,17 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     if (sinkFailure) throw sinkFailure.error;
     if (error instanceof ResponseTooLargeError) {
       // 本文の累計が、上限を超えた。届いた単位があれば、MAX_TOKENS と同じく「打ち切り」として、そこまでを活かす。
-      if (splitter && splitter.emitted > 0) return { streamed: true, tail: splitter.finish(true), truncated: true };
+      const streamed = keepStreamed(true);
+      if (streamed) return streamed;
       throw new GeminiError("API_ERROR", "Gemini の応答が大きすぎるため、中断しました。ページを短くするか、別のモデルをお試しください。");
     }
     if (error instanceof GeminiError) throw error;
     const { timedOut } = guard;
-    if (timedOut === "total" && splitter && splitter.emitted > 0) {
+    if (timedOut === "total") {
       // 届き続けていたが、全体の上限に達した。届いた単位は表示済みなので、MAX_TOKENS と同じく「打ち切り」として、
       // そこまでを活かす（書きかけの残りは捨てる）。途切れ（idle）は通信の失敗なので、従来どおりエラーにする。
-      return { streamed: true, tail: splitter.finish(true), truncated: true };
+      const streamed = keepStreamed(true);
+      if (streamed) return streamed;
     }
     if (timedOut) throw new GeminiError("TIMEOUT", timeoutMessage(timedOut, limits));
     if (received > 0) {

@@ -2,6 +2,8 @@
 // 見出し・表・箇条書きの数を Gemini に渡し、「見出しごとに図や表を作る」ための手がかりにする。
 // 集計はこちらで行うので、モデルの解釈に頼らない。
 
+import { sliceSafe } from "../shared/text";
+
 export interface Heading {
   level: number;
   text: string;
@@ -67,7 +69,7 @@ export function analyzeStructure(text: string): PageStructure {
     if (heading) {
       headingTotal += 1;
       if (headings.length < MAX_HEADINGS) {
-        headings.push({ level: heading[1]!.length, text: heading[2]!.slice(0, MAX_HEADING_CHARS) });
+        headings.push({ level: heading[1]!.length, text: sliceSafe(heading[2]!, MAX_HEADING_CHARS) });
       }
       inTable = false;
       inList = false;

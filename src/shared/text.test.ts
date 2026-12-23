@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sliceSafe } from "./text";
+import { ELLIPSIS, clipWithEllipsis, sliceSafe } from "./text";
 
 describe("sliceSafe", () => {
   it("通常は、先頭から end 文字まで", () => {
@@ -22,5 +22,24 @@ describe("sliceSafe", () => {
 
   it("先頭がサロゲートペアで end が 1 のとき、空になる（壊れた文字を出さない）", () => {
     expect(sliceSafe("😀", 1)).toBe("");
+  });
+});
+
+describe("clipWithEllipsis（#121）", () => {
+  it("max 文字以内なら、そのまま", () => {
+    expect(clipWithEllipsis("abc", 3)).toBe("abc");
+    expect(clipWithEllipsis("", 3)).toBe("");
+  });
+
+  it("超えたら、印を含めて max 文字以内に切り、末尾に印を付ける", () => {
+    const clipped = clipWithEllipsis("abcdef", 4);
+    expect(clipped).toBe(`abc${ELLIPSIS}`);
+    expect(clipped.length).toBe(4);
+  });
+
+  it("切り口がサロゲートペアの途中なら、その手前で切る（壊れた文字を出さない）", () => {
+    const clipped = clipWithEllipsis("ab😀cd", 4); // 印を除いて 3 文字 → 😀 の途中
+    expect(clipped).toBe(`ab${ELLIPSIS}`);
+    expect(clipped).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
   });
 });

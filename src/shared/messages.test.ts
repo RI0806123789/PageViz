@@ -17,6 +17,7 @@ import {
   idleState,
   isViewerReady,
   loadingState,
+  MAX_STREAM_ID_CHARS,
   parseJobState,
   parseViewerInit,
   parseViewerMessage,
@@ -244,6 +245,17 @@ describe("parseJobState", () => {
     for (const stage of LOADING_STAGES) {
       const state = { status: "loading", stage, startedAt: 1, stageStartedAt: 2 };
       expect(parseJobState(state)).toEqual(state);
+    }
+  });
+
+  it("done の streamId は、空・長すぎるもの・文字列でないものを捨てる（messageGuard と同じ isStreamId。#121）", () => {
+    expect(parseJobState({ status: "done", streamId: "1-abc" })).toEqual({ status: "done", streamId: "1-abc" });
+    expect(parseJobState({ status: "done", streamId: "x".repeat(MAX_STREAM_ID_CHARS) })).toEqual({
+      status: "done",
+      streamId: "x".repeat(MAX_STREAM_ID_CHARS),
+    });
+    for (const streamId of ["", "x".repeat(MAX_STREAM_ID_CHARS + 1), 1, null]) {
+      expect(parseJobState({ status: "done", streamId })).toEqual({ status: "done" });
     }
   });
 
