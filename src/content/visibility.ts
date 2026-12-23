@@ -185,47 +185,39 @@ function isInvisible(style: CSSStyleDeclaration): boolean {
   return style.visibility === "hidden" || style.visibility === "collapse";
 }
 
-// 祖先（要素自身は含めない）が、背景を文字の形に切り抜いているか。
-function ancestorClipsText(el: Element): boolean {
-  for (let node = parentElementOf(el); node; node = parentElementOf(node)) {
-    const style = computedStyleOf(node);
-    if (style && clipsBackgroundToText(style)) return true;
-  }
-  return false;
-}
-
-// 祖先（要素自身は含めない）の opacity の積。
-function ancestorOpacity(el: Element): number {
-  let product = 1;
-  for (let node = parentElementOf(el); node; node = parentElementOf(node)) {
-    const style = computedStyleOf(node);
-    if (style) product *= opacityOf(style);
-  }
-  return product;
-}
-
 // 祖先が、子孫ごと隠す要素か（属性で判断できるもの）。不要要素（NOISE_SELECTOR）のうち、「見えない」ことを表すものだけ
 // （class・id の推測や、form・nav などは、祖先には使わない。body の class="cookie-…"、ページ全体を囲む ASP.NET の
 // <form> などで、本文を丸ごと失うため）。
 const HIDDEN_ANCESTOR_SELECTOR = "[hidden], [aria-hidden='true'], template, noscript";
 
-// 要素自身または祖先が、子孫ごと隠している（display:none・content-visibility:hidden・透明・hidden・aria-hidden）か。
-// ルートの判定に使う（#46。以前は、祖先の display:none だけを見ていて、継承しない opacity・content-visibility の
-// 祖先の中の <main> を、見える本文として選んだ）。
-function hasHiddenAncestry(el: Element): boolean {
+interface Ancestry {
+  /** 要素自身または祖先が、子孫ごと隠している（display:none・content-visibility:hidden・透明・hidden・aria-hidden）。 */
+  hidden: boolean;
+  /** 根から要素自身までの opacity の積（hidden のときは、見つけた位置までの積）。 */
+  opacity: number;
+  /** 祖先（要素自身は含めない）が、背景を文字の形に切り抜いている。 */
+  clipsText: boolean;
+}
+
+// 要素の祖先のつながりを、根から下へ 1 回だけたどって、隠れているか・opacity の積・文字の形の切り抜きを、まとめて調べる
+// （#122。以前は、隠れているかの判定・opacity の積・切り抜きの確かめで、祖先を 3 回たどっていた）。
+// 隠れているかは、ルートの判定に使う（#46。以前は、祖先の display:none だけを見ていて、継承しない opacity・
+// content-visibility の祖先の中の <main> を、見える本文として選んだ）。隠れていると分かったら、そこで終える。
+function inspectAncestry(el: Element): Ancestry {
   let opacity = 1;
+  let clipsText = false;
   const chain: Element[] = [];
   for (let node: Element | null = el; node; node = parentElementOf(node)) chain.push(node);
-  // 上（根）から下へ、opacity を掛けながら調べる。
   for (let i = chain.length - 1; i >= 0; i -= 1) {
     const node = chain[i] as Element;
-    if (node !== el && elMatches(node, HIDDEN_ANCESTOR_SELECTOR)) return true;
+    if (node !== el && elMatches(node, HIDDEN_ANCESTOR_SELECTOR)) return { hidden: true, opacity, clipsText };
     const style = computedStyleOf(node);
     if (!style) continue;
-    if (hidesSubtree(style, opacity)) return true;
+    if (hidesSubtree(style, opacity)) return { hidden: true, opacity, clipsText };
     opacity *= opacityOf(style);
+    if (node !== el && clipsBackgroundToText(style)) clipsText = true;
   }
-  return false;
+  return { hidden: false, opacity, clipsText };
 }
 
 // live（生きた DOM の要素）と clone（その複製）の、子を並べてたどり、見えないものを clone から取り除く。
@@ -233,7 +225,8 @@ function hasHiddenAncestry(el: Element): boolean {
 // opacity は、live までの（live 自身を含む）opacity の積。textBackground は、祖先が背景を文字の形に切り抜いているか。
 function pruneHidden(live: Element, clone: Element, opacity = 1, textBackground = false): void {
   const liveNodes = childNodesOf(live);
-  const cloneNodes = Array.from(clone.childNodes);
+  // 複製の中のフォームも、名前つきの要素で childNodes を覆い隠せるので、./dom の関数で読む（#122）。
+  const cloneNodes = childNodesOf(clone);
   if (liveNodes.length !== cloneNodes.length) {
     // 並びが合わない（カスタム要素のコンストラクタが、複製の子を変えた、など）。対応づけられないので、
     // 見えない文字を残さないよう、この要素の中身は、捨てる。
@@ -270,19 +263,16 @@ function pruneHidden(live: Element, clone: Element, opacity = 1, textBackground 
   });
 }
 
-// この要素（のルート）が、利用者に見えるか。インラインの style（画面を持たない文書でも判断できる）と、計算済みのスタイル。
-export function isRootHidden(el: Element): boolean {
-  return isHiddenByInlineStyle(el) || hasHiddenAncestry(el);
-}
-
 // 要素の複製から不要要素・非表示要素を取り除く。ルート自身が非表示・不要要素なら null。
+// ルートが利用者に見えるかは、インラインの style（画面を持たない文書でも判断できる）と、計算済みのスタイルで判断する。
 export function cleanClone(root: Element, insideArticle = false): PrunedClone | null {
-  if (elMatches(root, NOISE_SELECTOR) || isRootHidden(root)) return null;
+  if (elMatches(root, NOISE_SELECTOR) || isHiddenByInlineStyle(root)) return null;
+  const ancestry = inspectAncestry(root);
+  if (ancestry.hidden) return null;
   const clone = cloneDeep(root);
 
   // CSS で見えない要素・文字を、先に取り除く（生きた DOM と対応づけられる、複製したままの形のうちに）。
-  const rootStyle = computedStyleOf(root);
-  pruneHidden(root, clone, ancestorOpacity(root) * (rootStyle ? opacityOf(rootStyle) : 1), ancestorClipsText(root));
+  pruneHidden(root, clone, ancestry.opacity, ancestry.clipsText);
   // 複製の中のフォームも、名前つきの要素で、remove などを覆い隠せるので、./dom の関数で取り除く。
   queryAllUnder(clone, NOISE_SELECTOR).forEach(elRemove);
   // 計算済みのスタイルが使えない文書（画面を持たない）や、インラインの指定の取りこぼしへの、備え。
