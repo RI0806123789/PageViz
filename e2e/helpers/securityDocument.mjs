@@ -6,7 +6,7 @@ import { mockGemini, sleep } from "./shared.mjs";
  * @param {object} env security.mjs のスイートの文脈（context, sw, id, check, origin, send, viewerOf, open, restore, linked）
  */
 export async function runDocumentChecks(env) {
-  const { context, sw, id, check, origin, send, viewerOf, open, restore, linked } = env;
+  const { context, sw, check, origin, send, viewerOf, open, restore, linked } = env;
 
   // ---------- H. 文書の開き直し・前置きの吸収・リンクの制御のすり替え（#47） ----------
   // 生成物（プロンプトインジェクションで書かされたもの）が、(1) document.open()・閉じた後の document.write で、前置きの

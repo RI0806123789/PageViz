@@ -15,8 +15,7 @@
 //   H. 生成物が、document.open()・閉じた後の document.write で、前置き（DNS の先読みの抑止）とリンクの阻止を消す・
 //      <title><head></title> で前置きを吸収させる・window.URL などを差し替えて、内部のアンカーのクリックを、外部 URL を
 //      開く依頼にすり替える・SVG の <a xlink:href> や空の href で viewer を移動させる（#47）
-import { createPixelReader, near } from "./helpers/pixels.mjs";
-import { focusOverlayElement } from "./helpers/shadow.mjs";
+import { createPixelReader } from "./helpers/pixels.mjs";
 import { DESKTOP_LAUNCH, findViewerFrame, hasOverlay, mockGemini, openSender, overlayGone, seedStorage, sleep, tabIdOf, waitForViewerFrame } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 import { runDocumentChecks } from "./helpers/securityDocument.mjs";
