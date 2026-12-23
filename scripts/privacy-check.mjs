@@ -3,8 +3,11 @@
 //   （「--terms=<ファイル>」「--base=<ref>」の形も使える。知らないオプション・値の欠けたオプションは、エラーで終了する）
 //
 // 調べる範囲（push される内容すべて）:
-//   1. 追跡ファイルの中身（HEAD）と、ファイルのパス名。文字コードは、先頭の BOM で判断する（UTF-16LE/BE・UTF-8）。
-//      BOM がなければ UTF-8 として厳密に読み、読めなければ（化けさせずに）「読めなかったファイル」にする。
+//   1. 追跡ファイルの中身とパス名。中身は、push される HEAD の中身（git の blob）を調べる。作業ツリーが HEAD と違う
+//      ファイル（未 commit の変更・add しただけのファイル）は、作業ツリーの中身も「[作業ツリー]」として調べる
+//      （#107。以前は作業ツリーだけを読み、HEAD に残った値は、作業ツリーで消すと素通りした）。
+//      文字コードは、先頭の BOM で判断する（UTF-16LE/BE・UTF-8）。BOM がなければ UTF-8 として厳密に読み、
+//      読めなければ（化けさせずに）「読めなかったファイル」にする。
 //   2. 履歴の、追加された行すべて（--base からの全 commit。--all・--base なしで分岐点が HEAD 自身のときは、
 //      HEAD の全履歴。マージ commit の、親ごとの差分を含む。ファイルから消しても、履歴には残るため）と、
 //      履歴に現れたファイル名（改名の前後を含む）。git がバイナリとみなす UTF-16 のファイル（README.md）は、
@@ -26,7 +29,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { addedBlocks, historyRange, isNullBlob, namesFromNameStatus, parseHistoryLog } from "./privacyGit.mjs";
+import { addedBlocks, historyRange, isNullBlob, namesFromNameStatus, parseCatFileBatch, parseHistoryLog, parseTree } from "./privacyGit.mjs";
 import { LOCKFILE_NAMES, decodeText, isSkippedFile, redact, scanText } from "./privacyPatterns.mjs";
 
 // テストと、ほかのスクリプトから、以前と同じ名前で使えるように、部品も公開する。
@@ -64,6 +67,7 @@ const FLAGS = new Set(["--all"]);
  * コマンドライン引数を読む。「--名前 値」と「--名前=値」の両方に対応する。
  * 知らないオプション・位置引数・値の欠け（末尾・次が別のオプション）・空の値は、エラーを投げる
  * （以前は、黙って、別の動作になっていた。例: `--base --terms x` で、"--terms" を、基準の ref とみなした）。
+ * `--base` の値は「-」で始められない（`<値>..HEAD` を git log に渡すので、`-S` などは、git のオプションになる。#107）。
  * `--all`（HEAD の全履歴を調べる）は値を取らず、`--base` とは一緒に使えない。
  * @param {string[]} argv process.argv.slice(2)
  * @param {Record<string, string | undefined>} env 環境変数（PRIVACY_TERMS_FILE）
@@ -93,6 +97,7 @@ export function parseArgs(argv, env = {}) {
     }
     if (value === undefined || value.startsWith("--")) throw new Error(`${name} の値がありません。`);
     if (value.trim() === "") throw new Error(`${name} の値が、空です。`);
+    if (name === "--base" && value.startsWith("-")) throw new Error(`${name} の値は、「-」で始められません。`);
     values[name] = value;
   }
   if (all && values["--base"] !== undefined) throw new Error("--all と --base は、一緒に使えません。");
@@ -126,12 +131,13 @@ export function summarize(findings, limit = 60) {
 function main() {
   const repo = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
   // git の失敗は、黙らせず、標準エラーの内容を添えて、投げる（以前は、捨てていて、原因が見えなかった）。
-  const run = (encoding, gitArgs) => {
+  const run = (encoding, gitArgs, input) => {
     try {
       return execFileSync("git", ["-C", repo, "-c", "core.quotePath=false", ...gitArgs], {
         encoding,
+        input,
         maxBuffer: 256 * 1024 * 1024,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       });
     } catch (error) {
       const stderr = String(error.stderr ?? "").trim();
@@ -146,6 +152,14 @@ function main() {
   try {
     args = parseArgs(process.argv.slice(2), process.env);
     terms = loadTerms(args.termsFile);
+    // --base は、実在する 1 つの commit を指すものだけ（範囲の指定 a..b・存在しない ref などは、引数のエラー。#107）。
+    if (args.base !== undefined) {
+      try {
+        git("rev-parse", "--verify", "--quiet", "--end-of-options", `${args.base}^{commit}`);
+      } catch {
+        throw new Error(`--base の値が、commit を指していません: ${redact(args.base, terms)}`);
+      }
+    }
   } catch (error) {
     console.error(`引数のエラー: ${error.message}`);
     process.exitCode = 2;
@@ -172,14 +186,39 @@ function main() {
   };
 
   // 1. 追跡ファイル（パス名と、中身。文字コードは BOM で判断する）
-  const files = git("ls-files", "-z").split("\0").filter(Boolean);
+  const headEntries = parseTree(git("ls-tree", "-r", "-z", "HEAD"));
+  const indexFiles = git("ls-files", "-z").split("\0").filter(Boolean);
+  const files = [...new Set([...headEntries.map((entry) => entry.path), ...indexFiles])];
   scanNames(files, "[ファイル名]");
-  for (const file of files) {
-    if (isSkippedFile(file)) continue;
+  const sameLineEndings = (text) => text.replace(/\r\n?/g, "\n");
+  // 1-a. push される HEAD の中身
+  const targets = headEntries.filter((entry) => !isSkippedFile(entry.path));
+  const headBlobs = parseCatFileBatch(run("buffer", ["cat-file", "--batch"], Buffer.from(targets.map((entry) => `${entry.oid}\n`).join(""))));
+  const committed = new Map(); // パス → HEAD の中身（読めなければ、text はない）
+  for (const { path: file, oid } of targets) {
+    const bytes = headBlobs.get(oid);
+    committed.set(file, { bytes });
     try {
-      scan(decodeText(fs.readFileSync(path.join(repo, file))), `[ファイル] ${file}`);
+      if (!bytes) throw new Error("HEAD の中身を取得できません");
+      const text = decodeText(bytes);
+      committed.set(file, { bytes, text: sameLineEndings(text) });
+      scan(text, `[ファイル] ${file}`);
     } catch (error) {
       unreadable.push(`${file}（${error.code ?? error.message}）`); // 黙って飛ばさず、あとで、一覧する
+    }
+  }
+  // 1-b. 作業ツリーの中身（HEAD と同じもの・改行コードだけが違うものは、二重に調べない）
+  for (const file of indexFiles) {
+    if (isSkippedFile(file)) continue;
+    try {
+      const bytes = fs.readFileSync(path.join(repo, file));
+      if (committed.get(file)?.bytes?.equals(bytes)) continue;
+      const text = decodeText(bytes);
+      if (sameLineEndings(text) === committed.get(file)?.text) continue;
+      scan(text, `[作業ツリー] ${file}`);
+    } catch (error) {
+      if (error.code === "ENOENT") continue; // 作業ツリーで削除しただけ（HEAD の中身は、上で調べた）
+      unreadable.push(`[作業ツリー] ${file}（${error.code ?? error.message}）`);
     }
   }
   // 2. 履歴の、追加された行（マージ commit の、親ごとの差分を含む。ロックファイルは除く）と、現れたファイル名
