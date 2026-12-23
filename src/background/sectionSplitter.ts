@@ -163,9 +163,8 @@ class PreambleScanner {
 }
 
 export class SectionSplitter {
+  /** まだ切り出していない、受け取った文字列 */
   private buffer = "";
-  /** buffer の中で、字句の走査が終わった位置（各文字を 1 回だけ読む） */
-  private scanned = 0;
   /** 今、いくつの <section> の中にいるか */
   private depth = 0;
   /** 本文の始まりを探している間だけ、持つ */
@@ -181,17 +180,20 @@ export class SectionSplitter {
   /** 届いた文字列を渡す。完結した単位が出来ていれば、順に返す。 */
   push(delta: string): string[] {
     this.buffer += delta;
+    // 字句の走査は、まだ読んでいない部分（buffer の末尾）だけを読む。buffer を 1 文字ずつ読むと、連結でつながった
+    // 文字列が、差分のたびに 1 本にまとめ直され、文字数の 2 乗の時間がかかる（#104）。
+    let input = delta;
     if (this.preamble) {
       const bodyStart = this.preamble.scan(delta);
       if (bodyStart === undefined) return [];
       this.buffer = this.buffer.slice(bodyStart);
+      input = this.buffer;
       this.preamble = null;
     }
 
     const units: string[] = [];
     let cut = 0; // buffer の先頭から、すでに切り出した位置
-    const buf = this.buffer;
-    const len = buf.length;
+    const offset = this.buffer.length - input.length; // input が、buffer のどこから始まるか
 
     const completeTag = (endIndex: number, selfClosing: boolean): void => {
       const name = this.tagName;
@@ -200,7 +202,7 @@ export class SectionSplitter {
         if (name === "section" && this.depth > 0) {
           this.depth -= 1; // 対応する開きのない </section> は、数えない
           if (this.depth === 0) {
-            units.push(buf.slice(cut, endIndex));
+            units.push(this.buffer.slice(cut, endIndex));
             cut = endIndex;
           }
         }
@@ -219,8 +221,8 @@ export class SectionSplitter {
       }
     };
 
-    for (let i = this.scanned; i < len; i += 1) {
-      const ch = buf[i]!;
+    for (let i = 0; i < input.length; i += 1) {
+      const ch = input[i]!;
       switch (this.state) {
         case "data":
           if (ch === "<") this.state = "tag-open";
@@ -262,7 +264,7 @@ export class SectionSplitter {
           } else if (ch === "/") {
             this.state = "self-closing";
           } else if (ch === ">") {
-            completeTag(i + 1, false);
+            completeTag(offset + i + 1, false);
           } else if (this.tagName.length < 16) {
             this.tagName += ch.toLowerCase();
           }
@@ -276,7 +278,7 @@ export class SectionSplitter {
           } else if (ch === "=") {
             this.state = "before-value";
           } else if (ch === ">") {
-            completeTag(i + 1, false);
+            completeTag(offset + i + 1, false);
           } else if (!isTagSpace(ch)) {
             this.state = "attr-name";
           }
@@ -290,7 +292,7 @@ export class SectionSplitter {
           } else if (ch === "=") {
             this.state = "before-value";
           } else if (ch === ">") {
-            completeTag(i + 1, false);
+            completeTag(offset + i + 1, false);
           }
           break;
 
@@ -301,7 +303,7 @@ export class SectionSplitter {
           } else if (ch === "'") {
             this.state = "attr-single";
           } else if (ch === ">") {
-            completeTag(i + 1, false);
+            completeTag(offset + i + 1, false);
           } else if (!isTagSpace(ch)) {
             this.state = "attr-unquoted";
           }
@@ -311,7 +313,7 @@ export class SectionSplitter {
           if (isTagSpace(ch)) {
             this.state = "before-attr";
           } else if (ch === ">") {
-            completeTag(i + 1, false);
+            completeTag(offset + i + 1, false);
           }
           break;
 
@@ -326,7 +328,7 @@ export class SectionSplitter {
         case "self-closing":
           // ">" 以外は、属性名の前として読み直す（引用符も、属性名の一部。#89）
           if (ch === ">") {
-            completeTag(i + 1, true);
+            completeTag(offset + i + 1, true);
           } else {
             this.state = "before-attr";
             i -= 1;
@@ -450,8 +452,7 @@ export class SectionSplitter {
       }
     }
 
-    this.scanned = len - cut;
-    if (cut > 0) this.buffer = buf.slice(cut);
+    if (cut > 0) this.buffer = this.buffer.slice(cut);
     this.emitted += units.length;
     return units;
   }
