@@ -153,6 +153,9 @@ class PreambleScanner {
           }
           break;
         }
+
+        default:
+          assertNever(this.state, "前置きの判定の状態");
       }
     }
 
