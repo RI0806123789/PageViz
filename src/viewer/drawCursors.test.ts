@@ -4,6 +4,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Step } from "./drawCollect";
 import { createDrawCursors } from "./drawCursors";
 
+// カーソルは、位置と画面の大きさを natives.ts の、読み込み時に保持した関数で測る（要素の getBoundingClientRect・
+// window.innerWidth を、生成物が差し替えられるため。#117）。jsdom は大きさを測れないので、その関数を差し替える。
+const measure = vi.hoisted(() => ({
+  rect: new Map<Element, () => DOMRect>(),
+  width: 1024,
+  height: 768,
+}));
+vi.mock("./natives", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./natives")>();
+  return {
+    ...original,
+    rectOf: (el: Element): DOMRect => (measure.rect.get(el) ?? (() => original.rectOf(el)))(),
+    clientWidthOf: (el: Element): number => (el === document.documentElement ? measure.width : original.clientWidthOf(el)),
+    clientHeightOf: (el: Element): number => (el === document.documentElement ? measure.height : original.clientHeightOf(el)),
+  };
+});
+
 // 開始の遅れ（delay）を過ぎた、途中（progress 0.5）のアニメーション
 const running = { animationName: "pv-sweep", effect: { getComputedTiming: () => ({ localTime: 100, delay: 0, progress: 0.5 }) } };
 
@@ -16,6 +33,9 @@ const runFrame = (): void => {
 
 beforeEach(() => {
   document.body.innerHTML = "";
+  measure.rect.clear();
+  measure.width = 1024;
+  measure.height = 768;
   frames = [];
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
     frames.push(callback);
@@ -40,10 +60,10 @@ describe("カーソルの更新", () => {
     const good = document.createElement("tr");
     const bad = document.createElement("tr");
     document.body.append(good, bad);
-    vi.spyOn(bad, "getBoundingClientRect").mockImplementation(() => {
+    measure.rect.set(bad, () => {
       throw new Error("位置を測れない");
     });
-    vi.spyOn(good, "getBoundingClientRect").mockReturnValue({ left: 10, top: 20, width: 100, height: 40 } as DOMRect);
+    measure.rect.set(good, () => ({ left: 10, top: 20, width: 100, height: 40 }) as DOMRect);
     const cursors = createDrawCursors(document, window, () => true);
 
     cursors.track([{ el: bad, kind: "sweep" } as Step]);
@@ -57,6 +77,24 @@ describe("カーソルの更新", () => {
     // 次のフレームも、残ったカーソルの更新が続く
     expect(frames).toHaveLength(1);
 
+    cursors.clear();
+  });
+
+  it("画面の端では、カーソルの向きを反転する。画面の大きさは、文書のルートの内側で測る（window.innerWidth を使わない。#117）", () => {
+    const cell = document.createElement("tr");
+    document.body.append(cell);
+    measure.rect.set(cell, () => ({ left: 10, top: 20, width: 100, height: 40 }) as DOMRect);
+    // 生成物が window.innerWidth・innerHeight を差し替えても、向きの判定は変わらない
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(10_000);
+    vi.spyOn(window, "innerHeight", "get").mockReturnValue(10_000);
+    measure.width = 70; // 先端 x=60 + 18 > 70
+    measure.height = 50; // 先端 y=40 + 21 > 50
+    const cursors = createDrawCursors(document, window, () => true);
+
+    cursors.track([{ el: cell, kind: "sweep" } as Step]);
+    runFrame();
+
+    expect(cursorShapes()[0]!.getAttribute("transform")).toBe("translate(60 40) scale(-1 -1)");
     cursors.clear();
   });
 });

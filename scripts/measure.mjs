@@ -42,7 +42,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { overlayElement } from "../e2e/helpers/shadow.mjs";
 import { DIST, createOutputDir, createWorkspace, launchExtension, prepareExtension, startServer } from "../e2e/helpers/suite.mjs";
 import { readGeminiKey, resolveEnvPath } from "./env.mjs";
-import { loadTsModule } from "./loadTs.mjs";
+import { loadTsModules } from "./loadTs.mjs";
 import { hostPatternOf, isSameOrigin, parseMeasureArgs } from "./measureArgs.mjs";
 import {
   collectArtifactInPage,
@@ -108,13 +108,22 @@ export async function main(argv = process.argv.slice(2)) {
   const mockText = mockFile ? fs.readFileSync(mockFile, "utf8") : null;
 
   // ---- src/ の実装（定数・SSE の解釈・API キーの伏せ字）。本物のモジュールを読み込む（書き写さない）----
+  // 定数と、E2E の共通部品（ストレージの準備・ポップアップ・viewer のフレーム）は、e2e/helpers/shared.mjs のもの（#124）。
+  // import しただけで計測が始まらないよう（measureMain.test.mjs）、main() の中で読み込む。
   const {
     ARTIFACT_COLOR_ROLES: roles,
     ARTIFACT_PALETTE,
-    CONSENT_VERSION: consentVersion,
-  } = await loadTsModule("src/shared/constants.ts");
-  const { takeSseEvents } = await loadTsModule("src/background/sse.ts");
-  const { redactSecrets } = await loadTsModule("src/shared/geminiError.ts");
+    SCREEN_CLASS,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+    consentValue,
+    findViewerFrame,
+    openSender,
+    setStorage,
+    tabIdOfUrl,
+  } = await import("../e2e/helpers/shared.mjs");
+  // 2 つを、1 回の Vite のビルドで読み込む（loadTs.mjs。#124）
+  const [{ flushSseEvents }, { redactSecrets }] = await loadTsModules(["src/background/sse.ts", "src/shared/geminiError.ts"]);
   // 限定パレットの色の値（両モード）。生成物の中の、これ以外の色の値を「パレットにない色」として数える。
   const palette = {
     roles,
@@ -189,29 +198,25 @@ export async function main(argv = process.argv.slice(2)) {
       extPath: extensionPath,
       profileDir: path.join(workspace.dir, "profile"),
       colorScheme: scheme,
-      viewport: { width: 1280, height: 800 },
+      viewport: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT },
       handleSignals: false,
     });
     const { context, sw, id } = await launching;
     const settings = args.model ? { settings: { model: args.model } } : {};
-    await sw.evaluate(
-      (values) => chrome.storage.local.set(values),
-      { apiKey, consent: { version: consentVersion, acceptedAt: Date.now() }, ...settings },
-    );
+    await setStorage(sw, { apiKey, consent: consentValue(), ...settings });
 
     // サービスワーカーの中で、Gemini への通信と、コンテンツスクリプトへの送信を記録する（measureProbe.mjs）。
     await sw.evaluate(installProbe, mockText);
     const sendHooked = await sw.evaluate(() => self.__sendHooked);
     if (!sendHooked) console.warn("注意: 送信の記録ができないため、表示の方式と最初の表示までの時間は出しません。");
 
-    const sender = await context.newPage();
-    await sender.goto(`chrome-extension://${id}/popup.html`);
+    const { send } = await openSender(context, id);
 
     for (const [urlIndex, url] of urls.entries()) {
       for (let run = 1; run <= runs; run += 1) {
         const filePrefix = outputFilePrefix(url, urlIndex);
         const page = await context.newPage();
-        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.setViewportSize({ width: SCREEN_WIDTH, height: SCREEN_HEIGHT });
         await page.goto(url, { waitUntil: "load" });
         await page.bringToFront();
         // リダイレクトで、別のオリジンへ移ったら、計測しない（START を送らない。#23）。
@@ -228,16 +233,13 @@ export async function main(argv = process.argv.slice(2)) {
           await page.close();
           continue;
         }
-        const tabId = await sw.evaluate(async (u) => {
-          const tabs = await chrome.tabs.query({});
-          return tabs.filter((t) => t.url === u || t.url?.startsWith(u)).pop()?.id;
-        }, page.url());
+        const tabId = await tabIdOfUrl(sw, page.url());
 
         await sw.evaluate(resetProbe);
-        const started = await sender.evaluate((t) => chrome.runtime.sendMessage({ type: "START", tabId: t }), tabId);
+        const started = await send({ type: "START", tabId });
         await sw.evaluate(() => self.__mark("done"));
         const { log, raw, contentType } = await sw.evaluate(readProbe);
-        const sse = parseResponse(raw, contentType, takeSseEvents);
+        const sse = parseResponse(raw, contentType, flushSseEvents);
 
         const result = {
           url,
@@ -254,14 +256,14 @@ export async function main(argv = process.argv.slice(2)) {
         fs.writeFileSync(path.join(out, `${filePrefix}-${run}.html`), redact(sse.text));
 
         // 図解の中身（viewer の中の DOM）。画面の外の図も描かれるよう、ウィンドウを文書の高さまで広げてから待つ。
-        const viewer = page.frames().find((f) => f.url().startsWith(`chrome-extension://${id}/viewer.html`));
+        const viewer = findViewerFrame(page);
         if (started?.status === "done" && viewer) {
-          // 1 画面の図解（#80）: ウィンドウを広げる前の、1280×800 のままで、スクロールなしで収まったかを記録する。
+          // 1 画面の図解（#80）: ウィンドウを広げる前の、SCREEN_WIDTH×SCREEN_HEIGHT のままで、スクロールなしで収まったかを記録する。
           // 縮小（src/viewer/fit.ts）が当たるのを少し待ってから読み、その画面の画像（-screen.png）も保存する。
           await page.waitForTimeout(300);
-          result.screen = await viewer.evaluate(() => {
+          result.screen = await viewer.evaluate((screenClass) => {
             const rootEl = document.documentElement;
-            const main = document.querySelector("body > main.viz-screen");
+            const main = document.querySelector(`body > main.${screenClass}`);
             const scale = /scale\(([\d.]+)\)/.exec(main instanceof HTMLElement ? main.style.transform : "")?.[1];
             return {
               layout: Boolean(main), // 1 画面の段組み（<main class="viz-screen">）で書かれたか
@@ -270,10 +272,10 @@ export async function main(argv = process.argv.slice(2)) {
               fits: rootEl.scrollHeight <= rootEl.clientHeight + 1,
               scale: scale ? Number(scale) : 1, // 縮小の倍率（1 = 縮めていない）
             };
-          });
+          }, SCREEN_CLASS);
           await page.screenshot({ path: path.join(out, `${filePrefix}-${run}-${scheme}-screen.png`) });
           const height = await viewer.evaluate(() => document.documentElement.scrollHeight);
-          await page.setViewportSize({ width: 1280, height: Math.min(Math.max(height, 800), 12000) });
+          await page.setViewportSize({ width: SCREEN_WIDTH, height: Math.min(Math.max(height, SCREEN_HEIGHT), 12000) });
           const settled = await viewer
             .waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 30_000 })
             .then(() => true)

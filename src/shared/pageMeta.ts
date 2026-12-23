@@ -15,16 +15,7 @@ import {
   SUPPORTED_URL_PATTERN,
 } from "./constants";
 import type { ExtractedPage } from "./messages";
-import { sliceSafe } from "./text";
-
-// 長さで切るときに付ける印
-const ELLIPSIS = "…";
-
-// サロゲートペアを途中で切らない切り詰め（印を含めて max 文字以内）。
-function clip(text: string, max: number): string {
-  if (text.length <= max) return text;
-  return `${sliceSafe(text, max - ELLIPSIS.length)}${ELLIPSIS}`;
-}
+import { clipWithEllipsis, sliceSafe } from "./text";
 
 /**
  * PageViz が実行できる URL か（http・https で、Chrome ウェブストアなど、拡張機能が動かないページでない）。
@@ -37,7 +28,7 @@ export function isSupportedUrl(url: string | undefined): boolean {
 
 export function sanitizeTitle(title: unknown): string {
   if (typeof title !== "string") return "";
-  return clip(title.replace(/\s+/g, " ").trim(), MAX_PAGE_TITLE_CHARS);
+  return clipWithEllipsis(title.replace(/\s+/g, " ").trim(), MAX_PAGE_TITLE_CHARS);
 }
 
 /**
@@ -69,5 +60,5 @@ export function sanitizeUrlForPrompt(url: unknown): string {
   parsed.password = "";
   parsed.search = "";
   parsed.hash = "";
-  return clip(parsed.href, MAX_PAGE_URL_CHARS);
+  return clipWithEllipsis(parsed.href, MAX_PAGE_URL_CHARS);
 }

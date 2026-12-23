@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import * as realConstants from "../src/shared/constants";
 import { takeSseEvents } from "../src/background/sse";
-import { loadTsModule } from "./loadTs.mjs";
+import { loadTsModule, loadTsModules } from "./loadTs.mjs";
 
 describe("loadTsModule", () => {
   it("src/ の定数を、そのまま（値が本体と同じ）読み込む", async () => {
@@ -19,5 +19,15 @@ describe("loadTsModule", () => {
     const sample = 'data: {"a":1}\r\n\r\ndata: {"b"';
 
     expect(loaded.takeSseEvents(sample)).toEqual(takeSseEvents(sample));
+  }, 30_000);
+
+  it("同じファイルは、2 回目からビルドせず、同じモジュールを返す。複数のファイルを、まとめて読み込める（#124）", async () => {
+    const first = await loadTsModule("src/shared/text.ts");
+    const [again, guards] = await loadTsModules(["src/shared/text.ts", "src/shared/guards.ts"]);
+    expect(again).toBe(first);
+    expect(typeof guards.isRecord).toBe("function");
+    expect(guards.isRecord([])).toBe(false);
+    const [guardsAgain] = await loadTsModules(["./src/shared/guards.ts"]);
+    expect(guardsAgain).toBe(guards);
   }, 30_000);
 });

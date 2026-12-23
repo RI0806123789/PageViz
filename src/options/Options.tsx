@@ -1,274 +1,26 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { writeWithRollback } from "./storageSync";
-import { DEFAULT_MODEL } from "../shared/constants";
-import { type ModelInfo, ModelListError, listModels } from "../shared/models";
-import {
-  clearApiKey,
-  getApiKey,
-  getSavedModel,
-  hasConsent,
-  revokeConsent,
-  saveSettings,
-  setApiKey,
-} from "../shared/storage";
 import { Header } from "../ui/Header";
-import {
-  type ModelListResult,
-  type Notice,
-  buildModelOptions,
-  chooseModelForListing,
-  decideModelToSave,
-  describeModelHint,
-  failureNotice,
-  summarizeModelList,
-} from "./modelSelection";
+import { buildModelOptions, describeModelHint } from "./modelSelection";
+import { useOptionsController } from "./useOptionsController";
 
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError";
-}
-
+// 設定画面の描画。状態と操作（非同期の競合の扱いを含む）は useOptionsController.ts（#126）。
 export function Options() {
-  // 保存済みの API キー（画面の中でだけ持つ。表示はしない）
-  const [apiKey, setApiKeyState] = useState<string | null>(null);
-  const [keyInput, setKeyInput] = useState("");
-  // 利用者が選んで保存したモデル。選んでいなければ null
-  const [savedModel, setSavedModel] = useState<string | null>(null);
-  const [selectedModel, setSelectedModel] = useState("");
-  // 認証して取得した、使えるモデルの一覧。未認証・失敗なら null
-  const [models, setModels] = useState<ModelInfo[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  // 保存済みの設定の読み込みが終わった（終わる前の操作は、空の状態で認証・保存してしまうので、受け付けない。#50）
-  const [ready, setReady] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [consented, setConsented] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const busy = !ready || loading || saving;
-
-  const mountedRef = useRef(true);
-  // 通信・削除の世代番号（遅れて完了した listModels が削除や新しい認証を上書きしないため）
-  const requestIdRef = useRef(0);
-  const abortRef = useRef<AbortController | null>(null);
-  // 自分自身の書き込みによる storage.onChanged と外部変更を見分ける参照値
-  const knownApiKeyRef = useRef<string | null>(null);
-  const knownSavedModelRef = useRef<string | null>(null);
-
-  const cancelPendingRequest = useCallback(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-  }, []);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      cancelPendingRequest();
-    };
-  }, [cancelPendingRequest]);
-
-  // 一覧を画面に反映する。保存済みのモデルがこのキーで使えない場合は、勝手に差し替えず、警告する。
-  const applyModels = useCallback((list: ModelInfo[], saved: string | null, authenticated: boolean): string => {
-    const { selected, notice: next } = summarizeModelList(list, saved, authenticated);
-    setModels(list);
-    setSelectedModel(selected);
-    setNotice(next);
-    return selected;
-  }, []);
-
-  const failWith = useCallback((error: unknown) => {
-    setModels(null);
-    setNotice({ kind: "error", text: error instanceof ModelListError ? error.message : String(error) });
-  }, []);
-
-  const fetchModelsForKey = useCallback(
-    async (
-      key: string,
-      saved: string | null,
-      authenticated: boolean,
-      typedToPersist?: string,
-    ): Promise<ModelListResult | null> => {
-      cancelPendingRequest();
-      const reqId = ++requestIdRef.current;
-      const controller = new AbortController();
-      abortRef.current = controller;
-      setLoading(true);
-      if (authenticated) setNotice(null);
-
-      try {
-        const list = await listModels(key, { signal: controller.signal });
-        if (!mountedRef.current || requestIdRef.current !== reqId) return null;
-
-        if (typedToPersist) {
-          await writeWithRollback(knownApiKeyRef, typedToPersist, () => setApiKey(typedToPersist));
-          if (!mountedRef.current || requestIdRef.current !== reqId) return null;
-          setApiKeyState(typedToPersist);
-          setKeyInput("");
-        }
-        return { list, selected: applyModels(list, saved, authenticated) };
-      } catch (error) {
-        if (!mountedRef.current || requestIdRef.current !== reqId || isAbortError(error)) return null;
-        failWith(error);
-        return null;
-      } finally {
-        if (abortRef.current === controller) abortRef.current = null;
-        if (mountedRef.current && requestIdRef.current === reqId) {
-          setLoading(false);
-        }
-      }
-    },
-    [applyModels, cancelPendingRequest, failWith],
-  );
-
-  // 開いたとき: 保存済みの API キーがあれば、使えるモデルの一覧を取得する。
-  useEffect(() => {
-    void (async () => {
-      try {
-        const [key, saved, consent] = await Promise.all([getApiKey(), getSavedModel(), hasConsent()]);
-        if (!mountedRef.current) return;
-        knownApiKeyRef.current = key;
-        knownSavedModelRef.current = saved;
-        setApiKeyState(key);
-        setSavedModel(saved);
-        setSelectedModel(saved ?? DEFAULT_MODEL);
-        setConsented(consent);
-        setReady(true);
-        if (!key) return;
-        await fetchModelsForKey(key, saved, false);
-      } catch (error) {
-        if (mountedRef.current) {
-          setReady(true); // 読み込めなかった場合も、操作はできるようにする（エラーを出している）
-          setNotice(failureNotice("設定の読み込みに失敗しました", error));
-        }
-      }
-    })();
-  }, [fetchModelsForKey]);
-
-  // 別の画面（ポップアップでの同意や別タブの設定画面）で行われた変更に追従する。
-  useEffect(() => {
-    const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (area !== "local") return;
-      void (async () => {
-        try {
-          if ("consent" in changes) {
-            const consent = await hasConsent();
-            if (mountedRef.current) setConsented(consent);
-          }
-          if ("settings" in changes) {
-            const saved = await getSavedModel();
-            if (mountedRef.current && saved !== knownSavedModelRef.current) {
-              knownSavedModelRef.current = saved;
-              setSavedModel(saved);
-              if (saved) setSelectedModel(saved);
-            }
-          }
-          if ("apiKey" in changes) {
-            const nextKey = await getApiKey();
-            if (!mountedRef.current || nextKey === knownApiKeyRef.current) return;
-            knownApiKeyRef.current = nextKey;
-            setApiKeyState(nextKey);
-            if (!nextKey) {
-              ++requestIdRef.current;
-              cancelPendingRequest();
-              setLoading(false);
-              setModels(null);
-            } else {
-              const saved = await getSavedModel();
-              if (!mountedRef.current) return;
-              await fetchModelsForKey(nextKey, saved, false);
-            }
-          }
-        } catch {
-          // 外部変更の同期失敗は画面を壊さない
-        }
-      })();
-    };
-    chrome.storage.onChanged.addListener(listener);
-    return () => chrome.storage.onChanged.removeListener(listener);
-  }, [cancelPendingRequest, fetchModelsForKey]);
-
-  /** 入力したキー（なければ保存済みのキー）で認証し、使えるモデルを取得する。失敗したら null。 */
-  const authenticate = async (): Promise<ModelListResult | null> => {
-    const typed = keyInput.trim();
-    const key = typed || apiKey;
-    if (!key) {
-      setNotice({ kind: "warn", text: "API キーを入力してください。" });
-      return null;
-    }
-    return fetchModelsForKey(key, chooseModelForListing(selectedModel, savedModel), true, typed || undefined);
-  };
-
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-
-    // 判断に使う一覧と選択。新しいキーが入力されていれば、まず認証し（失敗したら、何も保存しない）、
-    // その結果を使う。状態（models・selectedModel）は、押した時点の描画の値のままで、認証で取り直した
-    // 一覧を反映していない（新規インストールなら、一覧なし・既定のモデル）。以前は、それで判断して、
-    // 一覧にないモデルを保存し、認証の警告を「保存しました。」で上書きした（#3）。
-    let list = models;
-    let selected = selectedModel;
-    if (keyInput.trim()) {
-      const result = await authenticate();
-      if (!result) return;
-      ({ list, selected } = result);
-    }
-
-    const decision = decideModelToSave(list, selected);
-    if (!decision.ok) {
-      setNotice(decision.notice);
-      return;
-    }
-    const { model } = decision;
-
-    setSaving(true);
-    try {
-      await writeWithRollback(knownSavedModelRef, model, () => saveSettings({ model }));
-      if (!mountedRef.current) return;
-      setSavedModel(model);
-      setSelectedModel(model);
-      setNotice({ kind: "ok", text: "保存しました。" });
-    } catch (error) {
-      if (!mountedRef.current) return;
-      setNotice(failureNotice("設定の保存に失敗しました", error));
-    } finally {
-      if (mountedRef.current) setSaving(false);
-    }
-  };
-
-  const removeKey = async () => {
-    if (busy) return;
-    ++requestIdRef.current;
-    cancelPendingRequest();
-    setLoading(false);
-    setSaving(true);
-    try {
-      await writeWithRollback(knownApiKeyRef, null, clearApiKey);
-      if (!mountedRef.current) return;
-      setApiKeyState(null);
-      setModels(null);
-      setNotice({ kind: "ok", text: "API キーを削除しました。" });
-    } catch (error) {
-      if (!mountedRef.current) return;
-      setNotice(failureNotice("API キーの削除に失敗しました", error));
-    } finally {
-      if (mountedRef.current) setSaving(false);
-    }
-  };
-
-  const withdrawConsent = async () => {
-    if (busy) return;
-    setSaving(true);
-    try {
-      await revokeConsent();
-      if (!mountedRef.current) return;
-      setConsented(false);
-      setNotice({ kind: "ok", text: "同意を取り消しました。次回の実行時に再度確認します。" });
-    } catch (error) {
-      if (!mountedRef.current) return;
-      setNotice(failureNotice("同意の取り消しに失敗しました", error));
-    } finally {
-      if (mountedRef.current) setSaving(false);
-    }
-  };
+  const {
+    apiKey,
+    keyInput,
+    setKeyInput,
+    savedModel,
+    selectedModel,
+    setSelectedModel,
+    models,
+    loading,
+    consented,
+    notice,
+    busy,
+    authenticate,
+    save,
+    removeKey,
+    withdrawConsent,
+  } = useOptionsController();
 
   // プルダウンの選択肢。保存済みのモデルが一覧にないときは、その旨を添えて残す（modelSelection.ts）。
   const hasUsableModels = models !== null && models.length > 0;
@@ -278,7 +30,12 @@ export function Options() {
     <div className="panel">
       <Header title="PageViz 設定" />
 
-      <form onSubmit={(event) => void save(event)}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
         <section className="card">
           <label>
             Gemini API キー

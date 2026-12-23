@@ -5,8 +5,8 @@
 // 事前に: npm run build && npx playwright install chromium
 import fs from "node:fs";
 import path from "node:path";
-import { ARTIFACT_PALETTE, consentValue, findViewerFrame, mockGemini, overlayGone, sendMessage, serveHtml, tabIdOf } from "./helpers/shared.mjs";
-import { createPixelReader, hexToRgb } from "./helpers/pixels.mjs";
+import { ARTIFACT_PALETTE, clearAllStorage, consentValue, findViewerFrame, mockGemini, overlayGone, sendMessage, serveHtml, tabIdOf } from "./helpers/shared.mjs";
+import { createPixelReader, hexToRgb, near } from "./helpers/pixels.mjs";
 import { overlayElement } from "./helpers/shadow.mjs";
 import { DIST, runSuite } from "./helpers/suite.mjs";
 import { verifyKitReadability } from "./helpers/kitReadability.mjs";
@@ -44,11 +44,7 @@ for (const scheme of ["light", "dark"]) {
 
   try {
     // 開発用ビルド（build:dev）の dist/ でも「未同意・キー未設定」から検証できるよう、初期状態を空にする。
-    await sw.evaluate(async () => {
-      await new Promise((r) => setTimeout(r, 50));
-      await chrome.storage.local.clear();
-      await chrome.storage.session.clear();
-    });
+    await clearAllStorage(sw);
 
     // 画像の最大の色みを求める（別ページの canvas で読む）
     const { maxChroma, pixelAt } = await createPixelReader(context);
@@ -152,15 +148,16 @@ for (const scheme of ["light", "dark"]) {
       && (await viewerFrame.evaluate(() => !document.documentElement.classList.contains("pv-armed"))));
 
     const shotBuf = await article.screenshot({ path: path.join(OUT, `${scheme}-図解（ページ上）.png`) });
-    const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
+    // 部品集の色の値は、厳しく比べる（許容の差 2。pixels.mjs の near の既定は 14）
+    const nearExact = (a, b) => near(a, b, 2);
     const expected = ARTIFACT_PALETTE[scheme];
     const LABELS = { accent: "強調色（赤）", surface: "地（surface）", primary: "主役の色（青）", caution: "注意の色（琥珀）", positive: "肯定の色（青緑）" };
     for (const [i, name] of BANDS.entries()) {
       const px = await pixelAt(shotBuf, 640, 40 + i * 80);
-      check(`[${scheme}] 図解: ${LABELS[name]}が、このモードの値（${expected[name]}）になる`, near(px, hexToRgb(expected[name])), `実測=${px}`);
+      check(`[${scheme}] 図解: ${LABELS[name]}が、このモードの値（${expected[name]}）になる`, nearExact(px, hexToRgb(expected[name])), `実測=${px}`);
     }
     const bgPx = await pixelAt(shotBuf, 640, 600);
-    check(`[${scheme}] 図解: 背景が、このモードの値（${expected.bg}）になる`, near(bgPx, hexToRgb(expected.bg)), `実測=${bgPx}`);
+    check(`[${scheme}] 図解: 背景が、このモードの値（${expected.bg}）になる`, nearExact(bgPx, hexToRgb(expected.bg)), `実測=${bgPx}`);
 
     // ---- 打ち切りの通知と、閉じるボタン（オーバーレイの Shadow DOM の中）: 画素に色がない ----
     await sendMessage(sender, { type: "RESTORE", tabId: articleTab });

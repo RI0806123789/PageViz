@@ -37,6 +37,7 @@ import {
   docHead,
   docRoot,
   hasClass,
+  isElement,
   removeClasses,
   rectOf,
   removeListener,
@@ -59,7 +60,7 @@ export interface Drawing {
   settle(): void;
 }
 
-// 暴走を避ける上限（生成物は約 3 万字なので、通常はここに届かない）
+// 暴走を避ける上限（生成物は約 1.5 万字（OUTPUT_BUDGET_CHARS）なので、通常はここに届かない）
 const MAX_UNITS = 2_000;
 const MAX_STEPS = 4_000;
 
@@ -181,7 +182,7 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
         return;
       }
       const target = event.target;
-      if (target instanceof Element && hasClass(target, "pv-on")) release(target);
+      if (isElement(target) && hasClass(target, "pv-on")) release(target);
     });
   }
 
@@ -319,7 +320,7 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
       live.forEach(clearStep);
       return null;
     }
-    styleEl = createElementIn(doc, "style") as HTMLStyleElement;
+    styleEl = createElementIn(doc, "style");
     styleEl.textContent = STYLE;
     (docHead(doc) ?? root).append(styleEl);
     addListener(doc, "animationend", onAnimationEnd, true);

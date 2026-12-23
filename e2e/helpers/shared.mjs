@@ -11,7 +11,11 @@ export const {
   ARTIFACT_PALETTE,
   CONCEAL_MS,
   CONSENT_VERSION,
+  DRAW_UNIT_MAX_MS,
   REVEAL_MS,
+  SCREEN_CLASS,
+  SCREEN_HEIGHT,
+  SCREEN_WIDTH,
   VIEWER_PLAY_WAIT_MS,
 } = constants;
 
@@ -19,10 +23,23 @@ export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 生成物を表示する viewer.html のフレームか。拡張機能の ID には、依存しない
 // （web_accessible_resources の use_dynamic_url: true では、URL のホストが、ID ではなく、セッションごとの GUID になる）。
-export const isViewerFrame = (frame) => /^chrome-extension:\/\/[^/]+\/viewer\.html/.test(frame.url());
+const isViewerFrame = (frame) => /^chrome-extension:\/\/[^/]+\/viewer\.html/.test(frame.url());
 
 /** ページの中の、viewer のフレーム（なければ undefined）。 */
 export const findViewerFrame = (page) => page.frames().find(isViewerFrame);
+
+/**
+ * viewer のフレームが現れるまで待つ（interval ミリ秒ごとに、tries 回まで。現れなければ null）。
+ * #125: draw.mjs・security.mjs・stream.mjs に、同じものが複製されていた。
+ */
+export async function waitForViewerFrame(page, { tries = 80, interval = 50 } = {}) {
+  for (let i = 0; i < tries; i++) {
+    const frame = findViewerFrame(page);
+    if (frame) return frame;
+    await sleep(interval);
+  }
+  return null;
+}
 
 /** 同意の保存値。version を渡すと、古い版（再同意が必要）などを作れる。 */
 export const consentValue = (version = CONSENT_VERSION) => ({ version, acceptedAt: 1 });
@@ -34,7 +51,7 @@ export const setStorage = (sw, items) => sw.evaluate((i) => chrome.storage.local
 export const seedStorage = (sw, { apiKey = "k" } = {}) => setStorage(sw, { apiKey, consent: consentValue() });
 
 /** Gemini の応答（全体が 1 つの JSON）の本文。html を、そのまま 1 つのパートに入れる。 */
-export const geminiBody = (html) =>
+const geminiBody = (html) =>
   JSON.stringify({ candidates: [{ content: { parts: [{ text: html }] }, finishReason: "STOP" }] });
 
 /** サービスワーカーの fetch を、常に html を返すものに差し替える。 */
@@ -50,6 +67,24 @@ export const sseEvent = (text, finishReason) =>
 /** URL のパターン（例: "http://127.0.0.1:1234/*"）に合うタブの ID（いちばん新しいもの）。 */
 export const tabIdOf = (sw, urlPattern) =>
   sw.evaluate(async (pattern) => (await chrome.tabs.query({ url: pattern })).pop()?.id, urlPattern);
+
+/**
+ * URL がちょうど一致する、または、その URL で始まるタブの ID（いちばん新しいもの）。任意のページの URL
+ * （クエリ・フラグメントつき）は、chrome.tabs.query のパターンにできないので、全部のタブから探す（計測が使う）。
+ */
+export const tabIdOfUrl = (sw, url) =>
+  sw.evaluate(async (u) => (await chrome.tabs.query({})).filter((t) => t.url === u || t.url?.startsWith(u)).pop()?.id, url);
+
+/**
+ * 開発用ビルド（build:dev）の dist/ でも「未同意・キー未設定」から検証できるよう、onInstalled の初期化（キーの書き込み）が
+ * 終わるのを少し待ってから、storage.local と storage.session を空にする（#125。ui.mjs・theme.mjs に複製されていた）。
+ */
+export const clearAllStorage = (sw) =>
+  sw.evaluate(async () => {
+    await new Promise((r) => setTimeout(r, 50));
+    await chrome.storage.local.clear();
+    await chrome.storage.session.clear();
+  });
 
 /** 拡張機能のページ（ポップアップなど）から、サービスワーカーへメッセージを送る。 */
 export const sendMessage = (page, message) => page.evaluate((m) => chrome.runtime.sendMessage(m), message);
@@ -74,6 +109,21 @@ export const tallArticle = (headingAttrs = "") => `<!doctype html><html lang="ja
 <main><h1${headingAttrs ? ` ${headingAttrs}` : ""}>見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
 
 // ---------- 拡張機能のページから、メッセージを送る ----------
+
+/**
+ * 処理の状態が、生成中の stage になるまで、GET_STATE で待つ（なれば true、時間切れなら false）。
+ * #125: cancel.mjs・stream.mjs に、同じものが複製されていた。
+ * @param send openSender が返す send
+ */
+export async function waitForStage(send, tabId, stage, timeoutMs = 5000) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    const s = await send({ type: "GET_STATE", tabId });
+    if (s.status === "loading" && s.stage === stage) return true;
+    await sleep(30);
+  }
+  return false;
+}
 
 /** 拡張機能のページ（ポップアップ）を開き、サービスワーカーへメッセージを送る関数を返す。 */
 export async function openSender(context, id) {

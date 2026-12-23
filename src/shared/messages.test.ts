@@ -17,6 +17,7 @@ import {
   idleState,
   isViewerReady,
   loadingState,
+  MAX_STREAM_ID_CHARS,
   parseJobState,
   parseViewerInit,
   parseViewerMessage,
@@ -37,6 +38,13 @@ describe("loadingState", () => {
     const state = loadingState("prepare");
     expect(state).toEqual({ status: "loading", stage: "prepare", startedAt: 1_000, stageStartedAt: 1_000 });
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("段階の開始時刻を渡すと、時計を読まない（#120: サービスワーカーは deps.now を渡す）", () => {
+    const spy = vi.spyOn(Date, "now");
+    expect(loadingState("extract", 1_000, 2_000)).toEqual({ status: "loading", stage: "extract", startedAt: 1_000, stageStartedAt: 2_000 });
+    expect(loadingState("prepare", undefined, 3_000)).toEqual({ status: "loading", stage: "prepare", startedAt: 3_000, stageStartedAt: 3_000 });
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it("段階が進むときは、全体の開始時刻を引き継ぎ、段階の開始だけが新しくなる", () => {
@@ -244,6 +252,17 @@ describe("parseJobState", () => {
     for (const stage of LOADING_STAGES) {
       const state = { status: "loading", stage, startedAt: 1, stageStartedAt: 2 };
       expect(parseJobState(state)).toEqual(state);
+    }
+  });
+
+  it("done の streamId は、空・長すぎるもの・文字列でないものを捨てる（messageGuard と同じ isStreamId。#121）", () => {
+    expect(parseJobState({ status: "done", streamId: "1-abc" })).toEqual({ status: "done", streamId: "1-abc" });
+    expect(parseJobState({ status: "done", streamId: "x".repeat(MAX_STREAM_ID_CHARS) })).toEqual({
+      status: "done",
+      streamId: "x".repeat(MAX_STREAM_ID_CHARS),
+    });
+    for (const streamId of ["", "x".repeat(MAX_STREAM_ID_CHARS + 1), 1, null]) {
+      expect(parseJobState({ status: "done", streamId })).toEqual({ status: "done" });
     }
   });
 

@@ -5,7 +5,7 @@
 //     キーなし・権限なし → 403 + reason "ACCESS_DENIED"。
 // ステータスだけで「キーが無効」と決めつけると、本当の原因が隠れるため、理由を見て書き分ける。
 import { isRecord } from "./guards";
-import { sliceSafe } from "./text";
+import { clipWithEllipsis } from "./text";
 
 export interface ApiErrorInfo {
   status: number;
@@ -46,10 +46,6 @@ export function parseApiError(status: number, body: unknown): ApiErrorInfo {
 
 const MAX_DETAIL_CHARS = 160;
 
-// UTF-16 のサロゲートペア（絵文字など）を途中で分断しない切り詰め。
-function truncateDetail(text: string, maxChars: number): string {
-  return text.length <= maxChars ? text : `${sliceSafe(text, maxChars)}…`;
-}
 
 // これより短い値は、秘密として伏せない。テスト用のダミー（"k"・"bad" など）や、短い断片を伏せると、
 // エラー文の中の、ふつうの語（"bad request" の "bad" など）を、「***」に壊してしまうため。
@@ -88,7 +84,7 @@ function detailOf(info: ApiErrorInfo, secrets: string[]): string {
   if (info.reason) parts.push(redactSecrets(info.reason, secrets));
   else if (info.apiStatus) parts.push(redactSecrets(info.apiStatus, secrets));
 
-  const message = truncateDetail(redactSecrets(info.message ?? "", secrets), MAX_DETAIL_CHARS);
+  const message = clipWithEllipsis(redactSecrets(info.message ?? "", secrets), MAX_DETAIL_CHARS);
 
   return `（${parts.join(" ")}${message ? `: ${message}` : ""}）`;
 }

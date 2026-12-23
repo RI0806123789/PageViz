@@ -1,7 +1,7 @@
 // 図形と表に重ねる表示専用のカーソル。図表の CSS アニメーションと同じ時刻を読み取る。
 import type { Step } from "./drawCollect";
 import { KIND_CLASS } from "./drawStyle";
-import { createElementIn, createSvgElementIn, docRoot } from "./natives";
+import { clientHeightOf, clientWidthOf, createElementIn, createSvgElementIn, docRoot, rectOf } from "./natives";
 
 interface Point {
   x: number;
@@ -31,7 +31,7 @@ function tipOf(step: Step, progress: number): Point | null {
     const down = kind === "grow-y" ? 0 : 0.5;
     return matrix && new DOMPoint(x + width * along, y + height * down).matrixTransform(matrix);
   }
-  const box = el.getBoundingClientRect();
+  const box = rectOf(el);
   if (kind === "frame") return outlinePoint(box, progress);
   return { x: box.left + box.width * progress, y: box.top + box.height / 2 };
 }
@@ -76,14 +76,17 @@ export function createDrawCursors(doc: Document, view: Window, isLive: (el: Elem
     if (!tip || !Number.isFinite(tip.x) || !Number.isFinite(tip.y)) return;
     const { shape, outline } = cursor;
     if (outline) {
-      const { left, top, right, bottom } = cursor.steps[0]!.el.getBoundingClientRect();
+      const { left, top, right, bottom } = rectOf(cursor.steps[0]!.el);
       outline.setAttribute("d", `M${left} ${top}H${right}V${bottom}H${left}Z`);
       outline.setAttribute("stroke-dashoffset", String(step.kind === "frame" ? 1 - progress : 0));
       outline.removeAttribute("display");
     }
     // 表の右端など、画面の端に先端が来てもカーソル本体が画面の内側に収まるようにする。
-    const directionX = tip.x + 18 > view.innerWidth ? -1 : 1;
-    const directionY = tip.y + 21 > view.innerHeight ? -1 : 1;
+    // 画面の大きさは、文書のルートの内側（スクロールバーを除く）で測る。window.innerWidth・innerHeight は、
+    // 生成物が代入で差し替えられるため（[Replaceable]。#117）。
+    const root = docRoot(doc);
+    const directionX = tip.x + 18 > clientWidthOf(root) ? -1 : 1;
+    const directionY = tip.y + 21 > clientHeightOf(root) ? -1 : 1;
     shape.setAttribute("transform", `translate(${tip.x} ${tip.y}) scale(${directionX} ${directionY})`);
     shape.removeAttribute("display");
   }

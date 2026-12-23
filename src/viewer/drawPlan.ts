@@ -5,7 +5,7 @@ import { DRAW_TOTAL_MAX_MS, DRAW_UNIT_MAX_MS } from "../shared/constants";
 export type StepKind = "pop" | "draw" | "grow-y" | "grow-x" | "sweep" | "frame";
 
 /**
- * 出方ごとの、実際の CSS アニメーションの時間（ミリ秒）。drawStyle.ts が CSS を作るときに使う（ここが唯一の定義）。
+ * 出方ごとの、実際の CSS アニメーションの時間（ミリ秒）。draw.ts が、段ごとに --pv-ms で設定する（ここが唯一の定義）。
  * 実際に見て決めた値（弾ませず、線は少しゆっくり）。
  */
 export const STEP_DURATIONS_MS: Record<StepKind, number> = {
