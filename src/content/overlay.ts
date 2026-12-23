@@ -211,18 +211,21 @@ async function mountOverlay(
   // 読み込むのは、殻（shell.html）。AI の生成物を表示する viewer.html は、殻の子フレームになる（理由は src/shell/index.ts）。
   const token = createToken();
   const abortViewer = new AbortController();
-  const { host, frame, brush, closeButton, notice, sentinel } = buildOverlayElements(
+  const { host, layer, frame, brush, closeButton, notice, sentinel } = buildOverlayElements(
     document,
     `${chrome.runtime.getURL("shell.html")}#${token}`,
   );
   // iframe は、ホストをページに付けたときに読み込まれる。load を取りこぼさないよう、付ける前に接続を用意する。
   const connection = connectViewer(frame, token, abortViewer.signal);
 
-  // Top Layer に載せるため、popover にしておく（ページに追加した後に、showPopover する）。非対応なら、何もしない。
-  preparePopover(host);
+  // Top Layer に載せるため、Shadow DOM の中の層を popover にしておく（ページに追加した後に、showPopover する）。
+  // 非対応なら、何もしない。
+  preparePopover(layer);
+  // ホストが持つべき属性（id・style）。ページが書き換えたら、これに戻す。ページに触れられる前（追加の前）に採る（#106）。
+  const hostAttributes = new Map(host.getAttributeNames().map((name) => [name, host.getAttribute(name) ?? ""]));
   root.append(host);
   const previousOverflow = lockDocumentScroll(root);
-  const inTopLayer = enterTopLayer(host);
+  const inTopLayer = enterTopLayer(layer);
 
   const state: OverlayState = {
     host,
@@ -254,13 +257,12 @@ async function mountOverlay(
   overlay = state;
   const isActive = (): boolean => overlay === state && state.phase !== "closing";
   if (inTopLayer) {
-    state.topLayer = keepOnTopLayer({ host, sentinel, signal: abortViewer.signal, isActive });
+    state.topLayer = keepOnTopLayer({ layer, sentinel, signal: abortViewer.signal, isActive });
   }
   guardHost({
     host,
     frame,
-    // ホストが持つべき属性（id・style・popover）。ページが書き換えたら、これに戻す。
-    hostAttributes: new Map(host.getAttributeNames().map((name) => [name, host.getAttribute(name) ?? ""])),
+    hostAttributes,
     signal: abortViewer.signal,
     isActive,
     // 結果を失った。表示を終わりにして、伝える（ポップアップが「表示しています」のまま残らないように）。
@@ -271,10 +273,8 @@ async function mountOverlay(
         state.notifyClosed(state.streamId);
       }
     },
-    // 属性を戻すと、popover 属性を外されていた場合は閉じているので、載せ直す。
-    onAttributesRestored: () => {
-      if (state.topLayer && !host.matches(":popover-open")) state.topLayer.promoteNow();
-    },
+    // ホストを隠している間に、ページが自分の要素を上に重ねた場合に備えて、載せ直す。
+    onAttributesRestored: () => state.topLayer?.promoteNow(),
   });
 
   try {

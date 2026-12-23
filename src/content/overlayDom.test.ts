@@ -64,8 +64,19 @@ describe("スタイルの定義", () => {
       .filter((part) => part !== "");
     expect(declarations.length).toBeGreaterThan(5);
     for (const declaration of declarations) expect(declaration).toMatch(/!important$/);
-    // UA の popover の既定（width: fit-content）で、大きさが 0 にならないよう、all: initial も要る
+    // ページの CSS の指定を、まとめて打ち消す
     expect(HOST_STYLE).toContain("all: initial !important");
+  });
+
+  it("層（.layer）は、UA の popover の既定の見た目を打ち消して全画面にする。閉じていても表示する（#106）", () => {
+    const rule = /\.layer\s*\{([^}]*)\}/.exec(SHADOW_STYLE)?.[1] ?? "";
+    // UA の既定（width: fit-content・枠線・地の色・閉じている間の display: none）を打ち消す
+    expect(rule).toMatch(/all:\s*initial;\s*display:\s*block;/);
+    expect(rule).toContain("position: fixed");
+    expect(rule).toContain("width: 100vw");
+    expect(rule).toContain("height: 100vh");
+    // 見張り（IntersectionObserver v2）の判定のため、透明度・変形を持たない
+    expect(rule).not.toMatch(/opacity|transform|filter/);
   });
 
   it("結果の地は、ライト・ダークとも、図解のパレットの背景（明るい地が透けない）", () => {
@@ -96,12 +107,11 @@ describe("buildOverlayElements", () => {
     expect(host.shadowRoot).toBeNull(); // closed なので、ページからは見えない
   });
 
-  it("Shadow DOM の中に、結果・筆・通知・ボタン・見張りが、この順で入る（見張りが最前面）", () => {
-    const { shadow } = buildOverlayElements(document, src);
-    const classes = Array.from(shadow.children)
-      .filter((child) => child.tagName !== "STYLE")
-      .map((child) => child.className);
-    expect(classes).toEqual(["frame", "brush", "notice", "close", "sentinel"]);
+  it("Shadow DOM の中の層（popover にする要素）に、結果・筆・通知・ボタン・見張りが、この順で入る（見張りが最前面）", () => {
+    const { shadow, layer } = buildOverlayElements(document, src);
+    const children = Array.from(shadow.children).filter((child) => child.tagName !== "STYLE");
+    expect(children).toEqual([layer]);
+    expect(Array.from(layer.children, (child) => child.className)).toEqual(["frame", "brush", "notice", "close", "sentinel"]);
   });
 
   it("結果の iframe は、スクリプトだけを許し、ページの URL を送らず、殻を読み込む", () => {

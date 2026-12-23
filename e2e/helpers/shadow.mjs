@@ -52,6 +52,27 @@ export async function focusOverlayElement(page, className) {
 }
 
 /**
+ * オーバーレイの層（.layer。popover にする要素）が、Top Layer に載っているか（#106）。
+ * @returns {Promise<{ found: boolean, popover?: string | null, open?: boolean }>}
+ */
+export async function overlayLayerState(page) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const target = await findInOverlay(session, "layer");
+    if (!target) return { found: false };
+    const { object } = await session.send("DOM.resolveNode", { nodeId: target.nodeId });
+    const { result } = await session.send("Runtime.callFunctionOn", {
+      objectId: object.objectId,
+      functionDeclaration: 'function () { return { popover: this.getAttribute("popover"), open: this.matches(":popover-open") }; }',
+      returnByValue: true,
+    });
+    return { found: true, ...result.value };
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}
+
+/**
  * オーバーレイの Shadow DOM の中で、クラス名が className の要素を探す。
  * @returns {Promise<{ found: boolean, hidden?: boolean, text?: string }>}
  *   hidden: hidden 属性がある（表示されていない）。text: 中の文字。

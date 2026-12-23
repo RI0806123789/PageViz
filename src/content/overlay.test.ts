@@ -14,6 +14,7 @@ import {
 import { endStream, hideOverlay, isOverlayShown, pushStreamChunk, showOverlay, startStreamOverlay } from "./overlay";
 import { docRoot } from "./dom";
 import { buildOverlayElements } from "./overlayDom";
+import { enterTopLayer } from "./topLayer";
 import { connectViewer, postToViewer } from "./viewerChannel";
 
 vi.mock("./viewerChannel", () => ({
@@ -27,6 +28,12 @@ vi.mock("./viewerChannel", () => ({
 vi.mock("./dom", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./dom")>();
   return { ...actual, docRoot: vi.fn(actual.docRoot) };
+});
+
+// Top Layer に載せる間に、ページのコードが割り込む状況を作れるよう、呼び出しを包む（#106）。
+vi.mock("./topLayer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./topLayer")>();
+  return { ...actual, enterTopLayer: vi.fn(actual.enterTopLayer) };
 });
 
 // 組み立てた要素（closed な Shadow DOM の中の要素）を、テストから取り出せるよう、結果を記録する。
@@ -254,6 +261,27 @@ describe("overlay（上書き表示）", () => {
       await expect(showOverlay("<p>x</p>", onClosed)).rejects.toThrow(/表示先の要素/);
       expect(document.getElementById("pageviz-root")).toBeNull();
       expect(isOverlayShown()).toBe(false);
+    });
+
+    it("Top Layer に載せる間に、ページがホストの属性を書き換えても、元の属性に戻す（#106）", async () => {
+      vi.mocked(enterTopLayer).mockImplementationOnce(() => {
+        const host = document.getElementById("pageviz-root")!;
+        host.style.setProperty("opacity", "0", "important");
+        host.setAttribute("inert", "");
+        return true;
+      });
+      await showOverlay("<p>x</p>", onClosed);
+      const { host } = built();
+      expect(host.hasAttribute("inert")).toBe(false);
+      expect(host.style.opacity).toBe("1");
+    });
+
+    it("popover にするのは、closed の Shadow DOM の中の要素。ページから触れるホストは、popover にしない（#106）", async () => {
+      await showOverlay("<p>x</p>", onClosed);
+      const { host, layer } = built();
+      expect(vi.mocked(enterTopLayer)).toHaveBeenLastCalledWith(layer);
+      expect(layer.getRootNode()).not.toBe(document);
+      expect(host.hasAttribute("popover")).toBe(false);
     });
 
     it("ページがホストを取り外したら、表示を終わりにして、1 回だけ知らせる（#46）", async () => {
