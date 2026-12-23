@@ -1,7 +1,7 @@
 // E2E: 生成中の「中止」。Gemini への通信の打ち切り、元のページが無変更であること、
 // そして、中止の後に止まっていた処理が、状態や表示を壊さない（競合しない）ことを検証する。
 // 事前に: npm run build && npx playwright install chromium
-import { DESKTOP_LAUNCH, hasOverlay, openSender, overlayGone, seedStorage, serveHtml, sleep, tabIdOf } from "./helpers/shared.mjs";
+import { DESKTOP_LAUNCH, hasOverlay, openSender, overlayGone, seedStorage, serveHtml, sleep, tabIdOf, waitForStage as waitForStageOf } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title><style>html,body{margin:0;background:#ffe4b5}</style></head><body>
@@ -46,15 +46,7 @@ await runSuite("cancel", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     const tabId = await tabIdOf(sw, `${origin}/*`);
     return { page, tabId };
   };
-  const waitForStage = async (tabId, stage, timeoutMs = 5000) => {
-    const until = Date.now() + timeoutMs;
-    while (Date.now() < until) {
-      const s = await send({ type: "GET_STATE", tabId });
-      if (s.status === "loading" && s.stage === stage) return true;
-      await sleep(30);
-    }
-    return false;
-  };
+  const waitForStage = (tabId, stage, timeoutMs) => waitForStageOf(send, tabId, stage, timeoutMs);
   const waitUntil = async (fn, timeoutMs) => {
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {

@@ -1,6 +1,6 @@
 // E2E: 実際の Chromium に dist を読み込み、Gemini 応答だけを差し替えて、抽出 → 生成 → 上書き表示 → 復元と各エラー経路を検証する。
 // 事前に: npm run build && npx playwright install chromium
-import { consentValue, findViewerFrame, hasOverlay, openSender, overlayGone } from "./helpers/shared.mjs";
+import { consentValue, findViewerFrame, hasOverlay, openSender, overlayGone, setStorage as setStorageIn, tabIdOf as tabIdOfPattern } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 import { checkStorageAccess } from "./helpers/storageAccess.mjs";
 
@@ -19,7 +19,7 @@ const serve = (req, res) => {
 await runSuite("extension", { serve }, async ({ context, sw, id, check, url, launch, extPath, work }) => {
   console.log("extension id:", id);
 
-  const setStorage = (items) => sw.evaluate((i) => chrome.storage.local.set(i), items);
+  const setStorage = (items) => setStorageIn(sw, items); // shared.mjs の setStorage（#125）
   const clearStorage = (keys) => sw.evaluate((k) => chrome.storage.local.remove(k), keys);
   await setStorage({ apiKey: "dummy-key", consent: consentValue() });
 
@@ -44,7 +44,8 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   }, MOCK_HTML);
 
   const { send } = await openSender(context, id);
-  const tabIdOf = (url) => sw.evaluate(async (u) => (await chrome.tabs.query({ url: u }))[0]?.id, url);
+  // shared.mjs の tabIdOf（#125）。この検査では、パターンに合うタブは 1 枚ずつしか開かない
+  const tabIdOf = (pattern) => tabIdOfPattern(sw, pattern);
   const jobState = (tabId) => send({ type: "GET_STATE", tabId });
 
   // ---------- A. 正常系 ----------
