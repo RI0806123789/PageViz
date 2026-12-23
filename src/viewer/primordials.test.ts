@@ -13,6 +13,7 @@ import {
   stringSlice,
   toText,
   uncurryThis,
+  listToArray,
 } from "./primordials";
 
 /** target[key] を、差し替えて action を実行し、必ず元に戻す。 */
@@ -239,5 +240,32 @@ describe("equalsAsciiIgnoreCase", () => {
     });
     expect(same).toBe(true);
     expect(different).toBe(false);
+  });
+});
+
+describe("listToArray（#117）", () => {
+  it("長さと取り出しの関数から、新しい配列を作る", () => {
+    expect(listToArray(3, (i) => i * 2)).toEqual([0, 2, 4]);
+    expect(listToArray(0, () => 1)).toEqual([]);
+  });
+
+  it("Array.prototype の添字の setter を差し替えても、呼ばずに、配列に入れる", () => {
+    const original = Object.getOwnPropertyDescriptor(Array.prototype, "0");
+    let called = 0;
+    Object.defineProperty(Array.prototype, "0", {
+      configurable: true,
+      set() {
+        called += 1;
+      },
+    });
+    let result: number[];
+    try {
+      result = listToArray(2, (i) => i + 10);
+    } finally {
+      if (original) Object.defineProperty(Array.prototype, "0", original);
+      else delete (Array.prototype as unknown as Record<string, unknown>)["0"];
+    }
+    expect(called).toBe(0);
+    expect(result).toEqual([10, 11]);
   });
 });

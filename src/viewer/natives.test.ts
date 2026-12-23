@@ -347,3 +347,55 @@ describe("scrollIntoViewOf", () => {
     expect(() => scrollIntoViewOf(el)).not.toThrow();
   });
 });
+
+describe("組み込みの差し替えへの備え（#117）", () => {
+  // 差し替えは、測る処理の間だけ行い、確かめる（expect）前に戻す（テストの道具も、同じ組み込みを使うため）。
+  function withReplaced<T>(target: object, key: PropertyKey, descriptor: PropertyDescriptor, run: () => T): T {
+    const original = Object.getOwnPropertyDescriptor(target, key);
+    Object.defineProperty(target, key, { configurable: true, ...descriptor });
+    try {
+      return run();
+    } finally {
+      if (original) Object.defineProperty(target, key, original);
+      else delete (target as Record<PropertyKey, unknown>)[key];
+    }
+  }
+
+  it("HTMLElement・SVGElement の [Symbol.hasInstance] を差し替えても、インラインのスタイルを扱える", () => {
+    const html = document.createElement("div");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    const spoofed = { value: () => false };
+    const seen = withReplaced(HTMLElement, Symbol.hasInstance, spoofed, () =>
+      withReplaced(SVGElement, Symbol.hasInstance, spoofed, () => {
+        const before = html instanceof HTMLElement || svg instanceof SVGElement; // 前提: 差し替えが効いている
+        setStyleProperty(html, "--pv-x", "1");
+        setStyleProperty(svg, "--pv-y", "2");
+        const has = hasInlineStyle(html) && hasInlineStyle(svg);
+        removeStyleProperty(svg, "--pv-y");
+        return { before, has };
+      }),
+    );
+    expect(seen).toEqual({ before: false, has: true });
+    expect(html.style.getPropertyValue("--pv-x")).toBe("1");
+    expect(svg.style.getPropertyValue("--pv-y")).toBe("");
+  });
+
+  it("Array.from・HTMLCollection/NodeList の length を差し替えても、子・検索の結果が変わらない", () => {
+    const parent = document.createElement("ul");
+    parent.innerHTML = "<li>a</li><li>b</li><li>c</li>";
+    const zero = { get: () => 0 };
+    const [children, found] = withReplaced(Array, "from", { value: () => [] }, () =>
+      withReplaced(HTMLCollection.prototype, "length", zero, () =>
+        withReplaced(NodeList.prototype, "length", zero, () => [childrenOf(parent), queryAllOf(parent, "li")]),
+      ),
+    );
+    expect(children!.map((el) => el.textContent)).toEqual(["a", "b", "c"]);
+    expect(found!.map((el) => el.textContent)).toEqual(["a", "b", "c"]);
+  });
+
+  it("String.prototype.toLowerCase を差し替えても、要素名を小文字で読む", () => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "linearGradient");
+    const name = withReplaced(String.prototype, "toLowerCase", { value: () => "spoofed" }, () => localNameOf(svg));
+    expect(name).toBe("lineargradient");
+  });
+});
