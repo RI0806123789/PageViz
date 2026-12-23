@@ -11,7 +11,11 @@ export const {
   ARTIFACT_PALETTE,
   CONCEAL_MS,
   CONSENT_VERSION,
+  DRAW_UNIT_MAX_MS,
   REVEAL_MS,
+  SCREEN_CLASS,
+  SCREEN_HEIGHT,
+  SCREEN_WIDTH,
   VIEWER_PLAY_WAIT_MS,
 } = constants;
 
@@ -50,6 +54,13 @@ export const sseEvent = (text, finishReason) =>
 /** URL のパターン（例: "http://127.0.0.1:1234/*"）に合うタブの ID（いちばん新しいもの）。 */
 export const tabIdOf = (sw, urlPattern) =>
   sw.evaluate(async (pattern) => (await chrome.tabs.query({ url: pattern })).pop()?.id, urlPattern);
+
+/**
+ * URL がちょうど一致する、または、その URL で始まるタブの ID（いちばん新しいもの）。任意のページの URL
+ * （クエリ・フラグメントつき）は、chrome.tabs.query のパターンにできないので、全部のタブから探す（計測が使う）。
+ */
+export const tabIdOfUrl = (sw, url) =>
+  sw.evaluate(async (u) => (await chrome.tabs.query({})).filter((t) => t.url === u || t.url?.startsWith(u)).pop()?.id, url);
 
 /** 拡張機能のページ（ポップアップなど）から、サービスワーカーへメッセージを送る。 */
 export const sendMessage = (page, message) => page.evaluate((m) => chrome.runtime.sendMessage(m), message);

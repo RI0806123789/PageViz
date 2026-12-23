@@ -12,12 +12,43 @@ import { build } from "vite";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
+// 読み込んだモジュール（の Promise）を、パスごとに覚える（#124）。同じコマンドの中で、同じファイルを何度読んでも、
+// Vite のビルドは 1 回だけ（以前は、呼ぶたびに一時フォルダを作って、束ね直していた）。
+// 束ねるので、別々に読み込んだモジュールどうしは、依存先（constants.ts など）を共有しない。値だけを使うこと。
+const cache = new Map();
+
 /**
  * @param {string} relativePath リポジトリの直下からの、TypeScript ファイルのパス（例: "src/shared/constants.ts"）
  * @returns {Promise<Record<string, any>>} そのモジュールの export
  */
 export async function loadTsModule(relativePath) {
+  const [loaded] = await loadTsModules([relativePath]);
+  return loaded;
+}
+
+/**
+ * 複数の TypeScript ファイルを、1 回の Vite のビルドで読み込む（まだ読み込んでいないものだけを束ねる）。
+ * @param {string[]} relativePaths リポジトリの直下からのパス
+ * @returns {Promise<Record<string, any>[]>} それぞれのモジュールの export（relativePaths と同じ順）
+ */
+export async function loadTsModules(relativePaths) {
+  const keys = relativePaths.map((p) => path.normalize(p));
+  const missing = [...new Set(keys.filter((key) => !cache.has(key)))];
+  if (missing.length > 0) {
+    const built = buildModules(missing);
+    missing.forEach((key, index) => {
+      const loaded = built.then((modules) => modules[index]);
+      cache.set(key, loaded);
+      // 失敗したものは覚えない（次に呼んだとき、やり直す）
+      loaded.catch(() => cache.delete(key));
+    });
+  }
+  return Promise.all(keys.map((key) => cache.get(key)));
+}
+
+async function buildModules(relativePaths) {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-ts-"));
+  const entry = Object.fromEntries(relativePaths.map((p, index) => [`module${index}`, path.join(root, p)]));
   try {
     await build({
       root,
@@ -28,10 +59,12 @@ export async function loadTsModule(relativePath) {
         outDir,
         emptyOutDir: true,
         minify: false,
-        lib: { entry: path.join(root, relativePath), formats: ["es"], fileName: () => "module.mjs" },
+        lib: { entry, formats: ["es"], fileName: (_format, name) => `${name}.mjs` },
       },
     });
-    return await import(pathToFileURL(path.join(outDir, "module.mjs")).href);
+    return await Promise.all(
+      relativePaths.map((_p, index) => import(pathToFileURL(path.join(outDir, `module${index}.mjs`)).href)),
+    );
   } finally {
     // 読み込みは終わっている（ES モジュールは、メモリに残る）ので、ファイルは消してよい。
     fs.rmSync(outDir, { recursive: true, force: true });
