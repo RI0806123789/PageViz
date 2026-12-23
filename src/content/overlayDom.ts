@@ -224,7 +224,7 @@ export interface PreviousOverflow {
 
 // <html style="overflow-x: hidden"> のように片軸だけ指定されていると、省略形（overflow）の値は空になる（CSSOM の仕様）。
 // 省略形の値だけを覚えて戻すと、片軸の指定が消えるので、軸ごとに覚える。
-export function readDocumentOverflow(docStyle: CSSStyleDeclaration): PreviousOverflow {
+function readDocumentOverflow(docStyle: CSSStyleDeclaration): PreviousOverflow {
   return {
     x: { value: docStyle.getPropertyValue("overflow-x"), priority: docStyle.getPropertyPriority("overflow-x") },
     y: { value: docStyle.getPropertyValue("overflow-y"), priority: docStyle.getPropertyPriority("overflow-y") },

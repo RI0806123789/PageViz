@@ -18,6 +18,7 @@ const SOURCES = import.meta.glob(
     "../content/hostGuard.ts",
     "../content/viewerChannel.ts",
     "../shell/*.ts", // 殻（shell.html の中のスクリプト）
+    "../viewer/drawCursors.ts", // 図表の描画で重ねるカーソル（PageViz 自身の表示。#123）
     "../../public/shell.html",
     "../../assets/icon.svg",
     "!**/*.test.*",
@@ -41,6 +42,7 @@ const REQUIRED_FILES = [
   "../shell/index.ts",
   "../../public/shell.html",
   "../../assets/icon.svg",
+  "../viewer/drawCursors.ts",
 ];
 // ページ上のオーバーレイの定義（CSS・動き）をもつファイル
 const OVERLAY_FILES = FILES.filter((file) => /\/overlay[^/]*\.ts$/.test(file));
@@ -239,5 +241,24 @@ describe("動きの緩急", () => {
     // CSS の transition は overlayDom.ts、アニメーションの timing は overlay.ts
     expect(SOURCES["../content/overlay.ts"]).toContain("EASE_CURVE");
     expect(SOURCES["../content/overlayDom.ts"]).toContain("EASE_CURVE");
+  });
+});
+
+// 拡張機能のアイコン（assets/icon.svg）と、画面のマーク（Logo.tsx）は、同じ図形にしてある（#123）。
+// 中の 5 本の棒（文章の行 2 本 + 棒グラフ 3 本）の、位置・大きさ・角の丸みが、食い違っていないかを確かめる。
+describe("アイコンと Logo の図形", () => {
+  // 外枠（幅 23 以上）を除く <rect> の、数値の属性
+  const barsOf = (source: string): string[] =>
+    [...source.matchAll(/<rect\b([^>]*)\/?>/g)]
+      .map(([, attrs]) =>
+        Object.fromEntries([...attrs!.matchAll(/\b(x|y|width|height|rx)="([\d.]+)"/g)].map(([, key, value]) => [key, Number(value)])),
+      )
+      .filter((rect) => (rect.width ?? 0) < 23)
+      .map(({ x, y, width, height, rx }) => `${x},${y},${width},${height},${rx}`);
+
+  it("5 本の棒が、一致する", () => {
+    const icon = barsOf(SOURCES["../../assets/icon.svg"]!);
+    expect(icon).toHaveLength(5);
+    expect(barsOf(SOURCES["./Logo.tsx"]!)).toEqual(icon);
   });
 });

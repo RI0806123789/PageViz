@@ -200,11 +200,6 @@ export function stripLinkTags(html: string): string {
   return held === "<" ? output + held : output;
 }
 
-/** 要素の名前（接頭辞つきを含む）の、接頭辞を除いた名前が link か（大文字・小文字を区別しない）。 */
-export function isLinkName(name: string): boolean {
-  return equalsAsciiIgnoreCase(name, localNameStart(name, 0, name.length), name.length, "link");
-}
-
 /** 要素の名前（接頭辞つきを含む）の、接頭辞を除いた名前が、塞ぐ要素（link とフレームを作る要素。#84）か。 */
 export function isBlockedTagName(name: string): boolean {
   return isBlockedLocalName(name, localNameStart(name, 0, name.length), name.length);

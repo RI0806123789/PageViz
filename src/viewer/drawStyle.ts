@@ -1,5 +1,5 @@
 // 図表の描画アニメーションの見た目（CSS）と、要素への印の付け外し。
-// 動きの定義（CSS）はこちらで固定し、モデルには書かせない。時間は drawPlan.ts の STEP_DURATIONS_MS、
+// 動きの定義（CSS）はこちらで固定し、モデルには書かせない。時間は drawPlan.ts の STEP_DURATIONS_MS（draw.ts が --pv-ms で設定）、
 // 緩急は shared/constants.ts の EASE_CURVE が唯一の定義。
 //
 // 隠すのは、viewer のスクリプトが動いた後に、クラス（html.pv-armed と各要素の .pv-*）を付けて行う。
@@ -18,7 +18,7 @@ export const KIND_CLASS: Record<StepKind, string> = {
   frame: "pv-frame",
 };
 /** 描画中の印（pv-on）と、出方の印。描画の後に、すべて外す。 */
-export const ALL_CLASSES = ["pv-on", ...Object.values(KIND_CLASS)];
+const ALL_CLASSES = ["pv-on", ...Object.values(KIND_CLASS)];
 
 // カーソルが追う動きは、アニメーションの経過割合と位置を一致させる。
 const animation = (kind: StepKind, easing = "linear"): string =>
