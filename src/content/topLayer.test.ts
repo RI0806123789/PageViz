@@ -4,74 +4,74 @@ import { type Mock, afterEach, beforeEach, describe, expect, it, vi } from "vite
 import { MAX_PROMOTIONS_PER_WINDOW, PROMOTION_WINDOW_MS } from "./promotion";
 import { COVERED_RETRY_MS, enterTopLayer, keepOnTopLayer, preparePopover, supportsPopover } from "./topLayer";
 
-type FakePopoverHost = HTMLElement & {
+type FakePopoverLayer = HTMLElement & {
   showPopover: Mock<() => void>;
   hidePopover: Mock<() => void>;
-  /** ホストが Top Layer に載っているか（:popover-open の模擬） */
+  /** 層が Top Layer に載っているか（:popover-open の模擬） */
   open: boolean;
 };
 
-/** popover に対応したホストの模擬。showPopover・hidePopover が open を切り替える。 */
-function makePopoverHost(): FakePopoverHost {
-  const host = document.createElement("div") as unknown as FakePopoverHost;
-  host.open = false;
-  host.showPopover = vi.fn(() => {
-    host.open = true;
+/** popover に対応した層の模擬。showPopover・hidePopover が open を切り替える。 */
+function makePopoverLayer(): FakePopoverLayer {
+  const layer = document.createElement("div") as unknown as FakePopoverLayer;
+  layer.open = false;
+  layer.showPopover = vi.fn(() => {
+    layer.open = true;
   });
-  host.hidePopover = vi.fn(() => {
-    host.open = false;
+  layer.hidePopover = vi.fn(() => {
+    layer.open = false;
   });
-  Object.defineProperty(host, "popover", { value: "manual", writable: true, configurable: true });
-  const matches = host.matches.bind(host);
-  host.matches = ((selector: string): boolean =>
-    selector === ":popover-open" ? host.open : matches(selector)) as HTMLElement["matches"];
-  document.body.append(host);
-  return host;
+  Object.defineProperty(layer, "popover", { value: "manual", writable: true, configurable: true });
+  const matches = layer.matches.bind(layer);
+  layer.matches = ((selector: string): boolean =>
+    selector === ":popover-open" ? layer.open : matches(selector)) as HTMLElement["matches"];
+  document.body.append(layer);
+  return layer;
 }
 
 describe("supportsPopover・preparePopover・enterTopLayer", () => {
   it("popover に対応していない要素（jsdom の既定）では、何もしない", () => {
-    const host = document.createElement("div");
-    expect(supportsPopover(host)).toBe(false);
-    preparePopover(host);
-    expect(host.hasAttribute("popover")).toBe(false);
-    expect(enterTopLayer(host)).toBe(false);
+    const layer = document.createElement("div");
+    expect(supportsPopover(layer)).toBe(false);
+    preparePopover(layer);
+    expect(layer.hasAttribute("popover")).toBe(false);
+    expect(enterTopLayer(layer)).toBe(false);
   });
 
   it("対応していれば、popover を manual にして、Top Layer に載せる", () => {
-    const host = makePopoverHost();
-    Object.defineProperty(host, "popover", { value: "", writable: true, configurable: true });
-    expect(supportsPopover(host)).toBe(true);
-    preparePopover(host);
-    expect(host.popover).toBe("manual");
-    expect(enterTopLayer(host)).toBe(true);
-    expect(host.showPopover).toHaveBeenCalledTimes(1);
-    host.remove();
+    const layer = makePopoverLayer();
+    Object.defineProperty(layer, "popover", { value: "", writable: true, configurable: true });
+    expect(supportsPopover(layer)).toBe(true);
+    preparePopover(layer);
+    expect(layer.popover).toBe("manual");
+    expect(enterTopLayer(layer)).toBe(true);
+    expect(layer.showPopover).toHaveBeenCalledTimes(1);
+    layer.remove();
   });
 
   it("載せるときに例外になっても（文書から外れている等）、false を返す", () => {
-    const host = makePopoverHost();
-    host.showPopover.mockImplementation(() => {
+    const layer = makePopoverLayer();
+    layer.showPopover.mockImplementation(() => {
       throw new DOMException("not connected", "InvalidStateError");
     });
-    expect(enterTopLayer(host)).toBe(false);
-    host.remove();
+    expect(enterTopLayer(layer)).toBe(false);
+    layer.remove();
   });
 });
 
 describe("keepOnTopLayer", () => {
-  let host: FakePopoverHost;
+  let layer: FakePopoverLayer;
   let sentinel: HTMLElement;
   let controller: AbortController;
   let active: boolean;
 
   const start = (): ReturnType<typeof keepOnTopLayer> =>
-    keepOnTopLayer({ host, sentinel, signal: controller.signal, isActive: () => active });
+    keepOnTopLayer({ layer, sentinel, signal: controller.signal, isActive: () => active });
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
-    host = makePopoverHost();
-    host.open = true;
+    layer = makePopoverLayer();
+    layer.open = true;
     sentinel = document.createElement("div");
     controller = new AbortController();
     active = true;
@@ -79,7 +79,7 @@ describe("keepOnTopLayer", () => {
 
   afterEach(() => {
     controller.abort();
-    host.remove();
+    layer.remove();
     vi.useRealTimers();
     vi.unstubAllGlobals();
     document.querySelectorAll("dialog, [popover]").forEach((el) => el.remove());
@@ -96,11 +96,11 @@ describe("keepOnTopLayer", () => {
   it("ページの popover の toggle で、hide → show の順に載せ直す（同じ処理の中）", () => {
     start();
     pageOpensPopover();
-    expect(host.showPopover).not.toHaveBeenCalled(); // タイマーで、処理を分ける
+    expect(layer.showPopover).not.toHaveBeenCalled(); // タイマーで、処理を分ける
     vi.advanceTimersByTime(0);
-    expect(host.hidePopover).toHaveBeenCalledTimes(1);
-    expect(host.showPopover).toHaveBeenCalledTimes(1);
-    expect(host.hidePopover.mock.invocationCallOrder[0]).toBeLessThan(host.showPopover.mock.invocationCallOrder[0]!);
+    expect(layer.hidePopover).toHaveBeenCalledTimes(1);
+    expect(layer.showPopover).toHaveBeenCalledTimes(1);
+    expect(layer.hidePopover.mock.invocationCallOrder[0]).toBeLessThan(layer.showPopover.mock.invocationCallOrder[0]!);
   });
 
   it("ページの popover のフォームが matches を覆い隠しても、toggle で載せ直す（#92）", () => {
@@ -113,7 +113,7 @@ describe("keepOnTopLayer", () => {
     document.body.append(form);
     form.dispatchEvent(new Event("toggle", { bubbles: false }));
     vi.advanceTimersByTime(0);
-    expect(host.showPopover).toHaveBeenCalledTimes(1);
+    expect(layer.showPopover).toHaveBeenCalledTimes(1);
   });
 
   it("<dialog> の open 属性・fullscreenchange でも、載せ直す", async () => {
@@ -122,46 +122,20 @@ describe("keepOnTopLayer", () => {
     document.body.append(dialog);
     dialog.setAttribute("open", "");
     await vi.advanceTimersByTimeAsync(0); // MutationObserver の通知（マイクロタスク）を流す
-    expect(host.showPopover).toHaveBeenCalledTimes(1);
+    expect(layer.showPopover).toHaveBeenCalledTimes(1);
 
     document.dispatchEvent(new Event("fullscreenchange"));
     vi.advanceTimersByTime(0);
-    expect(host.showPopover).toHaveBeenCalledTimes(2);
+    expect(layer.showPopover).toHaveBeenCalledTimes(2);
   });
 
-  it("ホスト自身の toggle では、載せ直さない（自分の hide → show で、繰り返さない）", () => {
+  it("層が閉じているときは、hide を呼ばずに、show で載せる", () => {
     start();
-    host.dispatchEvent(new Event("toggle", { bubbles: true }));
-    vi.advanceTimersByTime(0);
-    // ホストが開いたまま（:popover-open）の toggle は、無視する
-    expect(host.showPopover).not.toHaveBeenCalled();
-  });
-
-  it("ホストが、ページに閉じられた（hidePopover）ときは、載せ直す", () => {
-    start();
-    host.open = false;
-    host.dispatchEvent(new Event("toggle"));
-    vi.advanceTimersByTime(0);
-    expect(host.showPopover).toHaveBeenCalledTimes(1);
-  });
-
-  it("hide が失敗しても（すでにページが閉じた）、show へ進む（#46）", () => {
-    start();
-    host.hidePopover.mockImplementation(() => {
-      throw new DOMException("not open", "InvalidStateError");
-    });
+    layer.open = false;
     pageOpensPopover();
     vi.advanceTimersByTime(0);
-    expect(host.showPopover).toHaveBeenCalledTimes(1);
-  });
-
-  it("ページが popover 属性を外していても、付け直して載せる", () => {
-    start();
-    Object.defineProperty(host, "popover", { value: "", writable: true, configurable: true });
-    pageOpensPopover();
-    vi.advanceTimersByTime(0);
-    expect(host.popover).toBe("manual");
-    expect(host.showPopover).toHaveBeenCalledTimes(1);
+    expect(layer.hidePopover).not.toHaveBeenCalled();
+    expect(layer.showPopover).toHaveBeenCalledTimes(1);
   });
 
   it("載せ直しは、窓の中の上限（時間あたり）まで。超えた分は、捨てずに、窓が空くまで遅らせる", () => {
@@ -170,21 +144,21 @@ describe("keepOnTopLayer", () => {
       pageOpensPopover();
       vi.advanceTimersByTime(0);
     }
-    expect(host.showPopover).toHaveBeenCalledTimes(MAX_PROMOTIONS_PER_WINDOW);
+    expect(layer.showPopover).toHaveBeenCalledTimes(MAX_PROMOTIONS_PER_WINDOW);
 
     pageOpensPopover(); // 6 回目: 上限を超えた
     vi.advanceTimersByTime(0);
-    expect(host.showPopover).toHaveBeenCalledTimes(MAX_PROMOTIONS_PER_WINDOW);
+    expect(layer.showPopover).toHaveBeenCalledTimes(MAX_PROMOTIONS_PER_WINDOW);
 
     vi.advanceTimersByTime(PROMOTION_WINDOW_MS); // 窓が空いたら、載せ直す
-    expect(host.showPopover).toHaveBeenCalledTimes(MAX_PROMOTIONS_PER_WINDOW + 1);
+    expect(layer.showPopover).toHaveBeenCalledTimes(MAX_PROMOTIONS_PER_WINDOW + 1);
   });
 
   it("promoteNow は、すぐ（タイマーで）載せ直す", () => {
     const handle = start();
     handle.promoteNow();
     vi.advanceTimersByTime(0);
-    expect(host.showPopover).toHaveBeenCalledTimes(1);
+    expect(layer.showPopover).toHaveBeenCalledTimes(1);
   });
 
   it("載せ直してよい状態でなければ（引き戻し中・置き換え済み）、何もしない", () => {
@@ -192,7 +166,7 @@ describe("keepOnTopLayer", () => {
     active = false;
     pageOpensPopover();
     vi.advanceTimersByTime(PROMOTION_WINDOW_MS);
-    expect(host.showPopover).not.toHaveBeenCalled();
+    expect(layer.showPopover).not.toHaveBeenCalled();
   });
 
   it("予約した後に状態が変わった場合も、載せ直さない", () => {
@@ -200,7 +174,7 @@ describe("keepOnTopLayer", () => {
     pageOpensPopover();
     active = false;
     vi.advanceTimersByTime(0);
-    expect(host.showPopover).not.toHaveBeenCalled();
+    expect(layer.showPopover).not.toHaveBeenCalled();
   });
 
   it("見張りが終わった（abort）後は、予約も、新しい要因も、無視する", () => {
@@ -210,7 +184,7 @@ describe("keepOnTopLayer", () => {
     vi.advanceTimersByTime(PROMOTION_WINDOW_MS);
     pageOpensPopover();
     vi.advanceTimersByTime(PROMOTION_WINDOW_MS);
-    expect(host.showPopover).not.toHaveBeenCalled();
+    expect(layer.showPopover).not.toHaveBeenCalled();
   });
 
   describe("覆われたこと（IntersectionObserver v2）", () => {
@@ -245,13 +219,13 @@ describe("keepOnTopLayer", () => {
       start();
       report([{ isVisible: false }]);
       vi.advanceTimersByTime(0);
-      expect(host.showPopover).toHaveBeenCalledTimes(1);
+      expect(layer.showPopover).toHaveBeenCalledTimes(1);
 
       // まだ覆われている。試し直しのタイマーの中で予約した載せ直しは、tick の中の 0ms なので、fake timer では 1ms 後になる。
       vi.advanceTimersByTime(COVERED_RETRY_MS + 1);
-      expect(host.showPopover).toHaveBeenCalledTimes(2);
+      expect(layer.showPopover).toHaveBeenCalledTimes(2);
       vi.advanceTimersByTime(COVERED_RETRY_MS);
-      expect(host.showPopover).toHaveBeenCalledTimes(3);
+      expect(layer.showPopover).toHaveBeenCalledTimes(3);
     });
 
     it("覆いが外れたら、試し直しをやめる", () => {
@@ -259,23 +233,23 @@ describe("keepOnTopLayer", () => {
       report([{ isVisible: false }]);
       vi.advanceTimersByTime(0);
       report([{ isVisible: true }]);
-      const count = host.showPopover.mock.calls.length;
+      const count = layer.showPopover.mock.calls.length;
       vi.advanceTimersByTime(COVERED_RETRY_MS * 4);
-      expect(host.showPopover).toHaveBeenCalledTimes(count);
+      expect(layer.showPopover).toHaveBeenCalledTimes(count);
     });
 
     it("見えている（覆われていない）通知では、載せ直さない", () => {
       start();
       report([{ isVisible: true }]);
       vi.advanceTimersByTime(COVERED_RETRY_MS * 2);
-      expect(host.showPopover).not.toHaveBeenCalled();
+      expect(layer.showPopover).not.toHaveBeenCalled();
     });
 
     it("複数の通知が溜まったときは、最後の 1 件で判断する", () => {
       start();
       report([{ isVisible: false }, { isVisible: true }]);
       vi.advanceTimersByTime(COVERED_RETRY_MS * 2);
-      expect(host.showPopover).not.toHaveBeenCalled();
+      expect(layer.showPopover).not.toHaveBeenCalled();
     });
   });
 });

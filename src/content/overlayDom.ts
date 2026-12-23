@@ -5,8 +5,7 @@ import { ARTIFACT_PALETTE, EASE_CURVE, TRUNCATED_NOTICE_TEXT } from "../shared/c
 import { createElementIn } from "./dom";
 
 export const HOST_ID = "pageviz-root";
-// ホストの inline style。ページの CSS で、隠したり、大きさを 0 にしたりできないよう、すべて !important にする
-// （UA の popover の既定の width: fit-content で、幅・高さが 0 になるので、all: initial も要る）。
+// ホストの inline style。ページの CSS で、隠したり、大きさを 0 にしたりできないよう、すべて !important にする。
 export const HOST_STYLE =
   "all: initial !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; display: block !important; visibility: visible !important; opacity: 1 !important; pointer-events: auto !important;";
 
@@ -20,6 +19,12 @@ const HALF_BRUSH = BRUSH_HEIGHT_PX / 2;
 
 export const SHADOW_STYLE = `
   :host { all: initial; }
+  /* Top Layer に載せる層（topLayer.ts）。ホストではなく、closed の Shadow DOM の中の要素を popover にする（#106）。
+     ホストはページの Light DOM にあるので、ホストを popover にすると、ページが beforetoggle を受け取り、preventDefault で
+     進入を取り消せる。この層の beforetoggle・toggle は、Shadow DOM の外へ伝わらず、ページは hidePopover も呼べない。
+     UA の popover の既定の見た目は、まとめて打ち消す。display: block にするので、閉じていても（載せられなくても）表示する。
+     透明度・変形を持たせないこと（下の .sentinel と同じ理由）。 */
+  .layer { all: initial; display: block; position: fixed; inset: 0; width: 100vw; height: 100vh; }
   /* 結果が届くまでは完全に隠し、元のページをそのまま見せる（白い画面を一瞬かぶせない）。 */
   .frame {
     position: fixed; inset: 0; width: 100vw; height: 100vh; border: 0; background: ${ARTIFACT_PALETTE.light.bg};
@@ -146,6 +151,8 @@ export interface OverlayElements {
   host: HTMLElement;
   /** ホストの closed な Shadow DOM（ページからは見えない。単体テストで中を調べるために返す） */
   shadow: ShadowRoot;
+  /** Shadow DOM の中の、popover にして Top Layer に載せる層。下の要素は、すべてこの中に入る（topLayer.ts） */
+  layer: HTMLElement;
   /** 結果を表示する iframe（殻 shell.html を読み込む） */
   frame: HTMLIFrameElement;
   /** 塗り替えの縁を走る「筆」 */
@@ -211,8 +218,11 @@ export function buildOverlayElements(doc: Document, frameSrc: string): OverlayEl
   const sentinel = createElementIn(doc, "div");
   sentinel.className = "sentinel";
 
-  shadow.append(frame, brush, notice, closeButton, sentinel);
-  return { host, shadow, frame, brush, closeButton, notice, sentinel };
+  const layer = createElementIn(doc, "div");
+  layer.className = "layer";
+  layer.append(frame, brush, notice, closeButton, sentinel);
+  shadow.append(layer);
+  return { host, shadow, layer, frame, brush, closeButton, notice, sentinel };
 }
 
 // ---------- ページのスクロール固定 ----------

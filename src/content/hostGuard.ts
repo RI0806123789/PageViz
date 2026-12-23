@@ -1,19 +1,19 @@
 // ホストの改変への備え（#46）。overlay.ts から分けた（#51）。
 //
 // ホスト（<div id="pageviz-root">）は、ページの Light DOM にあるので、ページのスクリプトから触れる:
-//   host.removeAttribute("popover")・host.style.setProperty("display", "none", "important")・host.inert = true・
+//   host.style.setProperty("display", "none", "important")・host.inert = true・
 //   host.hidden = true・class の追加 … 結果を隠す・操作できなくする（閉じるボタンも押せない）
 //   host.remove()・別の要素への移動                                       … 結果を取り除く
 // どれも、以前は見張っておらず、OVERLAY_CLOSED も送られないので、ポップアップは「図解を表示しています。」のまま、
 // 画面だけを、ページの偽の画面に差し替えられた。
-// 属性の変更は、元に戻し（popover は載せ直す）、文書からの取り外し・移動は、表示を終わりにして、OVERLAY_CLOSED を送る。
+// 属性の変更は、元に戻し（Top Layer にも載せ直す）、文書からの取り外し・移動は、表示を終わりにして、OVERLAY_CLOSED を送る。
 // 取り外された iframe は、読み込み直しになり、結果を失うので、元に戻せない（状態を正直にするほうを選ぶ）。
 //
 // 限界: ページが <html> に inert を付けると、ホストも操作できなくなる（inert は、Top Layer の要素にも、祖先から及ぶ）。
 // 元のページの要素は書き換えない方針なので、これは、戻さない。
 import { addListener, docRoot, isConnectedNode, parentElementOf } from "./dom";
 
-/** ホストの属性を、持つべき値（id・style・popover）に戻す。何かを戻したら true。 */
+/** ホストの属性を、持つべき値（id・style）に戻す。何かを戻したら true。 */
 export function restoreHostAttributes(host: HTMLElement, hostAttributes: ReadonlyMap<string, string>): boolean {
   let changed = false;
   for (const name of host.getAttributeNames()) {
@@ -43,7 +43,7 @@ export interface HostGuardOptions {
   isActive: () => boolean;
   /** 結果を失った（取り外された・別の要素へ移された・iframe が読み込み直された）。表示を終わりにして、伝える。 */
   onLost: () => void;
-  /** 属性を戻した。popover 属性を外されていた場合は閉じているので、呼び出し側が、載せ直す。 */
+  /** 属性を戻した。ホストを隠している間に、ページが自分の要素を重ねた場合に備えて、呼び出し側が、載せ直す。 */
   onAttributesRestored: () => void;
 }
 
@@ -89,4 +89,6 @@ export function guardHost(options: HostGuardOptions): void {
     },
     { once: true },
   );
+  // 上の観測は、後からの変化しか知らせない。見張りを始める前に書き換えられていた分を、ここで戻す（#106）。
+  check();
 }
