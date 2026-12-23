@@ -160,6 +160,30 @@ describe("正常な流れ", () => {
     expect(h.states.get(TAB)).toMatchObject({ status: "done" });
   });
 
+  it("段階の開始時刻も、注入した時計（deps.now）から読む（Date.now を直接読まない。#120）", async () => {
+    let clock = 1_000;
+    const dateNow = vi.spyOn(Date, "now");
+    const h = makeHarness({ now: () => (clock += 100) });
+    await h.coordinator.startJob(TAB);
+    const loading = h.writes.map(({ state }) => state).filter((state) => state.status === "loading");
+    expect(loading.map((state) => [state.startedAt, state.stageStartedAt])).toEqual([
+      [1_100, 1_200],
+      [1_100, 1_300],
+      [1_100, 1_400],
+      [1_100, 1_500],
+    ]);
+    expect(dateNow).not.toHaveBeenCalled();
+    dateNow.mockRestore();
+  });
+
+  it("時計を固定すると、全体の開始と段階の開始が、どの段階でも、その時刻になる", async () => {
+    const h = makeHarness({ now: () => 1_000 });
+    await h.coordinator.startJob(TAB);
+    for (const { state } of h.writes) {
+      if (state.status === "loading") expect([state.startedAt, state.stageStartedAt]).toEqual([1_000, 1_000]);
+    }
+  });
+
   it("モデル・API キー・本文・中止の信号を、生成に渡す", async () => {
     const h = makeHarness();
     await h.coordinator.startJob(TAB);

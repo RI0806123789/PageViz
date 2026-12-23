@@ -2,14 +2,17 @@
 // 同意・API キーの確認 → 本文抽出 → Gemini → 上書き表示、の順に進める。
 // どの段階で失敗しても、元のページ表示は残す（失敗したら、重ねた表示を取り除いて元に戻す）。
 //
-// 状態の書き込みは、タブごとの世代番号（revisions）と直列キュー（stateChains）で守る。
+// 責務は 3 つのモジュールに分けてある（#120）:
+//   - tabStateStore.ts: タブごとの実行中の処理・世代番号・直列キュー（状態の書き込みを、世代で守る）
+//   - tabLifecycle.ts: タブの遷移・読み込み・閉鎖と、表示中のページの URL
+//   - このファイル: 処理の流れ（開始・前提の確認・段階・中止・解除）の組み立て
 // 「待機」に戻す経路（cancelJob・restoreJob・handleOverlayClosed・タブの遷移/クローズ）は interruptJob と
 // resetIfCurrent を使い、処理自身の書き込みは writeStateIfCurrent を使う（後から始まった新しい処理の状態を上書きしない）。
 //
-// このファイルは chrome.* にも、モジュールの外の状態にも触れない（#51）。保存・タブ・通信・生成は deps で受け取り、
+// どのモジュールも chrome.* にも、モジュールの外の状態にも触れない（#51）。保存・タブ・通信・生成は deps で受け取り、
 // 実行中の処理などの状態は、createJobCoordinator の中（クロージャ）に持つ。そのため、テストでは、独立した
 // インスタンスを、偽の deps で作って、境界条件（競合・中止・タブの閉鎖・サービスワーカーの再起動後）を確かめられる
-// （jobCoordinator.test.ts）。実際の chrome.* との結線は jobs.ts。
+// （jobCoordinator.test.ts）。実際の chrome.* との結線は jobs.ts。時刻も deps.now だけから読む（#120）。
 import { MIN_PAGE_CHARS } from "../shared/constants";
 import {
   type ContentRequest,
@@ -26,9 +29,8 @@ import { JobCancelledError } from "./cancel";
 import type { ArtifactResult, GenerateOptions } from "./gemini";
 import { JobError, UNSUPPORTED_PAGE_MESSAGE, errorState, toErrorState } from "./jobError";
 import { createRenderSession } from "./renderSession";
-
-/** 閉じたタブとして覚えておく数の上限（古いものから忘れる）。 */
-const MAX_REMOVED_TABS = 1000;
+import { createTabLifecycle, stripHash } from "./tabLifecycle";
+import { type RunningJob, createTabStateStore } from "./tabStateStore";
 
 /** 処理が外の世界に頼るもの。実際の実装は jobs.ts（chrome.* を使う）、テストでは偽物。 */
 export interface JobDeps {
@@ -69,36 +71,10 @@ export interface JobCoordinator {
   readonly handleTabUpdated: (tabId: number, changeInfo: { status?: string; url?: string }) => Promise<void>;
 }
 
-// 重ねた表示をどう出したか。失敗・中止のとき、取り除く必要があるかの判断に使う。
-//  - none: まだ出していない
-//  - stream: 逐次の表示（RENDER_START を送り始めた）
-//  - bulk: 一括の表示（RENDER を送り始めた）
-type RenderMode = "none" | "stream" | "bulk";
-
-// 実行中の処理（タブごと）。「中止」で、Gemini への通信の打ち切りと、各段階の境目での停止に使う。
-// サービスワーカーが再起動すると失われるが、そのときは処理自体も止まっているので問題ない。
-interface RunningJob {
-  cancelled: boolean;
-  controller: AbortController;
-  revision: number;
-  streamId: string;
-  render: RenderMode;
-  enteredStage: boolean;
-  // content.js を注入し終えた（読み込み完了時の生存確認を、注入の前には行わない）
-  injected: boolean;
-  initPromise?: Promise<JobState>;
-}
-
 type Prerequisites =
   | { ok: true; apiKey: string }
   // persist: state を状態として保存するか。false なら、前回の状態を消して（待機に戻して）、応答でだけ返す。
   | { ok: false; state: JobState; persist: boolean };
-
-// 遷移判定専用。クエリの違いも別ページとして扱うため、sanitizeUrlForPrompt は使わない。
-function stripHash(url: string): string {
-  const index = url.indexOf("#");
-  return index >= 0 ? url.slice(0, index) : url;
-}
 
 /** 重ねた表示がページに出ているかもしれない状態か（生成・表示の段階の「処理中」）。 */
 function mayHaveOverlay(state: JobState): boolean {
@@ -106,19 +82,19 @@ function mayHaveOverlay(state: JobState): boolean {
 }
 
 export function createJobCoordinator(deps: JobDeps): JobCoordinator {
-  const runningJobs = new Map<number, RunningJob>();
-  // タブごとに最後に開始された処理（古い処理が catch で後続処理のオーバーレイを誤って RESTORE しないため）
-  const latestJobs = new Map<number, RunningJob>();
-  // タブごとの状態世代番号（古い処理・遅れた通知が、後から始まった処理の状態を上書きしないため）
-  const revisions = new Map<number, number>();
-  // 閉じられたタブの ID（閉じた後に遅れて完了した処理が storage.session に孤立キーを再生成しないため）
-  const removedTabs = new Set<number>();
-  // このサービスワーカー内で直前に打ち切られたタブ（cancelJob の削除完了前に再実行されたとき、残り状態への RESTORE を重ねないため）
-  const abortedTabs = new Set<number>();
-  // SPA 遷移で同一ページ内ハッシュ変化・リロード・別 URL 遷移を見分けるための直近の生 URL
-  const tabUrls = new Map<number, string>();
-  // タブごとの storage.session 読み書きを直列化するキュー
-  const stateChains = new Map<number, Promise<void>>();
+  const store = createTabStateStore(deps.setJobState);
+  const lifecycle = createTabLifecycle(store, deps);
+  const { enqueue, interruptJob, resetIfCurrent, abortRunningJob } = store;
+
+  /**
+   * 止まった旧サービスワーカーが残した、書きかけの表示を取り除く（RESTORE の immediate）。
+   * revision を渡すと、その世代のまま（別の解除・新しい処理が起きていない）で、タブも閉じていないときだけ送る。
+   * cancelJob・getState・runJob の、孤立した表示の片付けを、ここにまとめた（#120）。
+   */
+  async function clearOrphanOverlay(tabId: number, revision?: { expected: number | undefined }): Promise<void> {
+    if (revision && !store.isUnchanged(tabId, revision.expected)) return;
+    await deps.sendToTab(tabId, { type: "RESTORE", immediate: true }).catch(() => undefined);
+  }
 
   // ---------- コンテンツスクリプトとのやりとり ----------
 
@@ -166,92 +142,20 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
     return { closed: "closed" in response && response.closed === true };
   }
 
-  // ---------- 世代番号・直列キュー ----------
-
-  function nextRevision(tabId: number): number {
-    const next = (revisions.get(tabId) ?? 0) + 1;
-    revisions.set(tabId, next);
-    return next;
-  }
-
-  function rememberRemovedTab(tabId: number): void {
-    if (removedTabs.size >= MAX_REMOVED_TABS) {
-      const oldest = removedTabs.values().next().value;
-      if (oldest !== undefined) removedTabs.delete(oldest);
-    }
-    removedTabs.add(tabId);
-    latestJobs.delete(tabId);
-    abortedTabs.delete(tabId);
-    tabUrls.delete(tabId);
-    revisions.delete(tabId);
-  }
-
-  function enqueueStateOp<T>(tabId: number, fn: () => Promise<T>): Promise<T> {
-    const prev = stateChains.get(tabId) ?? Promise.resolve();
-    const next = prev.then(fn, fn);
-    const tracked = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    stateChains.set(tabId, tracked);
-    void tracked.finally(() => {
-      if (stateChains.get(tabId) === tracked) stateChains.delete(tabId);
-    });
-    return next;
-  }
-
-  // ---------- 状態の書き込み（世代で守る） ----------
-
-  /** この処理が、まだ現行か（中止・タブ閉鎖・新しい処理への置き換えが起きていない）。 */
-  function isCurrentJob(tabId: number, job: RunningJob): boolean {
-    return (
-      !job.cancelled &&
-      !removedTabs.has(tabId) &&
-      runningJobs.get(tabId) === job &&
-      revisions.get(tabId) === job.revision
-    );
-  }
-
-  /** 処理自身の状態の書き込み。書く直前に、まだ現行のときだけ書く（古い処理が、新しい処理の状態を上書きしない）。 */
-  function writeStateIfCurrent(tabId: number, job: RunningJob, state: JobState): Promise<void> {
-    return enqueueStateOp(tabId, async () => {
-      if (!isCurrentJob(tabId, job)) return;
-      await deps.setJobState(tabId, state);
-    });
-  }
-
-  /**
-   * 実行中の処理を打ち切り、世代番号を進める（状態は書かない）。戻り値の世代番号を resetIfCurrent に渡す。
-   * 同期的に行うので、呼んだ直後に、cancelled = true と abort() が効いている。
-   */
-  function interruptJob(tabId: number): number {
-    const revision = nextRevision(tabId);
-    abortRunningJob(tabId);
-    return revision;
-  }
-
-  /** 世代番号が、interruptJob で得たまま（後から別の処理が始まっていない）のときだけ、状態を「待機」に戻す。 */
-  function resetIfCurrent(tabId: number, revision: number): Promise<void> {
-    return enqueueStateOp(tabId, async () => {
-      if (removedTabs.has(tabId) || revisions.get(tabId) !== revision) return;
-      await deps.setJobState(tabId, idleState());
-    });
-  }
-
   // ---------- 開始・中止・解除 ----------
 
   async function startJob(tabId: number): Promise<JobState> {
     // 処理中なら二重に始めない（中止済みのものは数えない）。
     // 1 つ目がまだ序盤の前提確認中（loading を書く前）なら、最初の状態が確定するのを待って返す。
-    const running = runningJobs.get(tabId);
+    const running = store.running(tabId);
     if (running && !running.cancelled) {
       if (running.initPromise) return running.initPromise;
-      return enqueueStateOp(tabId, () => deps.getJobState(tabId));
+      return enqueue(tabId, () => deps.getJobState(tabId));
     }
 
-    removedTabs.delete(tabId);
-    const wasAborted = abortedTabs.delete(tabId);
-    const revision = nextRevision(tabId);
+    store.reopen(tabId);
+    const wasAborted = store.takeAborted(tabId);
+    const revision = store.nextRevision(tabId);
 
     let resolveInit!: (state: JobState) => void;
     const initPromise = new Promise<JobState>((resolve) => {
@@ -269,8 +173,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       injected: false,
       initPromise,
     };
-    runningJobs.set(tabId, job);
-    latestJobs.set(tabId, job);
+    store.register(tabId, job);
     try {
       return await runJob(tabId, job, wasAborted, (initialState) => {
         if (job.initPromise) {
@@ -284,21 +187,8 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
         resolveInit(idleState());
       }
       // 中止の後に始まった別の処理を消さないよう、自分のときだけ消す。
-      if (runningJobs.get(tabId) === job) runningJobs.delete(tabId);
+      store.unregister(tabId, job);
     }
-  }
-
-  /**
-   * 実行中の処理があれば、通信を打ち切り、次の段階に進まないようにする（状態は書かない）。
-   * 「中止」のほか、タブが閉じられた・ページが移動したときにも使う
-   * （古い処理が、新しいページでの処理の開始を妨げたり、結果を書き込んだりしないように）。
-   */
-  function abortRunningJob(tabId: number): void {
-    const job = runningJobs.get(tabId);
-    if (!job) return;
-    job.cancelled = true;
-    abortedTabs.add(tabId);
-    job.controller.abort();
   }
 
   /**
@@ -308,22 +198,22 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
   async function cancelJob(tabId: number): Promise<JobState> {
     // このサービスワーカーが実行中の処理を持たないのに、状態が「処理中」なら、止まった旧サービスワーカーの孤立状態。
     // 逐次の表示の途中で止まっていると、書きかけの表示がページに残っているので、取り除く。
-    const hadRunning = runningJobs.has(tabId);
+    const hadRunning = store.running(tabId) !== undefined;
     const rev = interruptJob(tabId);
     let orphanOverlay = false;
     let result: JobState = idleState();
-    await enqueueStateOp(tabId, async () => {
-      if (removedTabs.has(tabId)) return;
+    await enqueue(tabId, async () => {
+      if (store.isRemoved(tabId)) return;
       // 直後に新しい startJob が始まり、すでに段階を進めて状態を書いていたら上書きしない
       // （まだ段階に入っていない新しい処理の「待機」への巻き戻しは、前の処理の残り状態を消すために行う）。
-      const active = runningJobs.get(tabId);
-      if (revisions.get(tabId) !== rev && (!active || active.enteredStage)) return;
+      const active = store.running(tabId);
+      if (store.revision(tabId) !== rev && (!active || active.enteredStage)) return;
       if (!hadRunning) {
         const stored = await deps.getJobState(tabId);
         // 処理が done まで終わった後に「中止」が届いた（ポップアップの表示が、まだ「生成中」だった）。
         // 中止するものはないので、状態も表示もそのまま残し、done を返す（ポップアップは「元の表示に戻す」を出す）。
         // 以前は、待機だけを書き、図解がページに残ったまま「元のページは変更されていません」と出ていた（#91）。
-        // 実行中の処理が done を書いた直後（runningJobs から消える前）なら、その処理が中止に気づいて表示を取り除くので、ここには来ない。
+        // 実行中の処理が done を書いた直後（実行中の処理の記録から消える前）なら、その処理が中止に気づいて表示を取り除くので、ここには来ない。
         if (stored.status === "done") {
           result = stored;
           return;
@@ -332,9 +222,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       }
       await deps.setJobState(tabId, idleState());
     });
-    if (orphanOverlay && revisions.get(tabId) === rev && !removedTabs.has(tabId)) {
-      await deps.sendToTab(tabId, { type: "RESTORE", immediate: true }).catch(() => undefined);
-    }
+    if (orphanOverlay) await clearOrphanOverlay(tabId, { expected: rev });
     return result;
   }
 
@@ -343,23 +231,21 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
    * 保存された状態が「処理中」なのに、このサービスワーカーが実行中の処理を持たないなら、止まった旧サービスワーカーの
    * 孤立状態（処理は、もう進まない）。そのまま返すと、ポップアップが「生成中」と増え続ける秒数を出し続けるので、
    * 待機に戻して返し、書きかけの表示がページに残っていれば取り除く（cancelJob の孤立状態の片付けと同じ。#90）。
-   * 実行中の処理は、startJob が非同期の処理の前に runningJobs へ登録するので、メモリ上の情報で正確に分かる（時間の目安は使わない）。
+   * 実行中の処理は、startJob が非同期の処理の前に、実行中の処理として登録するので、メモリ上の情報で正確に分かる（時間の目安は使わない）。
    */
   async function getState(tabId: number): Promise<JobState> {
-    const rev = revisions.get(tabId);
+    const rev = store.revision(tabId);
     let orphanOverlay = false;
-    const state = await enqueueStateOp(tabId, async (): Promise<JobState> => {
+    const state = await enqueue(tabId, async (): Promise<JobState> => {
       const stored = await deps.getJobState(tabId);
-      if (stored.status !== "loading" || runningJobs.has(tabId)) return stored;
+      if (stored.status !== "loading" || store.running(tabId)) return stored;
       // 読んでいる間に、別の解除・新しい処理が起きていたら、それに任せる（状態を書かない）。
-      if (removedTabs.has(tabId) || revisions.get(tabId) !== rev) return stored;
+      if (!store.isUnchanged(tabId, rev)) return stored;
       orphanOverlay = mayHaveOverlay(stored);
       await deps.setJobState(tabId, idleState());
       return idleState();
     });
-    if (orphanOverlay && revisions.get(tabId) === rev && !removedTabs.has(tabId)) {
-      await deps.sendToTab(tabId, { type: "RESTORE", immediate: true }).catch(() => undefined);
-    }
+    if (orphanOverlay) await clearOrphanOverlay(tabId, { expected: rev });
     return state;
   }
 
@@ -391,7 +277,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
 
     const tabUrl = await deps.getTabUrl(tabId);
     ensureActive();
-    if (tabUrl) tabUrls.set(tabId, tabUrl);
+    if (tabUrl) lifecycle.rememberUrl(tabId, tabUrl);
     if (!isSupportedUrl(tabUrl)) {
       return {
         ok: false,
@@ -410,11 +296,11 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
   ): Promise<JobState> {
     // 中止・タブ閉鎖・新しい処理への置き換えが起きていたら、次の段階に進まない。
     const ensureActive = (): void => {
-      if (!isCurrentJob(tabId, job)) throw new JobCancelledError();
+      if (!store.isCurrentJob(tabId, job)) throw new JobCancelledError();
     };
     const writeState = async (state: JobState): Promise<void> => {
       ensureActive();
-      await writeStateIfCurrent(tabId, job, state);
+      await store.writeStateIfCurrent(tabId, job, state);
       ensureActive();
     };
 
@@ -431,14 +317,14 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
     let apiKey: string | null = null;
 
     try {
-      const current = await enqueueStateOp(tabId, () => deps.getJobState(tabId));
+      const current = await enqueue(tabId, () => deps.getJobState(tabId));
       ensureActive();
       // startJob が、このサービスワーカーで実行中の処理を弾いているので、ここで状態が「処理中」なら、
       // サービスワーカーが途中で止まって残った孤立状態（生きている処理の状態ではない）。待たずに、新しく始める。
       // 書きかけの表示がページに残っているかもしれないので、取り除く。直前に中止した処理の残り状態（wasAborted）は、
       // 中止した処理自身が片付けるので、何もしない。
       if (!wasAborted && mayHaveOverlay(current)) {
-        await deps.sendToTab(tabId, { type: "RESTORE", immediate: true }).catch(() => undefined);
+        await clearOrphanOverlay(tabId);
         ensureActive();
       }
 
@@ -451,9 +337,10 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       apiKey = prerequisites.apiKey;
 
       // 段階ごとに状態を更新する（ポップアップの円形プログレスバーが、これを購読して進み具合を示す）。
+      // 時刻は deps.now だけから読む（#120。以前は、段階の開始時刻だけが Date.now() だった）。
       const startedAt = deps.now();
       const enter = async (stage: LoadingStage): Promise<JobState> => {
-        const next = loadingState(stage, startedAt);
+        const next = loadingState(stage, startedAt, deps.now());
         job.enteredStage = true;
         await writeState(next);
         return next;
@@ -489,11 +376,11 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       ensureActive();
 
       const done: JobState = { status: "done", streamId: job.streamId };
-      const pageUrl = tabUrls.get(tabId);
+      const pageUrl = lifecycle.urlOf(tabId);
       if (pageUrl !== undefined) {
         // 表示したページの URL を、done より先に保存する（done が見えたとき、必ず URL もある）。
-        await enqueueStateOp(tabId, async () => {
-          if (!isCurrentJob(tabId, job)) return;
+        await enqueue(tabId, async () => {
+          if (!store.isCurrentJob(tabId, job)) return;
           await deps.savePageUrl(tabId, stripHash(pageUrl));
         });
       }
@@ -505,9 +392,9 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       const restore = async (): Promise<void> => {
         stream.abort();
         const shouldSend = (): boolean =>
-          !removedTabs.has(tabId) &&
+          !store.isRemoved(tabId) &&
           job.render !== "none" &&
-          (latestJobs.get(tabId) === job || job.render === "stream");
+          (store.latest(tabId) === job || job.render === "stream");
         // すでに RENDER_START が送信中（viewer の準備待ち）なら、先に RESTORE を送って待機を即座に中断させる。
         if (shouldSend()) {
           await deps.sendToTab(tabId, { type: "RESTORE", streamId: job.streamId }).catch(() => undefined);
@@ -518,7 +405,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
           await deps.sendToTab(tabId, { type: "RESTORE", streamId: job.streamId }).catch(() => undefined);
         }
       };
-      if (error instanceof JobCancelledError || !isCurrentJob(tabId, job)) {
+      if (error instanceof JobCancelledError || !store.isCurrentJob(tabId, job)) {
         // 状態は解除・リセット側が更新しているので、古い処理自身は書かない。
         await restore();
         return idleState();
@@ -526,8 +413,8 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       // 失敗しても、元のページを壊さない。生成の途中から重ねていた表示は、取り除く。
       await restore();
       const state = toErrorState(error, apiKey ? [apiKey] : []);
-      await writeStateIfCurrent(tabId, job, state);
-      if (!isCurrentJob(tabId, job)) return idleState();
+      await store.writeStateIfCurrent(tabId, job, state);
+      if (!store.isCurrentJob(tabId, job)) return idleState();
       onInitialized(state);
       return state;
     }
@@ -543,120 +430,18 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
 
   /** ページ上の「元の表示に戻す」ボタンから通知されたとき。新しい処理の状態は壊さない。 */
   async function handleOverlayClosed(tabId: number, streamId?: string): Promise<void> {
-    const running = runningJobs.get(tabId);
+    const running = store.running(tabId);
     if (running && !running.cancelled) {
       const matchesRunning = streamId !== undefined ? running.streamId === streamId : running.render !== "none";
       if (!matchesRunning) return;
     } else {
       // 完了後も識別子を照合する。保存した done を使うので、サービスワーカーの再起動後も有効。
-      const revision = revisions.get(tabId);
-      const state = await enqueueStateOp(tabId, () => deps.getJobState(tabId));
+      const revision = store.revision(tabId);
+      const state = await enqueue(tabId, () => deps.getJobState(tabId));
       // 読み込み中に別の処理・解除が始まったなら、その状態には触れない。
-      if (revisions.get(tabId) !== revision) return;
+      if (store.revision(tabId) !== revision) return;
       if (state.status === "done" && state.streamId !== undefined && state.streamId !== streamId) return;
     }
-    await resetIfCurrent(tabId, interruptJob(tabId));
-  }
-
-  /** タブが閉じられたとき。実行中の処理を打ち切り、storage.session に孤立データが残らないようにする。 */
-  async function handleTabRemoved(tabId: number): Promise<void> {
-    rememberRemovedTab(tabId);
-    abortRunningJob(tabId);
-    await enqueueStateOp(tabId, async () => {
-      await deps.setJobState(tabId, idleState());
-      await deps.removePageUrl(tabId);
-    });
-  }
-
-  // ---------- タブの遷移・読み込み ----------
-
-  /**
-   * 表示中のページの URL（# 以前）。メモリの tabUrls を優先し、サービスワーカーの再起動で失われていれば、
-   * 状態が done のときに限り、保存しておいた URL を使う。
-   */
-  async function knownPageUrl(tabId: number): Promise<string | undefined> {
-    const inMemory = tabUrls.get(tabId);
-    if (inMemory !== undefined) return inMemory;
-    if (runningJobs.has(tabId)) return undefined;
-    const state = await enqueueStateOp(tabId, () => deps.getJobState(tabId));
-    if (state.status !== "done") return undefined;
-    return enqueueStateOp(tabId, () => deps.loadPageUrl(tabId));
-  }
-
-  /**
-   * タブの URL 変化・読み込みの通知（tabs.onUpdated）。
-   *
-   * Chromium は、同一文書内の移動（#hash・pushState・replaceState）でも status: "loading" を付けて通知する。
-   * さらに、同じ URL への pushState / replaceState は url を含まず、リロードと同じ {status: "loading"} になる
-   * （実際の Chromium で確認）。そのため status では、読み込み直しかどうかを判断できない。
-   *  - url を含み、# 以前が変わった: 別のページへの移動。処理を打ち切り、重ねた表示を取り除いて、待機に戻す。
-   *  - url を含み、# 以前が同じ: 同一ページ内の移動とみなし、維持する。
-   *  - url を含まない loading: 重ねた表示がありうる状態（done・注入後の処理中）は、この時点では判断せず、
-   *    complete のときに、文書が生きているか確かめる。エラーの状態は、従来どおり、ここで待機に戻す。
-   */
-  async function handleTabUpdated(tabId: number, changeInfo: { status?: string; url?: string }): Promise<void> {
-    if (changeInfo.url !== undefined) {
-      const prevRaw = await knownPageUrl(tabId);
-      tabUrls.set(tabId, changeInfo.url);
-
-      // # 以前が同じなら、同一ページ内の移動なので、状態もオーバーレイも維持する。
-      // （# を外す移動などで、実際には読み込み直していた場合は、complete のときの生存確認で拾う。）
-      if (prevRaw !== undefined && stripHash(prevRaw) === stripHash(changeInfo.url)) return;
-
-      // 前回の URL が分からず（サービスワーカーの再起動後など）、状態もないなら、取り除くものはない。
-      if (prevRaw === undefined && !runningJobs.has(tabId)) {
-        const state = await enqueueStateOp(tabId, () => deps.getJobState(tabId));
-        if (state.status === "idle") return;
-      }
-
-      const prevStreamId = latestJobs.get(tabId)?.streamId;
-      const rev = interruptJob(tabId);
-      // SPA 遷移ではドキュメントが破棄されないため、残っている旧ページのオーバーレイも即座に取り除く。
-      await deps
-        .sendToTab(tabId, {
-          type: "RESTORE",
-          ...(prevStreamId !== undefined ? { streamId: prevStreamId } : {}),
-          immediate: true,
-        })
-        .catch(() => undefined);
-      await resetIfCurrent(tabId, rev);
-      return;
-    }
-
-    if (changeInfo.status === "loading") {
-      // エラーの状態には、守る表示がない。読み込み直しかもしれないので、従来どおり待機に戻す。
-      if (runningJobs.has(tabId)) return;
-      const state = await enqueueStateOp(tabId, () => deps.getJobState(tabId));
-      if (state.status === "error") await resetIfCurrent(tabId, interruptJob(tabId));
-      return;
-    }
-    if (changeInfo.status === "complete") await verifyDocumentAlive(tabId);
-  }
-
-  /**
-   * 読み込みの完了（complete）で、注入した content.js が、まだ同じ文書で生きているかを確かめる。
-   * 応答がなければ、文書が読み込み直された（リロード・同じ URL への移動など）ので、処理を打ち切り、待機に戻す
-   * （重ねた表示は、文書と一緒に消えている）。応答があれば、同一文書内の移動なので、何もしない。
-   */
-  async function verifyDocumentAlive(tabId: number): Promise<void> {
-    const running = runningJobs.get(tabId);
-    if (running && !running.cancelled) {
-      // 注入の前なら、確かめるものがない（これから、読み込み後の文書に注入される）。
-      if (!running.injected) return;
-    } else {
-      // content.js を注入したはずの状態だけを確かめる（注入していない状態では、応答がないのが当然で、判断に使えない。
-      // 例: 対象外のページのエラーの後に、そのページの読み込みが終わる）。
-      const state = await enqueueStateOp(tabId, () => deps.getJobState(tabId));
-      const injected = state.status === "done" || (state.status === "loading" && state.stage !== "prepare");
-      if (!injected) return;
-    }
-    const before = revisions.get(tabId);
-    const alive = await deps.sendToTab(tabId, { type: "PING" }).then(
-      () => true,
-      () => false,
-    );
-    // 確かめている間に、新しい処理が始まった・別の解除が行われたなら、それに任せる。
-    if (alive || revisions.get(tabId) !== before) return;
     await resetIfCurrent(tabId, interruptJob(tabId));
   }
 
@@ -667,7 +452,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
     getState,
     restoreJob,
     handleOverlayClosed,
-    handleTabRemoved,
-    handleTabUpdated,
+    handleTabRemoved: lifecycle.handleTabRemoved,
+    handleTabUpdated: lifecycle.handleTabUpdated,
   };
 }
