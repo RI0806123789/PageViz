@@ -1,5 +1,6 @@
 // generateArtifact の逐次（onUnit）の動作。応答を SSE として少しずつ流し、単位の切り出し・失敗・中止を確かめる。
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { oversizedResponse } from "../shared/oversizedResponseForTest";
 import { JobCancelledError } from "./cancel";
 import { type ArtifactResult, generateArtifact } from "./gemini";
 
@@ -376,13 +377,12 @@ describe("generateArtifact（逐次）の受信の上限", () => {
     const body = JSON.stringify(event("あ".repeat(100)));
     const response = new Response(body, { headers: { "content-type": "application/json", "content-length": String(small.responseChars * 4 + 1) } });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
-    const readText = vi.spyOn(response, "text");
     const { onUnit } = collect();
 
     const error = await rejection(generateArtifact({ ...options, onUnit, sizeLimits: small }));
 
     expect(error).toMatchObject({ code: "API_ERROR" });
-    expect(readText).not.toHaveBeenCalled();
+    expect(response.bodyUsed).toBe(false);
   });
 
   it("Content-Length は UTF-8 のバイト数。文字数の上限以下の日本語（1 文字 3 バイト）は、読まずに中断しない", async () => {
@@ -399,8 +399,8 @@ describe("generateArtifact（逐次）の受信の上限", () => {
     expect(result.streamed).toBe(false);
   });
 
-  it("SSE ではない応答が、申告なしに大きければ、読んだあとで、上限を超えたとして中断する", async () => {
-    const response = new Response(JSON.stringify(event("あ".repeat(3_000))), { headers: { "content-type": "application/json" } });
+  it("SSE ではない応答が、申告なしに大きければ、読み切らずに打ち切って中断する（#105）", async () => {
+    const { response, state } = oversizedResponse(500, 1_000, { "content-type": "application/json" });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
     const { onUnit } = collect();
 
@@ -408,6 +408,8 @@ describe("generateArtifact（逐次）の受信の上限", () => {
 
     expect(error).toMatchObject({ code: "API_ERROR" });
     expect(error.message).toMatch(/大きすぎる/);
+    expect(state.cancelled).toBe(true);
+    expect(state.pulls).toBe(5); // 500 字 × 5 回で、上限（2,000 字）を超える。残りは読まない
   });
 
   it("通常の大きさの応答は、既定の上限で、そのまま通る（上限が、ふつうの生成を妨げない）", async () => {

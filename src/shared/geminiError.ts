@@ -156,8 +156,12 @@ export async function describeHttpError(response: Response, options: HttpErrorOp
   return describeApiError(parseApiError(response.status, body), options.secrets);
 }
 
-// 本体を、maxChars 文字まで読む。超えたら、残りを読まずに打ち切り、null を返す。
-async function readTextUpTo(response: Response, maxChars: number): Promise<string | null> {
+/**
+ * 本体を、maxChars 文字まで読む。超えたら、残りを読まずに打ち切り、null を返す。
+ * `response.text()` は全量をメモリに持ってから返すので、大きさの分からない本体には使わない（Content-Length は、
+ * ないことがある。#105）。
+ */
+export async function readTextUpTo(response: Response, maxChars: number): Promise<string | null> {
   if (!response.body) return "";
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -165,10 +169,10 @@ async function readTextUpTo(response: Response, maxChars: number): Promise<strin
   for (;;) {
     const { done, value } = await reader.read();
     text += decoder.decode(value, { stream: !done });
-    if (done) return text;
     if (text.length > maxChars) {
       void reader.cancel().catch(() => undefined);
       return null;
     }
+    if (done) return text;
   }
 }

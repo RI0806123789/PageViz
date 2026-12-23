@@ -6,7 +6,12 @@ import { INVALID_API_KEY_FORMAT_MESSAGE, isValidApiKeyFormat } from "./apiKey";
 import { API_MAX_RESPONSE_CHARS, GEMINI_ENDPOINT } from "./constants";
 import { createFetchGuard } from "./fetchGuard";
 import { isRecord } from "./guards";
-import { GEMINI_MALFORMED_RESPONSE_MESSAGE, GEMINI_NETWORK_ERROR_MESSAGE, describeHttpError } from "./geminiError";
+import {
+  GEMINI_MALFORMED_RESPONSE_MESSAGE,
+  GEMINI_NETWORK_ERROR_MESSAGE,
+  describeHttpError,
+  readTextUpTo,
+} from "./geminiError";
 
 export interface ModelInfo {
   /** generateContent に渡すモデル名（"models/" は付かない） */
@@ -130,7 +135,9 @@ export async function listModels(apiKey: string, options?: ListModelsOptions): P
         throw new ModelListError(message);
       }
 
-      const text = await response.text();
+      // 本体を読む途中の時間切れ・中止は、下の catch で分ける
+      const text = await readTextUpTo(response, API_MAX_RESPONSE_CHARS);
+      if (text === null) throw new ModelListError("モデル一覧の応答が大きすぎるため、中断しました。");
       let parsed: unknown;
       try {
         parsed = JSON.parse(text);
