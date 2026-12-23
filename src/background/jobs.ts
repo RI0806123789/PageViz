@@ -4,15 +4,10 @@
 // エラーの型・状態の作り方は jobError.ts。
 import type { ContentRequest, ContentResponse } from "../shared/messages";
 import { parseContentResponse } from "../shared/messageGuard";
-import { getApiKey, getJobState, getSettings, hasConsent, setJobState } from "../shared/storage";
+import { getApiKey, getJobState, getPageUrl, getSettings, hasConsent, removePageUrl, setJobState, setPageUrl } from "../shared/storage";
 import { generateArtifact } from "./gemini";
 import { type JobDeps, createJobCoordinator } from "./jobCoordinator";
 import { ensureStorageAccess } from "./storageAccess";
-
-// 図解を表示したページの URL（# 以前）。サービスワーカーが止まって、メモリの記録が失われた後でも、
-// 「表示中のページと同じページ内の移動（#hash）か」を見分けるために、storage.session にも置く。
-// 状態が done のときだけ参照するので、古い値が残っていても害はない（次の done で上書きする）。
-const pageUrlKey = (tabId: number): string => `jobUrl:${tabId}`;
 
 async function sendToTab(tabId: number, request: ContentRequest): Promise<ContentResponse> {
   // コンテンツスクリプトの応答は、型の宣言を信用せず、実行時に形を確かめる（src/shared/messageGuard.ts）。
@@ -25,14 +20,10 @@ const chromeDeps: JobDeps = {
   ensureStorageAccess,
   getJobState,
   setJobState,
-  loadPageUrl: async (tabId) => {
-    const key = pageUrlKey(tabId);
-    const stored = await chrome.storage.session.get(key);
-    const value = stored[key];
-    return typeof value === "string" ? value : undefined;
-  },
-  savePageUrl: (tabId, url) => chrome.storage.session.set({ [pageUrlKey(tabId)]: url }),
-  removePageUrl: (tabId) => chrome.storage.session.remove(pageUrlKey(tabId)),
+  // 図解を表示したページの URL（storage.ts。サービスワーカーが止まった後の、ページ内の移動の判定に使う）
+  loadPageUrl: getPageUrl,
+  savePageUrl: setPageUrl,
+  removePageUrl,
   hasConsent,
   getApiKey,
   getModel: async () => (await getSettings()).model,

@@ -2,7 +2,7 @@
 // 途中の表示・失敗・中止・利用者による解除・打ち切り（MAX_TOKENS）・「視覚効果を減らす」を検証する。
 // 事前に: npm run build && npx playwright install chromium
 //   元のページ = 橙（#ffe4b5）、結果の単位 = 青（#0b3d91）・赤（#b00020）・緑（#1b7f3b）の 200px の帯
-import { DESKTOP_LAUNCH, findViewerFrame, hasOverlay, openSender, overlayGone, overlayShown, seedStorage, serveHtml, sleep, sseEvent as event, tabIdOf, tallArticle } from "./helpers/shared.mjs";
+import { DESKTOP_LAUNCH, findViewerFrame, hasOverlay, openSender, overlayGone, overlayShown, seedStorage, serveHtml, sleep, sseEvent as event, tabIdOf, tallArticle, waitForStage as waitForStageOf, waitForViewerFrame } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { overlayElement } from "./helpers/shadow.mjs";
 import { runSuite } from "./helpers/suite.mjs";
@@ -87,23 +87,8 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     const tabId = await tabIdOf(sw, `${origin}/*`);
     return { page, tabId };
   };
-  const waitForStage = async (tabId, stage, timeoutMs = 5000) => {
-    const until = Date.now() + timeoutMs;
-    while (Date.now() < until) {
-      const s = await send({ type: "GET_STATE", tabId });
-      if (s.status === "loading" && s.stage === stage) return true;
-      await sleep(30);
-    }
-    return false;
-  };
-  const viewerOf = async (page) => {
-    for (let i = 0; i < 80; i++) {
-      const frame = findViewerFrame(page);
-      if (frame) return frame;
-      await sleep(50);
-    }
-    return null;
-  };
+  const waitForStage = (tabId, stage, timeoutMs) => waitForStageOf(send, tabId, stage, timeoutMs);
+  const viewerOf = (page) => waitForViewerFrame(page);
   const sections = (viewer) => viewer.evaluate(() => document.querySelectorAll("section").length);
   const waitSections = (viewer, n, timeout = 4000) =>
     viewer.waitForFunction((count) => document.querySelectorAll("section").length === count, n, { timeout }).then(() => true, () => false);

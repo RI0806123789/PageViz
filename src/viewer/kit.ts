@@ -45,7 +45,7 @@ th,td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:left;ve
 th{color:var(--muted);font-weight:600}
 .viz-num{text-align:right;font-variant-numeric:tabular-nums}
 ${eachTone((t) => `.viz-${t}{color:var(--${t})}`)}
-:is(td,th,li,span,b,strong).viz-primary,:is(td,th,li,span,b,strong).viz-accent,:is(td,th,li,span,b,strong).viz-caution,:is(td,th,li,span,b,strong).viz-positive{font-weight:700}
+${ARTIFACT_COLOR_ROLES.map((t) => `:is(td,th,li,span,b,strong).viz-${t}`).join(",")}{font-weight:700}
 `;
 
 const COMPONENTS = `

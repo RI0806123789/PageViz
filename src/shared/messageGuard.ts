@@ -10,6 +10,7 @@
 // 送信元の判定は、sender.tab の有無ではなく、拡張機能のオリジン（chrome-extension://<id>/）で行う。
 // popup.html は、E2E ではタブとして開かれ、sender.tab が付くため。
 import { isRecord } from "./guards";
+import { isStreamId } from "./messages";
 import type { BackgroundRequest, ContentEvent, ContentRequest, ContentResponse } from "./messages";
 
 /** chrome.runtime.MessageSender のうち、検証に使う部分（テストで、同じ形の値を作れるように）。 */
@@ -20,14 +21,9 @@ export interface MessageSenderLike {
   frameId?: number;
 }
 
-// streamId は、サービスワーカーが作る短い文字列（<tabId>-<UUID>。jobs.ts の createStreamId）。異常に長いものは受け付けない。
-const MAX_STREAM_ID_CHARS = 200;
-
 /** タブの ID は、0 以上の整数。 */
 export const isTabId = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0;
-
-const isStreamId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= MAX_STREAM_ID_CHARS;
 
 // ---------- 送信元 ----------
 

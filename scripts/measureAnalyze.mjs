@@ -6,10 +6,10 @@
  * 形の検査結果を取り出す。
  * @param {string} raw 応答の本文
  * @param {string} contentType 応答の content-type（text/event-stream でなければ、JSON として読む）
- * @param {(raw: string, options: { flush: boolean }) => { events: string[] }} takeSseEvents
+ * @param {(rest: string) => { events: string[] }} flushSseEvents src/background/sse.ts の flushSseEvents（終端まで届いた本文を、イベントに分ける。#95・#124）
  *   SSE のイベントの切り出し。拡張機能本体（src/background/sse.ts）と同じ実装を渡す（書き写さない）。
  */
-export function parseResponse(raw, contentType, takeSseEvents) {
+export function parseResponse(raw, contentType, flushSseEvents) {
   let text = "";
   let finishReason = null;
   let events = 0;
@@ -44,7 +44,7 @@ export function parseResponse(raw, contentType, takeSseEvents) {
     return { text, finishReason, events, unexpected };
   }
 
-  for (const data of takeSseEvents(`${raw}\n\n`, { flush: true }).events) {
+  for (const data of flushSseEvents(raw).events) {
     events += 1;
     try {
       consumeChunk(JSON.parse(data));

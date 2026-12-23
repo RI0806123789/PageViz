@@ -27,18 +27,16 @@
 // 「this を失う」ことへの警告（unbound-method）は、当てはまらない。
 /* oxlint-disable typescript/unbound-method */
 
-import { accessorOf } from "../shared/intrinsics";
-import { getterOf, reflectApply, uncurryThis } from "./primordials";
-
-// プロトタイプのアクセサを取り出す。なければ（この環境にない）、対象のプロパティを、直接読む（src/shared/intrinsics.ts）。
-const accessor = (proto: object, key: string): ((target: object) => unknown) => accessorOf<unknown>(proto, key);
+// プロトタイプのアクセサは accessorOf<T> で取り出す。なければ（この環境にない）、対象のプロパティを、直接読む
+// （src/shared/intrinsics.ts）。型は、取り出すときに付ける（src/content/dom.ts と同じ使い方。#117）。
+import { accessorOf, getterOf, listToArray, reflectApply, stringToLowerCase, toText, uncurryThis } from "./primordials";
 
 // ---------- 文書 ----------
 
-const getBody = accessor(Document.prototype, "body");
-const getHead = accessor(Document.prototype, "head");
-const getRoot = accessor(Document.prototype, "documentElement");
-const getBaseUri = accessor(Node.prototype, "baseURI");
+const getBody = accessorOf<HTMLElement | null>(Document.prototype, "body");
+const getHead = accessorOf<HTMLHeadElement | null>(Document.prototype, "head");
+const getRoot = accessorOf<HTMLElement>(Document.prototype, "documentElement");
+const getBaseUri = accessorOf<string>(Node.prototype, "baseURI");
 
 // open は、引数の違う 2 つの形がある。引数なしの形（文書を開き直す）だけを使う。
 const nativeOpen = uncurryThis(Document.prototype.open as (this: Document) => Document);
@@ -51,10 +49,10 @@ const nativeRemoveListener = uncurryThis(
   EventTarget.prototype.removeEventListener as (this: EventTarget, type: string, listener: EventListener, capture: boolean) => void,
 );
 
-export const docBody = (doc: Document): HTMLElement | null => getBody(doc) as HTMLElement | null;
-export const docHead = (doc: Document): HTMLHeadElement | null => getHead(doc) as HTMLHeadElement | null;
-export const docRoot = (doc: Document): HTMLElement => getRoot(doc) as HTMLElement;
-export const baseUriOf = (node: Node): string => getBaseUri(node) as string;
+export const docBody = (doc: Document): HTMLElement | null => getBody(doc);
+export const docHead = (doc: Document): HTMLHeadElement | null => getHead(doc);
+export const docRoot = (doc: Document): HTMLElement => getRoot(doc);
+export const baseUriOf = (node: Node): string => getBaseUri(node);
 
 export function docOpen(doc: Document): void {
   nativeOpen(doc);
@@ -72,7 +70,8 @@ const nativeCreateSvgElement = uncurryThis(Document.prototype.createElementNS as
   this: Document, namespace: "http://www.w3.org/2000/svg", tag: string,
 ) => SVGElement);
 const nativeGetElementById = uncurryThis(Document.prototype.getElementById);
-export const createElementIn = (doc: Document, tag: string): HTMLElement => nativeCreateElement(doc, tag);
+export const createElementIn = <K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K): HTMLElementTagNameMap[K] =>
+  nativeCreateElement(doc, tag) as HTMLElementTagNameMap[K];
 export const createSvgElementIn = (doc: Document, tag: string): SVGElement => nativeCreateSvgElement(doc, "http://www.w3.org/2000/svg", tag);
 export const elementByIdIn = (doc: Document, id: string): HTMLElement | null => nativeGetElementById(doc, id);
 
@@ -85,15 +84,15 @@ export function removeListener(target: EventTarget, type: string, listener: Even
 
 // ---------- イベントと、親とのポート（#37） ----------
 
-const getMessageData = accessor(MessageEvent.prototype, "data");
-const getEventTarget = accessor(Event.prototype, "target");
+const getMessageData = accessorOf<unknown>(MessageEvent.prototype, "data");
+const getEventTarget = accessorOf<EventTarget | null>(Event.prototype, "target");
 const nativePreventDefault = uncurryThis(Event.prototype.preventDefault);
 const nativePostMessage = uncurryThis(MessagePort.prototype.postMessage as (this: MessagePort, message: unknown) => void);
 
 /** 届いたメッセージの中身（event.data）。 */
 export const messageDataOf = (event: MessageEvent): unknown => getMessageData(event);
 /** イベントの対象（event.target）。 */
-export const eventTargetOf = (event: Event): EventTarget | null => getEventTarget(event) as EventTarget | null;
+export const eventTargetOf = (event: Event): EventTarget | null => getEventTarget(event);
 /** 既定の動作（リンクの移動など）を、取り消す。 */
 export function preventDefaultOf(event: Event): void {
   nativePreventDefault(event);
@@ -117,15 +116,22 @@ export function lockStackTraces(view: Window & typeof globalThis): void {
 
 // ---------- 要素 ----------
 
-const getChildren = accessor(Element.prototype, "children");
-const getLocalName = accessor(Element.prototype, "localName");
-const getNextElement = accessor(Element.prototype, "nextElementSibling");
-const getParentElement = accessor(Node.prototype, "parentElement");
-const getTextContent = accessor(Node.prototype, "textContent");
-const getClassList = accessor(Element.prototype, "classList");
-// style は、HTML 要素と SVG 要素で、別のプロトタイプにある
-const getHtmlStyle = accessor(HTMLElement.prototype, "style");
-const getSvgStyle = accessor(SVGElement.prototype, "style");
+const getChildren = accessorOf<HTMLCollection>(Element.prototype, "children");
+const getLocalName = accessorOf<string>(Element.prototype, "localName");
+const getNextElement = accessorOf<Element | null>(Element.prototype, "nextElementSibling");
+const getParentElement = accessorOf<Element | null>(Node.prototype, "parentElement");
+const getTextContent = accessorOf<string | null>(Node.prototype, "textContent");
+const getClassList = accessorOf<DOMTokenList>(Element.prototype, "classList");
+// style は、HTML 要素と SVG 要素で、別のプロトタイプにある。要素でない値・ほかの種類の要素に呼ぶと、ブラウザが
+// TypeError を投げる（ブランド検査）。instanceof（Symbol.hasInstance を差し替えられる）を使わず、これで見分ける（#117）。
+const getHtmlStyleStrict = getterOf(HTMLElement.prototype, "style");
+const getSvgStyleStrict = getterOf(SVGElement.prototype, "style");
+
+// HTMLCollection・NodeList の長さと要素（length の getter・item は、生成物が差し替えられるので、読み込み時のもの）
+const getCollectionLength = accessorOf<number>(HTMLCollection.prototype, "length");
+const collectionItem = uncurryThis(HTMLCollection.prototype.item as (this: HTMLCollection, index: number) => Element | null);
+const getNodeListLength = accessorOf<number>(NodeList.prototype, "length");
+const nodeListItem = uncurryThis(NodeList.prototype.item as (this: NodeList, index: number) => Node | null);
 
 const nativeClosest = uncurryThis(Element.prototype.closest as (this: Element, selector: string) => Element | null);
 const nativeGetAttribute = uncurryThis(Element.prototype.getAttribute);
@@ -138,11 +144,14 @@ const tokenContains = uncurryThis(DOMTokenList.prototype.contains);
 const styleSet = uncurryThis(CSSStyleDeclaration.prototype.setProperty as (this: CSSStyleDeclaration, name: string, value: string) => void);
 const styleRemove = uncurryThis(CSSStyleDeclaration.prototype.removeProperty);
 
-export const childrenOf = (el: Element): Element[] => Array.from(getChildren(el) as HTMLCollection);
-export const localNameOf = (el: Element): string => String(getLocalName(el)).toLowerCase();
-export const nextElementOf = (el: Element): Element | null => getNextElement(el) as Element | null;
-export const parentElementOf = (node: Node): Element | null => getParentElement(node) as Element | null;
-export const textOf = (node: Node): string => (getTextContent(node) as string | null) ?? "";
+export function childrenOf(el: Element): Element[] {
+  const children = getChildren(el);
+  return listToArray(getCollectionLength(children), (i) => collectionItem(children, i)!);
+}
+export const localNameOf = (el: Element): string => stringToLowerCase(toText(getLocalName(el)));
+export const nextElementOf = (el: Element): Element | null => getNextElement(el);
+export const parentElementOf = (node: Node): Element | null => getParentElement(node);
+export const textOf = (node: Node): string => getTextContent(node) ?? "";
 
 export const closestOf = (el: Element, selector: string): Element | null => nativeClosest(el, selector);
 export const attributeOf = (el: Element, name: string): string | null => nativeGetAttribute(el, name);
@@ -164,34 +173,50 @@ export function isElement(value: unknown): value is Element {
     return false;
   }
 }
-export const queryAllOf = (el: Element, selector: string): Element[] => Array.from(nativeQueryAll(el, selector));
+export function queryAllOf(el: Element, selector: string): Element[] {
+  const found = nativeQueryAll(el, selector);
+  return listToArray(getNodeListLength(found), (i) => nodeListItem(found, i) as Element);
+}
 const nativeRect = uncurryThis(Element.prototype.getBoundingClientRect);
 /** 要素の、画面（ビューポート）上の位置と大きさ。 */
 export const rectOf = (el: Element): DOMRect => nativeRect(el);
-const getClientHeight = accessor(Element.prototype, "clientHeight");
+const getClientHeight = accessorOf<number>(Element.prototype, "clientHeight");
+const getClientWidth = accessorOf<number>(Element.prototype, "clientWidth");
 /**
  * 要素の内側の高さ。文書のルート（html）なら、画面の高さ（スクロールバーを除く）。
  * window.innerHeight は、生成物のスクリプトが代入で差し替えられるため（[Replaceable]）、こちらを使う。
  */
 export const clientHeightOf = (el: Element): number => Number(getClientHeight(el)) || 0;
+/** 要素の内側の幅。文書のルート（html）なら、画面の幅（スクロールバーを除く）。window.innerWidth の代わり（#117）。 */
+export const clientWidthOf = (el: Element): number => Number(getClientWidth(el)) || 0;
 export function scrollIntoViewOf(el: Element): void {
   nativeScrollIntoView(el);
 }
 
 export function addClass(el: Element, name: string): void {
-  tokenAdd(getClassList(el) as DOMTokenList, name);
+  tokenAdd(getClassList(el), name);
 }
 export function removeClasses(el: Element, names: string[]): void {
-  reflectApply(tokenRemove, getClassList(el) as DOMTokenList, names);
+  reflectApply(tokenRemove, getClassList(el), names);
 }
 export function hasClass(el: Element, name: string): boolean {
-  return tokenContains(getClassList(el) as DOMTokenList, name);
+  return tokenContains(getClassList(el), name);
 }
 
 // style 属性を持つ要素（HTML・SVG）の、インラインのスタイル。持たない（MathML など）なら null。
+// 種類の判定は、getter のブランド検査（TypeError）で行う。HTMLElement・SVGElement の [Symbol.hasInstance] を
+// 差し替えられても、空振りしない（#117）。
+function styleByBrand(get: ((self: unknown) => unknown) | null, el: Element): CSSStyleDeclaration | null {
+  if (get === null) return null;
+  try {
+    const style = get(el);
+    return style === null || style === undefined ? null : (style as CSSStyleDeclaration);
+  } catch {
+    return null;
+  }
+}
 function inlineStyleOf(el: Element): CSSStyleDeclaration | null {
-  const style = el instanceof SVGElement ? getSvgStyle(el) : el instanceof HTMLElement ? getHtmlStyle(el) : null;
-  return style === null || style === undefined ? null : (style as CSSStyleDeclaration);
+  return styleByBrand(getHtmlStyleStrict, el) ?? styleByBrand(getSvgStyleStrict, el);
 }
 
 /** インラインのスタイルに、プロパティ（カスタムプロパティを含む）を設定する。スタイルを持たない要素なら、何もしない。 */

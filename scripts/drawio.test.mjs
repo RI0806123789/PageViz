@@ -91,6 +91,10 @@ describe("PageViz-flow.drawio の構造", () => {
       "shell.html", // viewer を、CSP を決められる殻の子フレームにする（生成物の外部への移動を防ぐ）
       "MessageChannel", // viewer との接続（トークン + ポート）
       "messageGuard", // メッセージの送信元・形の検証
+      "DOCUMENT_PREAMBLE", // 部品集は <head> を探さず、固定の前置きで入れる（#47。#123 で図を直した）
+      "linkFilter.ts", // <link> とフレームを作る要素の取り除き（#84）
+      "visibility.ts", // 本文抽出の分割（#98）
+      "fit.ts", // 1 画面の図解の収まり（#80・#93）
     ]) {
       expect([keyword, text.includes(keyword)]).toEqual([keyword, true]);
     }

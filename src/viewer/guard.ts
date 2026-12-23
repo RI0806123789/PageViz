@@ -77,9 +77,6 @@ export function clickedAnchor(target: EventTarget | null): AnchorTarget | null {
   }
 }
 
-/** clickedAnchor のデコード後の名前だけ。href="#" は空文字、アンカーリンクでなければ null。 */
-export const clickedAnchorId = (target: EventTarget | null): string | null => clickedAnchor(target)?.decoded ?? null;
-
 /**
  * クリックされた要素から、押されたリンク（<a href>・<area href>・SVG の <a xlink:href>）の、絶対 URL を取り出す。
  * リンクでなければ null。相対 URL は、baseUri（viewer では、拡張機能の URL）に対して解決される。

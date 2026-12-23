@@ -1,7 +1,7 @@
 // E2E: ポップアップ（同意・API キー誘導）と設定画面（保存・削除・同意取り消し）の動作を検証する。
 // 事前に: npm run build && npx playwright install chromium
 // 画面の画像は、shots（runSuite。PAGEVIZ_OUT_DIR を指定したときだけ残る）に書く。
-import { CONSENT_VERSION } from "./helpers/shared.mjs";
+import { CONSENT_VERSION, clearAllStorage } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 import { checkOptionsSync } from "./helpers/optionsSync.mjs";
 
@@ -9,11 +9,7 @@ import { checkOptionsSync } from "./helpers/optionsSync.mjs";
 // そのため、マニフェストを書き換えず、本番どおりの権限（dist/ のまま）で読み込む。
 await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, height: 520 } } }, async ({ context, sw, id, check: ok, shots }) => {
   // 開発用ビルド（build:dev）の dist/ でも「未同意・キー未設定」から検証できるよう、onInstalled の初期化後にストレージを空にする。
-  await sw.evaluate(async () => {
-    await new Promise((r) => setTimeout(r, 50));
-    await chrome.storage.local.clear();
-    await chrome.storage.session.clear();
-  });
+  await clearAllStorage(sw);
 
   // ---- ポップアップ（未同意・キー未設定の初期状態）----
   const popup = await context.newPage();

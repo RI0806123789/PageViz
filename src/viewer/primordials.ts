@@ -17,9 +17,9 @@
 /* oxlint-disable typescript/unbound-method */
 
 // uncurryThis・getterOf・reflectApply は、コンテンツスクリプトと共通（src/shared/intrinsics.ts。#97）。
-import { getterOf, reflectApply, uncurryThis } from "../shared/intrinsics";
+import { accessorOf, getterOf, reflectApply, uncurryThis } from "../shared/intrinsics";
 
-export { getterOf, reflectApply, uncurryThis };
+export { accessorOf, getterOf, reflectApply, uncurryThis };
 
 /** 値を、文字列にする（String(value) と同じ規則。String は、読み込み時のもの）。 */
 const StringNative = String;
@@ -28,6 +28,24 @@ export const toText = (value: unknown): string => StringNative(value);
 export const stringIndexOf = uncurryThis(String.prototype.indexOf as (this: string, search: string, position?: number) => number);
 export const stringSlice = uncurryThis(String.prototype.slice as (this: string, start?: number, end?: number) => string);
 export const stringCharCodeAt = uncurryThis(String.prototype.charCodeAt as (this: string, index: number) => number);
+export const stringToLowerCase = uncurryThis(String.prototype.toLowerCase as (this: string) => string);
+
+// ---------- 配列への写し（Array.from・Array.prototype.push を使わない。#117） ----------
+// 生成物は、Array.from・Array.prototype の添字の setter・HTMLCollection/NodeList の length の getter を差し替えられる。
+// 長さと要素の取り出しは、呼び出し側が読み込み時に保持した関数で行い、ここでは、配列の添字を定義（[[DefineOwnProperty]]）
+// で足す（代入は、Array.prototype の添字の setter を呼びうるため）。記述子は、プロトタイプを持たない（Object.prototype
+// の get・set を差し替えられても、アクセサの記述子にならない）。
+
+const defineOwn = Reflect.defineProperty;
+
+/** 長さ length の一覧を、at(i) で 1 つずつ取り出して、新しい配列にする。 */
+export function listToArray<T>(length: number, at: (index: number) => T): T[] {
+  const out: T[] = [];
+  for (let i = 0; i < length; i += 1) {
+    defineOwn(out, i, { __proto__: null, value: at(i), writable: true, enumerable: true, configurable: true } as PropertyDescriptor);
+  }
+  return out;
+}
 
 const DOMExceptionNative = DOMException;
 /** DOMException を作る（DOMException は、読み込み時のもの）。 */

@@ -38,6 +38,14 @@ export type JobState =
   | { status: "done"; streamId?: string }
   | { status: "error"; code: ErrorCode; message: string };
 
+// streamId は、サービスワーカーが作る短い文字列（<tabId>-<UUID>。jobs.ts の createStreamId）。異常に長いものは受け付けない。
+// メッセージの検証（messageGuard.ts）と、ストレージから読む処理状態（parseJobState）の、両方がこれを使う（#121）。
+export const MAX_STREAM_ID_CHARS = 200;
+
+/** 空でなく、MAX_STREAM_ID_CHARS 文字以内の文字列。 */
+export const isStreamId = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= MAX_STREAM_ID_CHARS;
+
 // 「待機」の状態の唯一の作り方（#96）。呼び出し側が受け取って変更しても、ほかに影響しないよう、毎回新しい値を作る。
 export const idleState = (): JobState => ({ status: "idle" });
 
@@ -51,7 +59,7 @@ export function parseJobState(value: unknown): JobState | null {
     case "idle":
       return idleState();
     case "done":
-      return { status: "done", ...(typeof value.streamId === "string" && value.streamId !== "" ? { streamId: value.streamId } : {}) };
+      return { status: "done", ...(isStreamId(value.streamId) ? { streamId: value.streamId } : {}) };
     case "loading": {
       const { stage, startedAt, stageStartedAt } = value;
       if (!isLoadingStage(stage)) return null;
@@ -70,8 +78,8 @@ export function parseJobState(value: unknown): JobState | null {
 
 // 生成中の状態を作る。段階が進むときは、全体の開始時刻を引き継ぐ。
 // 最初の段階（startedAt を省く）では、全体の開始と段階の開始が同じ時刻になるよう、時刻を 1 回だけ読む。
-export function loadingState(stage: LoadingStage, startedAt?: number): JobState {
-  const now = Date.now();
+// now は、段階の開始時刻。サービスワーカーは、注入した時計（deps.now）を渡す（#120。テストで時刻を固定できる）。
+export function loadingState(stage: LoadingStage, startedAt?: number, now: number = Date.now()): JobState {
   return { status: "loading", stage, startedAt: startedAt ?? now, stageStartedAt: now };
 }
 
@@ -139,7 +147,7 @@ export interface FailureResponse {
 export type ContentResponse = ExtractResponse | AckResponse | FailureResponse;
 
 export function isExtractResponse(response: ContentResponse): response is ExtractResponse {
-  return response.ok && "page" in response && typeof response.page === "object" && response.page !== null;
+  return response.ok && "page" in response && isRecord(response.page);
 }
 
 // コンテンツスクリプト ⇔ サンドボックス表示ページ（viewer）
@@ -272,4 +280,3 @@ export function parseViewerMessage(data: unknown): ViewerMessage | null {
   }
 }
 
-export const jobStorageKey = (tabId: number): string => `job:${tabId}`;

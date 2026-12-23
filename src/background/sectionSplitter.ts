@@ -11,6 +11,7 @@
 // 字句の扱い（正規表現だけでは、コメントや文字列の中の "<section>"・属性値の中の ">" で深さを誤る）:
 // 1 文字ずつ進む状態機械で、HTML コメント（<!-- ... -->）・rawtext 要素（<style> / <script> 等）・
 // 属性値の引用符文字列（= の後ろの "..." / '...'）・自己終了（<section ... />）を見分ける。各文字を 1 回だけ読む線形時間。
+import { assertNever } from "../shared/guards";
 import { OPENING_FENCE, stripClosingFence } from "./codeFence";
 
 // 中身の文字列を HTML タグとして解釈しない要素（対応する終了タグが現れるまで飛ばす）
@@ -333,6 +334,10 @@ export class SectionSplitter {
             this.state = "rawtext-lt";
           }
           break;
+
+        default:
+          // 状態を足したのに、ここの分岐を足し忘れると、型検査で見つかる（#121）。
+          assertNever(this.state, "SectionSplitter の状態");
       }
     }
 

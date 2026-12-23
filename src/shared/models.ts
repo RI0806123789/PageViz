@@ -57,7 +57,7 @@ export function normalizeModels(raw: RawModel[]): ModelInfo[] {
   const models: ModelInfo[] = [];
 
   for (const model of raw) {
-    if (typeof model !== "object" || model === null) continue;
+    if (!isRecord(model)) continue;
     const id = typeof model.name === "string" ? model.name.replace(/^models\//, "") : "";
     if (!id || seen.has(id)) continue;
     if (!id.startsWith("gemini")) continue;
