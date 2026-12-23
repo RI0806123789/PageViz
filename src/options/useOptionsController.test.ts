@@ -1,0 +1,128 @@
+// 設定画面の状態と操作（useOptionsController.ts。#126）。以前は、実 Chromium の e2e/ui.mjs でしか確かめられなかった
+// 非同期の競合（自分の書き込みの通知・別の画面の変更・削除と、遅れて返った一覧）を、偽の deps で確かめる。
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ModelInfo } from "../shared/models";
+import type { LocalStorageKey } from "../shared/storage";
+import { flush, renderHookForTest } from "../ui/renderHookForTest";
+import { type OptionsDeps, useOptionsController } from "./useOptionsController";
+
+const MODELS: ModelInfo[] = [{ id: "gemini-a", label: "Gemini A" }];
+const KEY = "AIza" + "x".repeat(35);
+const NEW_KEY = "AIza" + "y".repeat(35);
+
+function makeDeps(initial: { apiKey?: string | null; model?: string | null; consent?: boolean } = {}) {
+  const store = { apiKey: initial.apiKey ?? null, model: initial.model ?? null, consent: initial.consent ?? true };
+  let emit: (changed: ReadonlySet<LocalStorageKey>) => void = () => undefined;
+  const deps: OptionsDeps = {
+    getApiKey: vi.fn(async () => store.apiKey),
+    setApiKey: vi.fn(async (key: string) => {
+      store.apiKey = key;
+    }),
+    clearApiKey: vi.fn(async () => {
+      store.apiKey = null;
+    }),
+    getSavedModel: vi.fn(async () => store.model),
+    saveSettings: vi.fn(async ({ model }: { model: string }) => {
+      store.model = model;
+    }),
+    hasConsent: vi.fn(async () => store.consent),
+    revokeConsent: vi.fn(async () => {
+      store.consent = false;
+    }),
+    subscribeLocalChanges: vi.fn((onChange: (changed: ReadonlySet<LocalStorageKey>) => void) => {
+      emit = onChange;
+      return () => {
+        emit = () => undefined;
+      };
+    }),
+    listModels: vi.fn(async () => MODELS),
+  };
+  return { deps, store, emit: (...keys: LocalStorageKey[]) => emit(new Set(keys)) };
+}
+
+let unmount: (() => void) | null = null;
+afterEach(() => {
+  unmount?.();
+  unmount = null;
+});
+
+function render(deps: OptionsDeps) {
+  const hook = renderHookForTest(() => useOptionsController(deps));
+  unmount = hook.unmount;
+  return hook;
+}
+
+describe("useOptionsController", () => {
+  it("開いたとき、保存済みのキーで一覧を取り、同意の状態を読む", async () => {
+    const { deps } = makeDeps({ apiKey: KEY });
+    const hook = render(deps);
+    await flush();
+    expect(deps.listModels).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(deps.listModels).mock.calls[0]![0]).toBe(KEY);
+    expect(hook.current()).toMatchObject({ apiKey: KEY, models: MODELS, busy: false, consented: true });
+  });
+
+  it("別の画面でキーが消されたら、一覧を捨てる。同意の取り消しにも追従する", async () => {
+    const { deps, store, emit } = makeDeps({ apiKey: KEY });
+    const hook = render(deps);
+    await flush();
+    store.apiKey = null;
+    store.consent = false;
+    emit("apiKey", "consent");
+    await flush();
+    expect(hook.current()).toMatchObject({ apiKey: null, models: null, consented: false });
+  });
+
+  it("自分が書いたキーの変更の通知では、一覧を取り直さない（参照値で見分ける）", async () => {
+    const { deps, emit } = makeDeps();
+    const hook = render(deps);
+    await flush();
+    hook.current().setKeyInput(NEW_KEY);
+    await flush();
+    await hook.current().authenticate();
+    await flush();
+    expect(deps.setApiKey).toHaveBeenCalledWith(NEW_KEY);
+    expect(deps.listModels).toHaveBeenCalledTimes(1);
+
+    emit("apiKey"); // 自分の書き込みの通知
+    await flush();
+    expect(deps.listModels).toHaveBeenCalledTimes(1);
+    expect(hook.current()).toMatchObject({ apiKey: NEW_KEY, keyInput: "", models: MODELS });
+  });
+
+  it("一覧の取得の途中でキーを削除したら、遅れて返った一覧を反映しない", async () => {
+    const { deps } = makeDeps({ apiKey: KEY });
+    let release: (list: ModelInfo[]) => void = () => undefined;
+    vi.mocked(deps.listModels).mockImplementationOnce(
+      () =>
+        new Promise<ModelInfo[]>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const hook = render(deps);
+    await flush();
+    expect(hook.current().busy).toBe(true); // 一覧の取得中
+
+    // 取得中は busy なので削除を受け付けない。別の画面での削除として、外から消す
+    vi.mocked(deps.getApiKey).mockResolvedValue(null);
+    vi.mocked(deps.subscribeLocalChanges).mock.calls[0]![0](new Set(["apiKey"]));
+    await flush();
+    release(MODELS);
+    await flush();
+    expect(hook.current()).toMatchObject({ apiKey: null, models: null, busy: false });
+  });
+
+  it("保存: 一覧にあるモデルを保存し、知らせる。同意の取り消しも保存する", async () => {
+    const { deps } = makeDeps({ apiKey: KEY });
+    const hook = render(deps);
+    await flush();
+    await hook.current().save();
+    await flush();
+    expect(deps.saveSettings).toHaveBeenCalledWith({ model: "gemini-a" });
+    expect(hook.current()).toMatchObject({ savedModel: "gemini-a", notice: { kind: "ok" } });
+
+    await hook.current().withdrawConsent();
+    await flush();
+    expect(hook.current().consented).toBe(false);
+  });
+});
