@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { API_MAX_RESPONSE_CHARS } from "./constants";
 import { ModelListError, listModels, normalizeModels, pickDefaultModel, sortModels } from "./models";
+import { oversizedResponse } from "./oversizedResponseForTest";
 
 const gen = ["generateContent", "countTokens"];
 const raw = (name: string, methods = gen, displayName?: string) => ({ name: `models/${name}`, supportedGenerationMethods: methods, displayName });
@@ -168,6 +170,18 @@ describe("listModels", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("HTTP 200 の本体が上限を超えたら、Content-Length がなくても、読み切らずに打ち切る（#105）", async () => {
+    const { response, state } = oversizedResponse(100_000, 100);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+
+    const error = await listModels("k").catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ModelListError);
+    expect((error as Error).message).toMatch(/大きすぎる/);
+    expect(state.cancelled).toBe(true);
+    expect(state.pulls).toBe(API_MAX_RESPONSE_CHARS / 100_000 + 1);
   });
 
   it("接続できないときは、ネットワークの確認を促す", async () => {
