@@ -22,13 +22,19 @@ const HARMLESS_EMAIL = /^(?:[^@]+@(?:example\.(?:com|org|net)|users\.noreply\.gi
 //   Git Bash の /c/・WSL の /mnt/c/・Cygwin の /cygdrive/c/・macOS の外付けの /Volumes/<名前>/・
 //   Windows から WSL を見る \\wsl$\<ディストリビューション>\ と \\wsl.localhost\<ディストリビューション>\
 const PATH_SEGMENT = String.raw`[^\\/"'\x60<>:*?|\r\n]+`;
+// ドライブ名のない区切り（\ /）の連続は、1 つ目と 2 つ目からだけ一致を始める（直前の 2 文字がどちらも区切りの位置
+// からは始めない）。どの位置からも始めると、区切りの長い連続で、二乗の時間になる（#107）。3 つ目より後ろから始まる
+// 一致は、2 つ目から始まる一致と同じなので、検出は減らない。2 つ目を残すのは、直前の文字のために 1 つ目から
+// 始められない形（「…/home/<名前>//home/<名前>」の後ろの側など）を、拾うため。
 const USER_PATH = new RegExp(
-  String.raw`(?<![\w.-])(?:[A-Za-z]:)?[\\/]+` +
+  String.raw`(?<![\w.-])(?:[A-Za-z]:[\\/]+|(?<![\\/]{2})[\\/]+)` +
     String.raw`(?:(?:mnt|cygdrive)[\\/]+[A-Za-z][\\/]+|(?:Volumes|wsl\$|wsl\.localhost)[\\/]+${PATH_SEGMENT}[\\/]+|[A-Za-z][\\/]+)?` +
     String.raw`(?:Users|home)[\\/]+([^\\/"'\x60<>:*?|)\]}\r\n]+)`,
   "gi",
 );
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+// 「@」以降を省略できる形にして、「@」のない連続も、1 回の一致として読み進める（省略した一致は、findIssues が捨てる）。
+// 省略できないと、英数字の長い連続（base64・圧縮済みのコードなど）で、どの位置からも末尾まで試して、二乗の時間になる（#107）。
+const EMAIL = /[A-Za-z0-9._%+-]+(@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})?/g;
 const JP_PHONE = /(?<![\d-])0\d{1,4}-\d{1,4}-\d{3,4}(?![\d-])/g;
 const GOOGLE_API_KEY = /AIza[0-9A-Za-z_-]{35}/g;
 // GitHub のトークン（ghp_・gho_・ghu_・ghs_・ghr_・github_pat_）・Slack・OpenAI 系（sk-proj-…・sk-ant-… のように、
@@ -55,7 +61,7 @@ export function findIssues(text, terms = []) {
     if (!isPlaceholderUser(m[1])) issues.push({ category: "ユーザー名つきのパス", match: m[0] });
   }
   for (const m of text.matchAll(EMAIL)) {
-    if (!HARMLESS_EMAIL.test(m[0])) issues.push({ category: "メールアドレス", match: m[0] });
+    if (m[1] !== undefined && !HARMLESS_EMAIL.test(m[0])) issues.push({ category: "メールアドレス", match: m[0] });
   }
   for (const [category, re] of [
     ["電話番号らしき数字", JP_PHONE],

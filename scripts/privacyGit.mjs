@@ -73,6 +73,44 @@ export function parseHistoryLog(log) {
   return { added, binaries };
 }
 
+/**
+ * `git ls-tree -r -z <commit>` の出力から、blob（ファイル・シンボリックリンク）のパスと oid を取り出す。
+ * サブモジュール（commit）は、中身がこのリポジトリにないので除く。
+ * @param {string} output
+ * @returns {{ path: string, oid: string }[]}
+ */
+export function parseTree(output) {
+  const entries = [];
+  for (const record of output.split("\0")) {
+    const tab = record.indexOf("\t");
+    if (tab < 0) continue;
+    const [, type, oid] = record.slice(0, tab).split(" ");
+    if (type === "blob") entries.push({ path: record.slice(tab + 1), oid });
+  }
+  return entries;
+}
+
+/**
+ * `git cat-file --batch` の出力（`<oid> <種類> <大きさ>\n<中身>\n` の繰り返し）を、blob の oid → 中身にする。
+ * 中身は改行や NUL を含むので、区切り文字ではなく、大きさで区切る。取得できなかったもの（`<oid> missing`）は入らない。
+ * @param {Buffer} output
+ * @returns {Map<string, Buffer>}
+ */
+export function parseCatFileBatch(output) {
+  const blobs = new Map();
+  for (let i = 0; i < output.length; ) {
+    const end = output.indexOf(0x0a, i);
+    if (end < 0) break;
+    const [oid, type, size] = output.toString("latin1", i, end).split(" ");
+    i = end + 1;
+    if (size === undefined) continue;
+    const length = Number(size);
+    if (type === "blob") blobs.set(oid, output.subarray(i, i + length));
+    i += length + 1;
+  }
+  return blobs;
+}
+
 /** 履歴の追加行だけ（parseHistoryLog の added）。 */
 export function addedLinesFromLog(log) {
   return parseHistoryLog(log).added;
