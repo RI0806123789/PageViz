@@ -280,4 +280,3 @@ export function parseViewerMessage(data: unknown): ViewerMessage | null {
   }
 }
 
-export const jobStorageKey = (tabId: number): string => `job:${tabId}`;

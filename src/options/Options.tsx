@@ -10,6 +10,8 @@ import {
   revokeConsent,
   saveSettings,
   setApiKey,
+  STORAGE_KEYS,
+  subscribeLocalChanges,
 } from "../shared/storage";
 import { Header } from "../ui/Header";
 import {
@@ -144,15 +146,14 @@ export function Options() {
 
   // 別の画面（ポップアップでの同意や別タブの設定画面）で行われた変更に追従する。
   useEffect(() => {
-    const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (area !== "local") return;
+    return subscribeLocalChanges((changed) => {
       void (async () => {
         try {
-          if ("consent" in changes) {
+          if (changed.has(STORAGE_KEYS.consent)) {
             const consent = await hasConsent();
             if (mountedRef.current) setConsented(consent);
           }
-          if ("settings" in changes) {
+          if (changed.has(STORAGE_KEYS.settings)) {
             const saved = await getSavedModel();
             if (mountedRef.current && saved !== knownSavedModelRef.current) {
               knownSavedModelRef.current = saved;
@@ -160,7 +161,7 @@ export function Options() {
               if (saved) setSelectedModel(saved);
             }
           }
-          if ("apiKey" in changes) {
+          if (changed.has(STORAGE_KEYS.apiKey)) {
             const nextKey = await getApiKey();
             if (!mountedRef.current || nextKey === knownApiKeyRef.current) return;
             knownApiKeyRef.current = nextKey;
@@ -180,9 +181,7 @@ export function Options() {
           // 外部変更の同期失敗は画面を壊さない
         }
       })();
-    };
-    chrome.storage.onChanged.addListener(listener);
-    return () => chrome.storage.onChanged.removeListener(listener);
+    });
   }, [cancelPendingRequest, fetchModelsForKey]);
 
   /** 入力したキー（なければ保存済みのキー）で認証し、使えるモデルを取得する。失敗したら null。 */

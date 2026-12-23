@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ACTION_LABEL } from "../shared/constants";
-import { type BackgroundRequest, type JobState, idleState, jobStorageKey, loadingState, parseJobState } from "../shared/messages";
-import { giveConsent } from "../shared/storage";
+import { type BackgroundRequest, type JobState, idleState, loadingState, parseJobState } from "../shared/messages";
+import { giveConsent, subscribeJobState } from "../shared/storage";
 import { ConsentView } from "./ConsentView";
 import { Header } from "../ui/Header";
 import { GenerationProgress } from "./GenerationProgress";
@@ -77,17 +77,12 @@ export function App() {
   // サービスワーカーが更新する処理状態を購読する（ポップアップを開き直しても追従できる）。
   useEffect(() => {
     if (tabId === null) return;
-    const key = jobStorageKey(tabId);
-    const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (area !== "session" || !(key in changes)) return;
-      // 取り除かれた（newValue がない）・形が壊れている状態は、待機として扱う（storage.ts の getJobState と同じ）。
-      const next = parseJobState(changes[key]?.newValue) ?? idleState();
+    // 取り除かれた・形が壊れている状態は、storage.ts が待機にして渡す。
+    return subscribeJobState(tabId, (next) => {
       if (cancellingRef.current && next.status !== "idle") return;
       hasLiveUpdateRef.current = true;
       applyJob(next);
-    };
-    chrome.storage.onChanged.addListener(listener);
-    return () => chrome.storage.onChanged.removeListener(listener);
+    });
   }, [tabId, applyJob]);
 
   const start = useCallback(async () => {
