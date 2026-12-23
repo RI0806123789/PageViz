@@ -7,10 +7,12 @@
 // 指定が正しくないときは、黙って「キーがない」扱いにせず、エラーにする（配布ビルドの混入検査が、素通りしないように）:
 //  - --env-file の、書き方（=<パス> の形だけ）・空のパス
 //  - --env-file で明示したのに、存在しない・ディレクトリのファイル
-//  - UTF-8 の BOM つきのファイル（メモ帳などが付ける）。BOM を除いて読む
+//  - 文字コードが分からないファイル（BOM のない UTF-16・不正な UTF-8 など）
+// 文字コードは、BOM で判断する（UTF-8・UTF-16LE/BE。メモ帳や Windows PowerShell 5 の > の出力も読める。#107）。
 import fs from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
+import { decodeText } from "./privacyPatterns.mjs";
 
 /**
  * 引数の中の --env-file=<パス> を探して、パスを返す。なければ undefined。
@@ -36,10 +38,10 @@ export function resolveEnvPath(root, envFileArg) {
 }
 
 /**
- * .env のファイルを読んで、キーと値の組にする。先頭の UTF-8 の BOM は除く
+ * .env のファイルを読んで、キーと値の組にする。先頭の BOM は除く
  * （残すと、最初のキーの名前の頭に、見えない BOM の文字が付いて、GEMINI_API_KEY として読めず、キーがないものとして、素通りする）。
  * ファイルがなければ、空（required が true なら、エラー。--env-file で明示したときに使う）。
- * ディレクトリなら、エラー。
+ * ディレクトリ・文字コードが分からないファイルは、エラー（エラー文に、中身は出さない）。
  */
 export function readEnvFile(envPath, { required = false } = {}) {
   if (!fs.existsSync(envPath)) {
@@ -47,7 +49,13 @@ export function readEnvFile(envPath, { required = false } = {}) {
     return {};
   }
   if (fs.statSync(envPath).isDirectory()) throw new Error(`.env のパスが、ディレクトリです: ${envPath}`);
-  return parseEnv(fs.readFileSync(envPath, "utf8").replace(/^﻿/, ""));
+  let text;
+  try {
+    text = decodeText(fs.readFileSync(envPath));
+  } catch (error) {
+    throw new Error(`.env のファイルを読めません（${error.message}）。UTF-8 か、BOM つきの UTF-16 で保存してください: ${envPath}`);
+  }
+  return parseEnv(text);
 }
 
 /** .env の GEMINI_API_KEY（前後の空白を除く）。なければ空文字。 */

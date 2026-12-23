@@ -47,6 +47,25 @@ describe("env.mjs", () => {
     expect(readEnvFile(file)).toMatchObject({ OTHER: "1" });
   });
 
+  it("BOM つきの UTF-16LE・UTF-16BE（Windows PowerShell 5 の > の出力など）でも、キーを読める（黙って、キーなしにしない。#107）", () => {
+    const file = path.join(dir, ".env");
+    const le = Buffer.from("\uFEFFGEMINI_API_KEY=utf16-test-value\r\nOTHER=1\r\n", "utf16le");
+    fs.writeFileSync(file, le);
+    expect(readGeminiKey(file)).toBe("utf16-test-value");
+    expect(readEnvFile(file)).toMatchObject({ OTHER: "1" });
+    fs.writeFileSync(file, Buffer.from(le).swap16());
+    expect(readGeminiKey(file)).toBe("utf16-test-value");
+  });
+
+  it("文字コードが分からないファイル（BOM のない UTF-16・不正な UTF-8）は、エラー（値は、エラー文に出さない）", () => {
+    const file = path.join(dir, ".env");
+    for (const bytes of [Buffer.from("GEMINI_API_KEY=utf16-test-value\n", "utf16le"), Buffer.from([0x41, 0x3d, 0xff, 0x0a])]) {
+      fs.writeFileSync(file, bytes);
+      expect(() => readGeminiKey(file)).toThrow(/読めません/);
+      expect(() => readGeminiKey(file)).toThrow(expect.objectContaining({ message: expect.not.stringContaining("utf16-test-value") }));
+    }
+  });
+
   it("明示した（required）のに存在しない・ディレクトリは、エラー。明示しない既定の .env がなければ、空", () => {
     expect(() => readEnvFile(path.join(dir, "missing.env"), { required: true })).toThrow(/見つかりません/);
     expect(() => readGeminiKey(path.join(dir, "missing.env"), { required: true })).toThrow(/見つかりません/);

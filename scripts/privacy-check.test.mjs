@@ -18,7 +18,9 @@ import {
   mask,
   namesFromNameStatus,
   parseArgs,
+  parseCatFileBatch,
   parseHistoryLog,
+  parseTree,
   redact,
   scanText,
   summarize,
@@ -552,59 +554,71 @@ describe("isBinaryFile", () => {
   });
 });
 
+/**
+ * 使い捨ての git リポジトリ（利用者の git の設定は読まない）を作る。run() は、コマンドとその部品（#119 で分けた）を
+ * リポジトリの scripts/ に写して実行する（写したファイルは、commit しないので、中身は調べられない）。
+ */
+function createRepo() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-privacy-repo-"));
+  const dir = path.join(root, "repo");
+  fs.mkdirSync(dir);
+  const gitConfig = path.join(root, "gitconfig");
+  fs.writeFileSync(gitConfig, "");
+  const env = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: gitConfig,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@example.com",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@example.com",
+    PRIVACY_TERMS_FILE: "",
+  };
+  const git = (...args) => execFileSync("git", ["-C", dir, ...args], { env, encoding: "utf8" }).trim();
+  const write = (name, content) => {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), content);
+  };
+  const commit = (message = "c") => {
+    git("add", "-A");
+    git("commit", "-q", "-m", message);
+  };
+  const run = (...args) => {
+    fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+    for (const name of ["privacy-check.mjs", "privacyPatterns.mjs", "privacyGit.mjs"]) {
+      fs.copyFileSync(path.join(process.cwd(), "scripts", name), path.join(dir, "scripts", name));
+    }
+    return spawnSync(process.execPath, [path.join(dir, "scripts", "privacy-check.mjs"), ...args], { env, encoding: "utf8" });
+  };
+  git("init", "-q");
+  const remove = () => fs.rmSync(root, { recursive: true, force: true });
+  return { root, dir, git, write, commit, run, remove };
+}
+
 describe("コマンド全体（使い捨ての git リポジトリで実行する）", () => {
   // コミットの件名・ファイル名・UTF-16 の README.md・改行をまたぐ語を、履歴に入れて、実際に実行する。
   it("UTF-16 の README.md の履歴と、改行をまたぐ語を検出し、件名・ファイル名の中の値を、標準出力に出さない", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pageviz-privacy-repo-"));
+    const repo = createRepo();
     try {
-      const gitConfig = path.join(dir, "..", `${path.basename(dir)}.gitconfig`);
-      fs.writeFileSync(gitConfig, "");
-      const env = {
-        ...process.env,
-        GIT_CONFIG_GLOBAL: gitConfig,
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_AUTHOR_NAME: "Test",
-        GIT_AUTHOR_EMAIL: "test@example.com",
-        GIT_COMMITTER_NAME: "Test",
-        GIT_COMMITTER_EMAIL: "test@example.com",
-        PRIVACY_TERMS_FILE: "",
-      };
-      const git = (...args) => execFileSync("git", ["-C", dir, ...args], { env, encoding: "utf8" }).trim();
-      const write = (name, content) => {
-        fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
-        fs.writeFileSync(path.join(dir, name), content);
-      };
-      git("init", "-q");
       // 1. ファイル名と件名に、個人の語とトークン
       // 中身にも検出があるので、場所の表示（[ファイル] <パス>）に、ファイル名の中の語が載る
-      write(`notes/${fakeName()}.txt`, `連絡 ${fakeToken()}\n`);
-      git("add", "-A");
-      git("commit", "-q", "-m", `追加 ${fakeName()} ${fakeToken()}`);
+      repo.write(`notes/${fakeName()}.txt`, `連絡 ${fakeToken()}\n`);
+      repo.commit(`追加 ${fakeName()} ${fakeToken()}`);
       // 2. UTF-16LE の README.md に、改行をまたぐ語。3 で消す（履歴にだけ残る）
-      write("README.md", utf16le("# 題\n宛先は架空\n太郎 です\n"));
-      git("add", "-A");
-      git("commit", "-q", "-m", "README");
-      const readmeCommit = git("rev-parse", "--short", "HEAD");
-      write("README.md", utf16le("# 題\n"));
+      repo.write("README.md", utf16le("# 題\n宛先は架空\n太郎 です\n"));
+      repo.commit("README");
+      const readmeCommit = repo.git("rev-parse", "--short", "HEAD");
+      repo.write("README.md", utf16le("# 題\n"));
       // 3. UTF-8 のファイルにも、改行をまたぐ語。4 で消す
-      write("a.txt", "宛先は架空\n太郎です\n");
-      git("add", "-A");
-      git("commit", "-q", "-m", "a");
-      const aCommit = git("rev-parse", "--short", "HEAD");
-      fs.rmSync(path.join(dir, "a.txt"));
-      git("add", "-A");
-      git("commit", "-q", "-m", "b");
+      repo.write("a.txt", "宛先は架空\n太郎です\n");
+      repo.commit("a");
+      const aCommit = repo.git("rev-parse", "--short", "HEAD");
+      fs.rmSync(path.join(repo.dir, "a.txt"));
+      repo.commit("b");
 
-      const termsFile = path.join(dir, "..", `${path.basename(dir)}.terms.txt`);
+      const termsFile = path.join(repo.root, "terms.txt");
       fs.writeFileSync(termsFile, `${fakeName()}\n`);
-      fs.mkdirSync(path.join(dir, "scripts"));
-      // コマンドと、その部品（#119 で分けた）を写す
-      for (const name of ["privacy-check.mjs", "privacyPatterns.mjs", "privacyGit.mjs"]) {
-        fs.copyFileSync(path.join(process.cwd(), "scripts", name), path.join(dir, "scripts", name));
-      }
-      const result = spawnSync(process.execPath, [path.join(dir, "scripts", "privacy-check.mjs"), "--terms", termsFile], { env, encoding: "utf8" });
-      fs.rmSync(termsFile, { force: true });
-      fs.rmSync(gitConfig, { force: true });
+      const result = repo.run("--terms", termsFile);
 
       const out = result.stdout;
       expect(result.status, result.stderr).toBe(1);
@@ -622,9 +636,155 @@ describe("コマンド全体（使い捨ての git リポジトリで実行す�
       expect(out).toMatch(/^\[コミットメッセージ\]:\d+ {2}トークン類/m);
       expect(out).toMatch(/^\[ファイル\] notes\/\S+\.txt:1 {2}トークン類/m);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      repo.remove();
     }
   }, 30_000); // git を何度も起動する。単独では 2 秒ほどだが、全体のテストの並列実行で負荷が高いと、既定の 5 秒を超えることがある
+});
+
+// ---- #107 の抜け穴の修正 ----
+
+describe("追跡ファイルは、push される HEAD の中身を調べる（#107）", () => {
+  it("作業ツリーで消した・削除した値も、HEAD に残っていれば検出する（commit していないだけの変更で、素通りさせない）", () => {
+    const repo = createRepo();
+    try {
+      repo.write("edited.txt", `鍵 ${fakeToken()}\n`);
+      repo.write("deleted.txt", `鍵 ${fakeToken()}\n`);
+      repo.write("utf16.md", utf16le(`鍵 ${fakeToken()}\n`));
+      repo.commit();
+      repo.write("edited.txt", "消した\n");
+      fs.rmSync(path.join(repo.dir, "deleted.txt"));
+      repo.write("utf16.md", utf16le("消した\n"));
+
+      // 履歴の範囲を空にして、ファイルの検査だけで見つかることを確かめる
+      const result = repo.run("--base", "HEAD");
+
+      expect(result.status, result.stderr).toBe(1);
+      for (const name of ["edited.txt", "deleted.txt", "utf16.md"]) {
+        expect(result.stdout).toContain(`[ファイル] ${name}:1  トークン類`);
+      }
+      // 作業ツリーで削除しただけのファイルは、「読めなかったファイル」ではない
+      expect(result.stdout).not.toContain("読めなかったファイル");
+      expect(result.stdout).not.toContain("[作業ツリー]");
+    } finally {
+      repo.remove();
+    }
+  }, 30_000);
+
+  it("commit していない作業ツリーの値も、「作業ツリー」として検出する（HEAD と同じ内容・改行コードだけの違いは、二重に数えない）", () => {
+    const repo = createRepo();
+    try {
+      repo.write("edited.txt", "まだ何もない\n");
+      repo.write("same.txt", `一行目\n鍵 ${fakeToken()}\n`);
+      repo.write("crlf.txt", `一行目\n鍵 ${fakeToken()}\n`);
+      repo.commit();
+      repo.write("edited.txt", `鍵 ${fakeToken()}\n`);
+      repo.write("crlf.txt", `一行目\r\n鍵 ${fakeToken()}\r\n`);
+      repo.write("staged.txt", `鍵 ${fakeToken()}\n`);
+      repo.git("add", "staged.txt");
+
+      const result = repo.run("--base", "HEAD");
+
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stdout).toContain("[作業ツリー] edited.txt:1  トークン類");
+      expect(result.stdout).toContain("[作業ツリー] staged.txt:1  トークン類");
+      expect(result.stdout).toContain("[ファイル] same.txt:2  トークン類");
+      expect(result.stdout).toContain("[ファイル] crlf.txt:2  トークン類");
+      expect(result.stdout).not.toContain("[作業ツリー] same.txt");
+      expect(result.stdout).not.toContain("[作業ツリー] crlf.txt");
+      expect(result.stdout).toContain("検出: 4 件");
+    } finally {
+      repo.remove();
+    }
+  }, 30_000);
+
+  it("HEAD の中身が読めない文字コードなら、作業ツリーで直していても「読めなかったファイル」にする", () => {
+    const repo = createRepo();
+    try {
+      repo.write("broken.txt", Buffer.from([0x41, 0xff, 0x42]));
+      repo.commit();
+      repo.write("broken.txt", "直した\n");
+
+      const result = repo.run("--base", "HEAD");
+
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stdout).toContain("読めなかったファイル: 1 個");
+      expect(result.stdout).toContain("broken.txt（UNDECODABLE）");
+    } finally {
+      repo.remove();
+    }
+  }, 30_000);
+});
+
+describe("--base は、commit を指す値だけを受け付ける（#107）", () => {
+  it("「-」で始まる値は、エラー（git log の追加のオプションとして解釈させない）", () => {
+    expect(() => parseArgs(["--base=-S"])).toThrow(/「-」で始められません/);
+    expect(() => parseArgs(["--base", "-G"])).toThrow(/「-」で始められません/);
+  });
+
+  it("コマンドは、「-」で始まる値・存在しない ref・commit でないものを、引数のエラー（終了コード 2）にして、検査を始めない", () => {
+    const repo = createRepo();
+    try {
+      repo.write("a.txt", "x\n");
+      repo.commit();
+      for (const base of ["-S", "-Gx", "no-such-ref", "HEAD:a.txt", "HEAD..HEAD"]) {
+        const result = repo.run(`--base=${base}`);
+        expect([base, result.status]).toEqual([base, 2]);
+        expect(result.stderr).toContain("引数のエラー");
+        expect(result.stdout).toBe("");
+      }
+      expect(repo.run("--base", "HEAD").status).toBe(0);
+    } finally {
+      repo.remove();
+    }
+  }, 30_000);
+});
+
+describe("長い入力でも、線形の時間で終わる（#107）", () => {
+  // 二乗の時間の正規表現では、この長さで 1 秒を超える。線形なら数 ms。
+  it.each([
+    ["スラッシュの連続", "/".repeat(60_000) + "x"],
+    ["バックスラッシュの連続", "\\".repeat(60_000) + "x"],
+    ["「@」のない英数字の連続（base64・圧縮済みのコードなど）", "a".repeat(60_000)],
+  ])("%s", (_, text) => {
+    const start = performance.now();
+    expect(findIssues(text)).toEqual([]);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  it("直前の一致の続きや、区切りの連続の 2 つ目から始まる値は、これまでどおり検出する（線形化で、検出を減らさない）", () => {
+    // 無害なアドレスの一致が終わった位置から、2 件目のアドレスが始まる
+    expect(cats(["user@example.com", "-taro", "@", "gmail.com"].join(""))).toEqual(["メールアドレス"]);
+    expect(cats(["/home/", "alice", "//home/", "bob"].join(""))).toEqual(["ユーザー名つきのパス", "ユーザー名つきのパス"]);
+    expect(cats(["file:///", "home/", "alice"].join(""))).toEqual(["ユーザー名つきのパス"]);
+    expect(cats(["file:///C:/", "Users/", "alice"].join(""))).toEqual(["ユーザー名つきのパス"]);
+  });
+});
+
+describe("git の出力の解釈（HEAD の中身の読み取り）", () => {
+  const a = "a".repeat(40);
+  const b = "b".repeat(40);
+
+  it("parseTree: git ls-tree -r -z の出力から、blob のパスと oid を取り出す（非 ASCII・空白・タブを含むパスも）。サブモジュールは除く", () => {
+    const output = [`100644 blob ${a}\t新しい 資料.md`, `160000 commit ${b}\tvendor/sub`, `120000 blob ${b}\tdir/a\tb`, ""].join("\0");
+    expect(parseTree(output)).toEqual([
+      { path: "新しい 資料.md", oid: a },
+      { path: "dir/a\tb", oid: b },
+    ]);
+    expect(parseTree("")).toEqual([]);
+  });
+
+  it("parseCatFileBatch: git cat-file --batch の出力を、大きさで区切って読む（中身の改行・NUL を区切りと取り違えない。missing は除く）", () => {
+    const content = Buffer.from("一行目\n二行目\0\n", "utf8");
+    const output = Buffer.concat([
+      Buffer.from(`${a} blob ${content.length}\n`),
+      content,
+      Buffer.from(`\n${"c".repeat(40)} missing\n${b} blob 0\n\n`),
+    ]);
+    const blobs = parseCatFileBatch(output);
+    expect([...blobs.keys()]).toEqual([a, b]);
+    expect(blobs.get(a).equals(content)).toBe(true);
+    expect(blobs.get(b).length).toBe(0);
+  });
 });
 
 // #119: 部品の分け方（配布用ビルドの混入検査が、Git 向けのコマンドに依存しない）と、ロックファイルの定義の一本化
