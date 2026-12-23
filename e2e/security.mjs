@@ -16,6 +16,7 @@
 //      <title><head></title> で前置きを吸収させる・window.URL などを差し替えて、内部のアンカーのクリックを、外部 URL を
 //      開く依頼にすり替える・SVG の <a xlink:href> や空の href で viewer を移動させる（#47）
 import { createPixelReader } from "./helpers/pixels.mjs";
+import { runBeforeToggleChecks } from "./helpers/securityBeforeToggle.mjs";
 import { DESKTOP_LAUNCH, findViewerFrame, hasOverlay, mockGemini, openSender, overlayGone, seedStorage, sleep, tabIdOf, waitForViewerFrame } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 import { runDocumentChecks } from "./helpers/securityDocument.mjs";
@@ -291,6 +292,7 @@ ${["write", "close", "open", "body", "head", "documentElement", "baseURI", "addE
   const { pixel } = await createPixelReader(context);
   const env = { context, sw, id, check, url, origin, send, viewerOf, open, restore, leaks, linked, pixel, settleOn: makeSettleOn(pixel) };
   await runTopLayerChecks(env); // e2e/helpers/securityTopLayer.mjs
+  await runBeforeToggleChecks(env); // e2e/helpers/securityBeforeToggle.mjs（#106）
 
   // ---------- F. 生成物が、viewer と親をつなぐポートを奪う（#37） ----------
   // 奪えれば、利用者が、図解の（リンクではない）どこかを 1 回押すだけで、ページ由来のデータを載せた URL を、

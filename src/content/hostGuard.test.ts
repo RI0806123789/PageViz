@@ -105,6 +105,14 @@ describe("guardHost", () => {
     expect(onLost).not.toHaveBeenCalled();
   });
 
+  it("見張りを始める前に書き換えられていた属性も、始めるときに戻す（MutationObserver は、後からの変化しか知らせない。#106）", () => {
+    const hostAttributes = new Map(host.getAttributeNames().map((name) => [name, host.getAttribute(name) ?? ""]));
+    host.setAttribute("inert", "");
+    start({ hostAttributes });
+    expect(host.hasAttribute("inert")).toBe(false);
+    expect(onAttributesRestored).toHaveBeenCalledTimes(1);
+  });
+
   it("文書から取り外されたら、結果を失ったと知らせる", async () => {
     start();
     host.remove();
