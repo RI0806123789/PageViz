@@ -8,7 +8,7 @@ import { near } from "./pixels.mjs";
  * @param {object} env security.mjs のスイートの文脈（context, sw, id, check, url, origin, send, open, restore, settleOn）
  */
 export async function runHostChecks(env) {
-  const { context, sw, id, check, url, origin, send, open, restore, settleOn } = env;
+  const { context, sw, id, check, url, origin, send, restore, settleOn } = env;
 
   // ---------- G. ホストページによる、ホストの改変・組み込みの覆い隠し・storage の読み取り（#46） ----------
   {
