@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DESKTOP_LAUNCH, REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, findViewerFrame, openSender, overlayGone, seedStorage, serveHtml, tabIdOf, tallArticle } from "./helpers/shared.mjs";
+import { DESKTOP_LAUNCH, DRAW_UNIT_MAX_MS, REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, findViewerFrame, openSender, overlayGone, seedStorage, serveHtml, tabIdOf, tallArticle } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 import { cursorTips, scrollThroughDrawing, seekDrawStep } from "./helpers/drawing.mjs";
@@ -14,7 +14,6 @@ import { loadTsModule } from "../scripts/loadTs.mjs";
 
 // 描画の時間配分は、実装の値をそのまま使う（書き写すと、本体を変えたときに、ずれても気づけない）。
 const { LEAD_MIN_MS } = await loadTsModule("src/viewer/drawPlan.ts");
-const { DRAW_UNIT_MAX_MS } = await loadTsModule("src/shared/constants.ts");
 
 const ORIGINAL = [255, 228, 181];
 const WHITE = [255, 255, 255];

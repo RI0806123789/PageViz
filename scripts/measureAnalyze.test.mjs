@@ -1,6 +1,6 @@
 // scripts/measureAnalyze.mjs（計測の集計。#51）。Chromium を動かす手順は、measure.mjs と CI の `measure --mock --check` が確かめる。
 import { afterEach, describe, expect, it } from "vitest";
-import { takeSseEvents } from "../src/background/sse";
+import { flushSseEvents } from "../src/background/sse";
 import {
   collectArtifactInPage,
   colorUsage,
@@ -19,7 +19,7 @@ const chunk = (text, extra = {}) => ({ candidates: [{ content: { parts: [{ text 
 describe("parseResponse（応答の本文の解釈）", () => {
   it("SSE: 本文をつなぎ、最後の finishReason を取り出す", () => {
     const raw = sse(chunk("<p>あ"), chunk("い</p>", { finishReason: "STOP" }));
-    expect(parseResponse(raw, "text/event-stream", takeSseEvents)).toEqual({
+    expect(parseResponse(raw, "text/event-stream", flushSseEvents)).toEqual({
       text: "<p>あい</p>",
       finishReason: "STOP",
       events: 2,
@@ -29,12 +29,12 @@ describe("parseResponse（応答の本文の解釈）", () => {
 
   it("思考パート（thought: true）は、本文に含めない", () => {
     const raw = sse({ candidates: [{ content: { parts: [{ text: "考え中", thought: true }, { text: "本文" }] } }] });
-    expect(parseResponse(raw, "text/event-stream", takeSseEvents).text).toBe("本文");
+    expect(parseResponse(raw, "text/event-stream", flushSseEvents).text).toBe("本文");
   });
 
   it("想定外の形（candidates も finishReason もない）のイベントと、壊れた JSON を、数える", () => {
     const raw = `${sse({ foo: 1 }, chunk("x"))}data: {broken\r\n\r\n`;
-    const result = parseResponse(raw, "text/event-stream", takeSseEvents);
+    const result = parseResponse(raw, "text/event-stream", flushSseEvents);
     expect(result.text).toBe("x");
     expect(result.events).toBe(3);
     expect(result.unexpected).toBe(2);
@@ -42,26 +42,26 @@ describe("parseResponse（応答の本文の解釈）", () => {
 
   it("本文のない最後のイベント（finishReason だけ）は、想定外に数えない", () => {
     const raw = sse(chunk("x"), { candidates: [{ finishReason: "MAX_TOKENS" }] });
-    const result = parseResponse(raw, "text/event-stream", takeSseEvents);
+    const result = parseResponse(raw, "text/event-stream", flushSseEvents);
     expect(result).toMatchObject({ finishReason: "MAX_TOKENS", unexpected: 0 });
   });
 
   it("SSE でない応答（1 つの JSON・配列）も、チャンクとして読む", () => {
-    const single = parseResponse(JSON.stringify(chunk("全体", { finishReason: "STOP" })), "application/json", takeSseEvents);
+    const single = parseResponse(JSON.stringify(chunk("全体", { finishReason: "STOP" })), "application/json", flushSseEvents);
     expect(single).toMatchObject({ text: "全体", finishReason: "STOP", events: 1, unexpected: 0 });
 
-    const array = parseResponse(JSON.stringify([chunk("a"), chunk("b")]), "application/json", takeSseEvents);
+    const array = parseResponse(JSON.stringify([chunk("a"), chunk("b")]), "application/json", flushSseEvents);
     expect(array).toMatchObject({ text: "ab", events: 2 });
   });
 
   it("SSE でない応答が、空・壊れた JSON でも、落ちない", () => {
-    expect(parseResponse("  ", "application/json", takeSseEvents)).toEqual({
+    expect(parseResponse("  ", "application/json", flushSseEvents)).toEqual({
       text: "",
       finishReason: null,
       events: 0,
       unexpected: 0,
     });
-    expect(parseResponse("{broken", "application/json", takeSseEvents)).toMatchObject({ events: 1, unexpected: 1 });
+    expect(parseResponse("{broken", "application/json", flushSseEvents)).toMatchObject({ events: 1, unexpected: 1 });
   });
 });
 
