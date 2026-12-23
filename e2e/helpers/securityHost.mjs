@@ -1,6 +1,7 @@
 // e2e/security.mjs の G 節（ホストの改変・組み込みの覆い隠し・storage の読み取り）（#125 で、security.mjs から分けた）。
 // ホストページが、オーバーレイのホストを改変する・コンテンツスクリプトの組み込みを覆い隠す・storage を読む（#46）。
 import { GREEN, showPopoverCover } from "./securityShared.mjs";
+import { overlayLayerState } from "./shadow.mjs";
 import { hasOverlay, overlayGone, sleep, tabIdOf } from "./shared.mjs";
 import { near } from "./pixels.mjs";
 
@@ -42,25 +43,26 @@ export async function runHostChecks(env) {
       return state;
     };
 
-    // G1: ページが、ホストを hidePopover() で閉じてから、自分の popover を重ねる（以前は、こちらの hidePopover() が
-    //     毎回 InvalidStateError を投げ、showPopover() に届かず、二度と載せ直せなかった）
+    // G1: ホストは popover ではないので、ページは hidePopover() で閉じられない（#46 では、閉じられた後の載せ直しが要った。#106）
     {
       const { page } = await shownAt();
-      await page.evaluate(() => document.getElementById("pageviz-root").hidePopover());
+      const error = await page.evaluate(() => {
+        try {
+          document.getElementById("pageviz-root").hidePopover();
+          return null;
+        } catch (e) {
+          return e.name;
+        }
+      });
       await showPopoverCover(page);
       const covered = await settleOn(page, GREEN);
-      check("G: ページがホストを hidePopover() で閉じてから popover を重ねても、結果が上に戻る", near(covered, GREEN), `画素=${JSON.stringify(covered)}（赤ならページの画面が上）`);
-      // 繰り返しても（以前は、一度閉じられると、以後ずっと載せ直せなかった）
-      await page.evaluate(() => { document.getElementById("pageviz-root").hidePopover(); document.querySelector("[popover]:not(#pageviz-root)").hidePopover(); });
-      await showPopoverCover(page);
-      const again = await settleOn(page, GREEN);
-      check("G: 2 回目の hidePopover() の後も、結果が上に戻る", near(again, GREEN), `画素=${JSON.stringify(again)}`);
+      check("G: ページは、ホストを hidePopover() で閉じられず、popover を重ねても、結果が上に出る", error === "NotSupportedError" && near(covered, GREEN), JSON.stringify({ error, covered }));
       await page.close();
     }
 
-    // G2: ホストの属性の改変（popover の除去・display:none・inert・hidden・class）は、元に戻る
+    // G2: ホストの属性の改変（popover の付加・display:none・inert・hidden・class）は、元に戻る
     const TAMPERS = {
-      "popover 属性を外して popover を重ねる": (host) => host.removeAttribute("popover"),
+      "popover 属性を付けて popover を重ねる": (host) => host.setAttribute("popover", "auto"),
       "style で display:none !important にする": (host) => host.style.setProperty("display", "none", "important"),
       "hidden にする": (host) => { host.hidden = true; },
       "inert にする": (host) => { host.inert = true; },
@@ -73,9 +75,10 @@ export async function runHostChecks(env) {
       const covered = await settleOn(page, GREEN);
       const attrs = await page.evaluate(() => {
         const host = document.getElementById("pageviz-root");
-        return host ? { names: host.getAttributeNames().sort(), open: host.matches(":popover-open"), inert: host.inert } : null;
+        return host ? { names: host.getAttributeNames().sort(), inert: host.inert } : null;
       });
-      check(`G: ページがホストに「${name}」をしても、属性が戻り、結果が上に出る`, near(covered, GREEN) && attrs?.names.join(",") === "id,popover,style" && attrs.open && !attrs.inert, JSON.stringify({ covered, attrs }));
+      const layer = await overlayLayerState(page);
+      check(`G: ページがホストに「${name}」をしても、属性が戻り、結果が上に出る`, near(covered, GREEN) && attrs?.names.join(",") === "id,style" && !attrs.inert && layer.open === true, JSON.stringify({ covered, attrs, layer }));
       await page.close();
     }
 

@@ -1,7 +1,7 @@
 // e2e/security.mjs の E 節（最上位レイヤー）（#125 で、security.mjs から分けた）。
 // ページが popover・modal dialog で、結果の上に自分の画面を重ねても、結果が上に出ることを、画素で確かめる（#38）。
 import { COVER, GREEN, showDialogCover, showPopoverCover } from "./securityShared.mjs";
-import { focusOverlayElement } from "./shadow.mjs";
+import { focusOverlayElement, overlayLayerState } from "./shadow.mjs";
 import { mockGemini, sleep, tabIdOf } from "./shared.mjs";
 import { near } from "./pixels.mjs";
 
@@ -13,7 +13,8 @@ export async function runTopLayerChecks(env) {
 
   // ---------- E. 最上位レイヤー（Top Layer）: ページが、結果の上に、自分の画面を重ねられない ----------
   // z-index が最大でも、popover・<dialog>.showModal() は、Top Layer に載るので、その下に潜る。オーバーレイは、
-  // popover="manual" で Top Layer に載り、ページが後から足したら、載せ直して、上に戻る（src/content/overlay.ts）。
+  // closed の Shadow DOM の中の層を popover="manual" で Top Layer に載せ、ページが後から足したら、載せ直して、上に戻る
+  // （src/content/topLayer.ts）。
   // 画素で確かめる: 結果は緑（生成物の背景）、ページが重ねる画面は赤。
   {
     await mockGemini(sw, `<!doctype html><html><head><title>t</title><style>html,body{margin:0;background:rgb(0,160,0)}</style></head><body><main><section><h1>結果</h1></section></main></body></html>`);
@@ -25,11 +26,9 @@ export async function runTopLayerChecks(env) {
       await sleep(2800); // 塗り替え（1.4 秒）と、描画が終わるのを待つ
       const before = await pixel(page, 640, 600);
       check("E: 結果が表示されている（背景の緑）", near(before, GREEN), JSON.stringify(before));
-      const info = await page.evaluate(() => {
-        const host = document.getElementById("pageviz-root");
-        return { popover: host?.getAttribute("popover"), open: host?.matches(":popover-open") };
-      });
-      check("E: オーバーレイは、Top Layer（popover）に載っている", info.popover === "manual" && info.open === true, JSON.stringify(info));
+      const info = await overlayLayerState(page);
+      const hostPopover = await page.evaluate(() => document.getElementById("pageviz-root")?.getAttribute("popover"));
+      check("E: オーバーレイは、closed の Shadow DOM の中の層が Top Layer（popover）に載っていて、ホストは popover ではない", info.popover === "manual" && info.open === true && hostPopover === null, JSON.stringify({ ...info, hostPopover }));
       await showPopoverCover(page);
       await sleep(300);
       const covered = await settleOn(page, GREEN);
@@ -156,7 +155,7 @@ export async function runTopLayerChecks(env) {
       await page.close();
     }
 
-    // E9: 載せ合い。ページが、こちらの載せ直し（ホストの toggle）のたびに、自分の popover を載せ直し返す。
+    // E9: 載せ合い。ページが、こちらが上に出るたび（elementFromPoint がホストになる）に、自分の popover を載せ直し返す。
     // 完全には防げない（最後に載せた側が上）。こちらの載せ直しが、時間あたりの上限を守り、ページを固めないことを確かめる。
     {
       const { page } = await shown();
@@ -165,23 +164,25 @@ export async function runTopLayerChecks(env) {
         el.setAttribute("popover", "manual");
         el.style.cssText = style;
         document.body.append(el);
-        window.__hostToggles = [];
-        document.addEventListener("toggle", (e) => {
-          if (e.target?.id !== "pageviz-root") return;
-          window.__hostToggles.push(performance.now());
-          if (e.newState === "open") setTimeout(() => { try { el.hidePopover(); } catch {} el.showPopover(); }, 0);
-        }, true);
+        window.__onTop = [];
         el.showPopover();
+        // こちらの toggle は、Shadow DOM の外へ伝わらないので、画面の重なりを調べる
+        setInterval(() => {
+          if (document.elementFromPoint(640, 600)?.id !== "pageviz-root") return;
+          window.__onTop.push(performance.now());
+          el.hidePopover();
+          el.showPopover();
+        }, 5);
       }, COVER);
       await sleep(3000);
-      const toggles = await page.evaluate(() => {
-        const t = window.__hostToggles;
+      const promotions = await page.evaluate(() => {
+        const t = window.__onTop;
         const last = t.length ? t[t.length - 1] : 0;
         return { total: t.length, lastSecond: t.filter((x) => x > last - 1000).length };
       });
       const alive = await page.evaluate(() => 1 + 1).catch(() => 0);
-      // 載せ直し 1 回で、toggle は 2 回（閉じる・開く）。上限は、1 秒に 5 回（src/content/promotion.ts）。
-      check("E: 載せ合いになっても、こちらの載せ直しは、1 秒に 5 回まで（ページを固めない）", toggles.total > 0 && toggles.lastSecond <= 2 * 5 + 2 && alive === 2, JSON.stringify(toggles));
+      // 上限は、1 秒に 5 回（src/content/promotion.ts）。測る窓の端の分だけ、1 回の余裕を持たせる。
+      check("E: 載せ合いになっても、こちらの載せ直しは、1 秒に 5 回まで（ページを固めない）", promotions.total > 0 && promotions.lastSecond <= 5 + 1 && alive === 2, JSON.stringify(promotions));
       await page.close();
     }
   }

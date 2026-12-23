@@ -1,9 +1,14 @@
 // 最上位レイヤー（Top Layer）への載せ直し。overlay.ts から分けた（#51。overlayState には依存しない）。
 //
 // z-index が最大でも、ページ側の <dialog>.showModal()・popover・全画面表示は、Top Layer に載るので、その下に潜る
-// （結果が隠れる。ページが、自分の画面を、結果の上に重ねられる）。そこで、ホストを popover="manual" にして、
+// （結果が隠れる。ページが、自分の画面を、結果の上に重ねられる）。そこで、オーバーレイの層を popover="manual" にして、
 // Top Layer に載せる（後から載ったものほど上）。popover に対応していないブラウザでは、従来のまま（z-index）。
 // ページが、その後に、Top Layer の要素を足したら、載せ直して、上に戻す。
+//
+// popover にするのは、ホストではなく、closed の Shadow DOM の中の層（overlayDom.ts の .layer。#106）。
+// ホストはページの Light DOM にあるので、ホストを popover にしていた頃は、ページが window の capture の
+// beforetoggle で、進入を preventDefault で取り消し（以後の載せ直しも、すべて）、属性を書き換えられた。
+// Shadow DOM の中の要素の beforetoggle・toggle は、composed でないので外へ伝わらず、ページは要素にも触れられない。
 //
 // 載せ直しのきっかけ（#38）:
 //   1. 覆われたこと（IntersectionObserver v2 の trackVisibility）。オーバーレイの最前面に置いた、全画面・透明の見張り
@@ -41,16 +46,16 @@ export function supportsPopover(el: HTMLElement): boolean {
   return "popover" in el && typeof el.showPopover === "function" && typeof el.hidePopover === "function";
 }
 
-/** ホストを、popover にしておく（ページに追加した後に、enterTopLayer で載せる）。非対応なら、何もしない。 */
-export function preparePopover(host: HTMLElement): void {
-  if (supportsPopover(host)) host.popover = "manual";
+/** 層を、popover にしておく（ページに追加した後に、enterTopLayer で載せる）。非対応なら、何もしない。 */
+export function preparePopover(layer: HTMLElement): void {
+  if (supportsPopover(layer)) layer.popover = "manual";
 }
 
-/** ホストを、Top Layer に載せる。載せられなければ（非対応・例外）false。ページに追加した後に呼ぶ。 */
-export function enterTopLayer(host: HTMLElement): boolean {
-  if (!supportsPopover(host)) return false;
+/** 層を、Top Layer に載せる。載せられなければ（非対応・例外）false。ページに追加した後に呼ぶ。 */
+export function enterTopLayer(layer: HTMLElement): boolean {
+  if (!supportsPopover(layer)) return false;
   try {
-    host.showPopover();
+    layer.showPopover();
     return true;
   } catch {
     return false;
@@ -58,8 +63,8 @@ export function enterTopLayer(host: HTMLElement): boolean {
 }
 
 export interface TopLayerOptions {
-  /** Top Layer に載っているホスト */
-  host: HTMLElement;
+  /** Top Layer に載っている層（closed の Shadow DOM の中） */
+  layer: HTMLElement;
   /** 覆われていないかを見張る、全画面・透明の要素（Shadow DOM の最前面） */
   sentinel: HTMLElement;
   /** 見張りの終わり（abort されたら、タイマー・観測を片付ける） */
@@ -75,7 +80,7 @@ export interface TopLayerHandle {
 
 /** ページが、Top Layer の要素を足したら、載せ直す（hide → show で、いちばん上に戻る）。 */
 export function keepOnTopLayer(options: TopLayerOptions): TopLayerHandle {
-  const { host, sentinel, signal } = options;
+  const { layer, sentinel, signal } = options;
   // Top Layer に載せ直した時刻（直近の窓の中だけ。ページとの、載せ合いの頻度の上限に使う）
   const promotionTimes: number[] = [];
   let promoteTimer: number | null = null;
@@ -92,18 +97,11 @@ export function keepOnTopLayer(options: TopLayerOptions): TopLayerHandle {
       schedule(wait); // 上限を超えた。捨てずに、窓が空くまで遅らせる
       return;
     }
-    // hide と show を、同じ処理の中で続けて行う。間に描画が挟まらないので、ホストの中のフォーカス（閉じるボタン・
+    // hide と show を、同じ処理の中で続けて行う。間に描画が挟まらないので、層の中のフォーカス（閉じるボタン・
     // 結果の iframe）は、外れない（実 Chromium で確かめた。e2e/security.mjs の E8）。
-    // hide と show の失敗は、分けて扱う（#46）。以前は同じ try の中で、ページが host.hidePopover() で先に閉じると、
-    // こちらの hidePopover() が毎回 InvalidStateError を投げ、showPopover() に届かず、二度と載せ直せなかった。
     try {
-      if (host.matches(":popover-open")) host.hidePopover();
-    } catch {
-      // すでに閉じている・popover でなくなった。show へ進む
-    }
-    try {
-      if (host.popover !== "manual") host.popover = "manual"; // ページが popover 属性を外していても、載せられるように
-      host.showPopover();
+      if (layer.matches(":popover-open")) layer.hidePopover();
+      layer.showPopover();
       promotionTimes.push(performance.now());
     } catch {
       // 載せ直せない（文書から外された、など。hostGuard.ts が扱う）。そのままにする
@@ -151,20 +149,11 @@ export function keepOnTopLayer(options: TopLayerOptions): TopLayerHandle {
   }
 
   // 2. ページの Top Layer の切り替え（速く反応するための経路。ページが止めても、1 が働く）
+  // こちらの層の toggle は、Shadow DOM の外へ伝わらないので、ここには届かない。
   const isTopLayerElement = (target: EventTarget | null): boolean =>
-    target instanceof Element && target !== host && elMatches(target, "[popover], dialog");
+    target instanceof Element && elMatches(target, "[popover], dialog");
   addListener(document, "toggle", (event) => isTopLayerElement(event.target) && schedule(), { capture: true, signal });
   addListener(document, "fullscreenchange", () => schedule(), { capture: true, signal });
-  // ページが、ホスト自身を hidePopover() で閉じた（#46）。自分の載せ直し（hide → show）では、閉じたままにならないので、
-  // 閉じているときだけ反応する（載せ直しの繰り返しにならない）。
-  addListener(
-    host,
-    "toggle",
-    () => {
-      if (!host.matches(":popover-open")) schedule();
-    },
-    { signal },
-  );
   // <dialog> は、showModal() で、open 属性が付く。
   const root = docRoot(document);
   if (root) {
