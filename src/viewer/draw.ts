@@ -37,6 +37,7 @@ import {
   docHead,
   docRoot,
   hasClass,
+  isElement,
   removeClasses,
   rectOf,
   removeListener,
@@ -181,7 +182,7 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
         return;
       }
       const target = event.target;
-      if (target instanceof Element && hasClass(target, "pv-on")) release(target);
+      if (isElement(target) && hasClass(target, "pv-on")) release(target);
     });
   }
 
@@ -319,7 +320,7 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
       live.forEach(clearStep);
       return null;
     }
-    styleEl = createElementIn(doc, "style") as HTMLStyleElement;
+    styleEl = createElementIn(doc, "style");
     styleEl.textContent = STYLE;
     (docHead(doc) ?? root).append(styleEl);
     addListener(doc, "animationend", onAnimationEnd, true);

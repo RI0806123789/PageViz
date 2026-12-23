@@ -81,7 +81,12 @@ function discardDrawing(): void {
 function findAnchorElement(name: string): Element | null {
   const byId = elementByIdIn(document, name);
   if (byId) return byId;
-  return queryAllOf(docRoot(document), "a[name]").find((el) => attributeOf(el, "name") === name) ?? null;
+  // Array.prototype.find は、生成物が差し替えられるので、添字で走査する（#117）。
+  const anchors = queryAllOf(docRoot(document), "a[name]");
+  for (let i = 0; i < anchors.length; i += 1) {
+    if (attributeOf(anchors[i]!, "name") === name) return anchors[i]!;
+  }
+  return null;
 }
 
 function scrollToAnchor({ raw, decoded }: AnchorTarget): void {
