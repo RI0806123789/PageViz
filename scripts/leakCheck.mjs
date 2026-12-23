@@ -8,18 +8,18 @@
 //      （Vite は public/ の中身を、拡張子によらず dist/ へ写すため）
 // 中身は、拡張子から画像・フォントなどのバイナリと分かるファイルを除き、すべて読む（#48。以前は、拡張子の
 // 許可リストで読むファイルを決めていて、.env・.pem・拡張子のないファイルなどを、素通りさせていた）。
-// 文字コードは、BOM で判断する（privacy-check.mjs の decodeText）。テキストとして読めないファイルは、
+// 文字コードは、BOM で判断する（privacyPatterns.mjs の decodeText）。テキストとして読めないファイルは、
 // Latin-1 として読む（API キーなどの ASCII の秘密情報は、バイナリの中でも、そのまま見つかるため）。
 // 見つけた値は、返さない（ファイルと、種類だけ）。
 import fs from "node:fs";
 import path from "node:path";
-import { decodeText, findIssues, isBinaryFile } from "./privacy-check.mjs";
+import { decodeText, findIssues, isBinaryFile } from "./privacyPatterns.mjs";
 
 // これより短い値は、キーの値としては、使わない。短いダミー（"k" など）は、コードの識別子や、
 // 文字列（"apiKey" など）に、偶然、一致して、ビルドを、誤って失敗させるため。
 const MIN_KEY_CHARS = 8;
 
-// 秘密情報の形として、成果物で検出する分類（privacy-check.mjs の findIssues と同じ定義を使う）
+// 秘密情報の形として、成果物で検出する分類（privacyPatterns.mjs の findIssues と同じ定義を使う）
 const SECRET_SHAPES = new Set(["Google API キー", "トークン類", "秘密鍵"]);
 // 秘密情報を置くファイルの名前（成果物に、あってはならない）。公開鍵（id_rsa.pub など）は含めない。
 const SECRET_FILE_NAME = /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|id_(?:rsa|dsa|ecdsa|ed25519)|[^\\/]+\.(?:pem|key|p12|pfx|jks|keystore|ppk))$/i;
