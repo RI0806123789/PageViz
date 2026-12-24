@@ -267,6 +267,26 @@ describe("generateArtifact（逐次）", () => {
     expect(units).toEqual([FIRST, SECOND]);
   });
 
+  it.each(["null", "123", "true", '"文字列"', "[]"])(
+    "JSON でもオブジェクトでないイベント（data: %s）は、先頭・途中・終端のどこでも読み飛ばす（#116）",
+    async (value) => {
+      const skipped = `data: ${value}\n\n`;
+      const body =
+        skipped +
+        sseText([event(FIRST)]) +
+        skipped +
+        sseText([event(SECOND + TAIL, "STOP")]) +
+        `data: ${value}`; // 区切りの空行がない終端（flushSseEvents の経路）
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { headers: sseHeaders })));
+      const { units, onUnit } = collect();
+
+      const result = await generateArtifact({ ...options, onUnit });
+
+      expect(units).toEqual([FIRST, SECOND]);
+      expect(result).toEqual({ streamed: true, tail: TAIL, truncated: false });
+    },
+  );
+
   it("単位を渡した後に接続が切れたら、「途切れた」と伝える（接続できなかったのではない）", async () => {
     const encoder = new TextEncoder();
     let pulls = 0;
