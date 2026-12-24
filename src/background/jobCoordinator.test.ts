@@ -805,4 +805,234 @@ describe("handleTabUpdated（ページの移動・読み込み）", () => {
     expect(await next).toMatchObject({ status: "done" });
     expect(h.states.get(TAB)).toMatchObject({ status: "done" });
   });
+
+  it("status: loading の状態読み取り中に新しい処理が始まっても、打ち切らず RESTORE も送らない（#111）", async () => {
+    const read = gate();
+    const entered = gate();
+    const h = makeHarness();
+    h.states.set(TAB, { status: "error", code: "UNKNOWN", message: "前回の失敗" });
+    const original = h.deps.getJobState;
+    h.deps.getJobState = async (tabId) => {
+      h.deps.getJobState = original;
+      entered.open();
+      await read.promise;
+      return original(tabId);
+    };
+
+    const updating = h.coordinator.handleTabUpdated(TAB, { status: "loading" });
+    await entered.promise;
+    const next = h.coordinator.startJob(TAB);
+    read.open();
+    await updating;
+
+    expect(await next).toEqual({ status: "done", streamId: `${TAB}-s1` });
+    expect(h.states.get(TAB)).toEqual({ status: "done", streamId: `${TAB}-s1` });
+    expect(h.types()).not.toContain("RESTORE");
+  });
+
+  it("再起動後の changeInfo.url で loadPageUrl 読み取り中に新しい処理が始まっても、打ち切らず RESTORE も送らない（#111）", async () => {
+    const read = gate();
+    const entered = gate();
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+    const sentBefore = h.sent.length;
+
+    const restarted = h.restart();
+    const nextUrl = "https://example.com/page2";
+    h.config.tabUrl = nextUrl;
+    h.config.extractUrl = nextUrl;
+    const original = h.deps.loadPageUrl;
+    h.deps.loadPageUrl = async (tabId) => {
+      h.deps.loadPageUrl = original;
+      entered.open();
+      await read.promise;
+      return original(tabId);
+    };
+
+    const updating = restarted.handleTabUpdated(TAB, { url: nextUrl });
+    await entered.promise;
+    const next = restarted.startJob(TAB);
+    read.open();
+    await updating;
+
+    expect(await next).toEqual({ status: "done", streamId: `${TAB}-s2` });
+    expect(h.states.get(TAB)).toEqual({ status: "done", streamId: `${TAB}-s2` });
+    expect(h.pageUrls.get(TAB)).toBe(nextUrl);
+    expect(h.sent.slice(sentBefore).map((message) => message.request.type)).not.toContain("RESTORE");
+  });
+
+  it("再起動後の changeInfo.url で getJobState 読み取り中に新しい処理が始まっても、URL の記憶は更新しつつ中断しない（#111）", async () => {
+    const read = gate();
+    const entered = gate();
+    const storageGate = gate();
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+    const sentBefore = h.sent.length;
+
+    const restarted = h.restart();
+    const nextUrl = "https://example.com/page2";
+    h.config.tabUrl = nextUrl;
+    h.config.extractUrl = nextUrl;
+    const originalGet = h.deps.getJobState;
+    h.deps.getJobState = async (tabId) => {
+      h.deps.getJobState = originalGet;
+      entered.open();
+      await read.promise;
+      return originalGet(tabId);
+    };
+    const loadPageUrlSpy = vi.fn(h.deps.loadPageUrl);
+    h.deps.loadPageUrl = loadPageUrlSpy;
+    // startJob が getTabUrl（rememberUrl）へ進む前に止めておき、handleTabUpdated による tabUrls 更新を確かめる
+    h.deps.ensureStorageAccess = () => storageGate.promise;
+
+    const updating = restarted.handleTabUpdated(TAB, { url: nextUrl });
+    await entered.promise;
+    const next = restarted.startJob(TAB);
+    read.open();
+    await updating;
+
+    // 世代が変わったため loadPageUrl は不要に呼ばず、tabUrls は nextUrl へ更新済みなので同一ページ内の #hash 移動でも中断しない
+    expect(loadPageUrlSpy).not.toHaveBeenCalled();
+    await restarted.handleTabUpdated(TAB, { url: `${nextUrl}#section` });
+    storageGate.open();
+
+    expect(await next).toEqual({ status: "done", streamId: `${TAB}-s2` });
+    expect(h.states.get(TAB)).toEqual({ status: "done", streamId: `${TAB}-s2` });
+    expect(h.sent.slice(sentBefore).map((message) => message.request.type)).not.toContain("RESTORE");
+  });
+
+  it("前回 URL 不明時の changeInfo.url の 2 回目の状態読み取り中に新しい処理が始まっても、打ち切らず RESTORE も送らない（#111）", async () => {
+    const read = gate();
+    const entered = gate();
+    const h = makeHarness();
+    h.states.set(TAB, { status: "error", code: "UNKNOWN", message: "前回の失敗" });
+    const original = h.deps.getJobState;
+    let calls = 0;
+    h.deps.getJobState = async (tabId) => {
+      calls += 1;
+      if (calls === 2) {
+        h.deps.getJobState = original;
+        entered.open();
+        await read.promise;
+      }
+      return original(tabId);
+    };
+
+    const nextUrl = "https://example.com/page2";
+    h.config.tabUrl = nextUrl;
+    h.config.extractUrl = nextUrl;
+    const updating = h.coordinator.handleTabUpdated(TAB, { url: nextUrl });
+    await entered.promise;
+    const next = h.coordinator.startJob(TAB);
+    read.open();
+    await updating;
+
+    expect(await next).toEqual({ status: "done", streamId: `${TAB}-s1` });
+    expect(h.states.get(TAB)).toEqual({ status: "done", streamId: `${TAB}-s1` });
+    expect(h.types()).not.toContain("RESTORE");
+  });
+
+  it("complete の状態読み取り中に新しい処理が始まっていたら、PING も中断もしない（#111）", async () => {
+    const read = gate();
+    const entered = gate();
+    const injectGate = gate();
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+    const sentBefore = h.sent.length;
+
+    const originalGet = h.deps.getJobState;
+    h.deps.getJobState = async (tabId) => {
+      h.deps.getJobState = originalGet;
+      entered.open();
+      await read.promise;
+      return originalGet(tabId);
+    };
+    // 読み込み直後を模し、注入前は PING に応答しない（新処理の注入完了まで止めておく）
+    const originalSend = h.deps.sendToTab.getMockImplementation()!;
+    h.deps.sendToTab.mockImplementation(async (tabId, request) => {
+      if (request.type === "PING") {
+        h.sent.push({ tabId, request });
+        throw new Error("Receiving end does not exist");
+      }
+      return originalSend(tabId, request);
+    });
+    h.deps.injectContentScript.mockImplementationOnce(() => injectGate.promise);
+
+    const verifying = h.coordinator.handleTabUpdated(TAB, { status: "complete" });
+    await entered.promise;
+    const next = h.coordinator.startJob(TAB);
+    read.open();
+    await verifying;
+    injectGate.open();
+
+    expect(await next).toEqual({ status: "done", streamId: `${TAB}-s2` });
+    expect(h.states.get(TAB)).toEqual({ status: "done", streamId: `${TAB}-s2` });
+    expect(h.sent.slice(sentBefore).map((message) => message.request.type)).not.toContain("PING");
+  });
+
+  it("再起動後の changeInfo.url 読み取り中にタブが閉じられたら、RESTORE を送らない（#111）", async () => {
+    const read = gate();
+    const entered = gate();
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+    const sentBefore = h.sent.length;
+
+    const restarted = h.restart();
+    const original = h.deps.loadPageUrl;
+    h.deps.loadPageUrl = async (tabId) => {
+      h.deps.loadPageUrl = original;
+      entered.open();
+      await read.promise;
+      return original(tabId);
+    };
+
+    const updating = restarted.handleTabUpdated(TAB, { url: "https://example.com/page2" });
+    await entered.promise;
+    const removing = restarted.handleTabRemoved(TAB);
+    read.open();
+    await Promise.all([updating, removing]);
+
+    expect(h.states.has(TAB)).toBe(false);
+    expect(h.sent.slice(sentBefore).map((message) => message.request.type)).not.toContain("RESTORE");
+  });
+
+  it("再起動後の changeInfo.url 読み取り中に別ページへの遷移が先着しても、復帰後に URL の記憶を古い URL で巻き戻さない（#111）", async () => {
+    const read = gate();
+    const entered = gate();
+    const storageGate = gate();
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+
+    const restarted = h.restart();
+    const page2Url = "https://example.com/page2";
+    const page3Url = "https://example.com/page3";
+    const originalLoad = h.deps.loadPageUrl;
+    h.deps.loadPageUrl = async (tabId) => {
+      h.deps.loadPageUrl = originalLoad;
+      entered.open();
+      await read.promise;
+      return originalLoad(tabId);
+    };
+
+    const updating1 = restarted.handleTabUpdated(TAB, { url: page2Url });
+    await entered.promise;
+    const jobOnPage2 = restarted.startJob(TAB);
+    const updating2 = restarted.handleTabUpdated(TAB, { url: page3Url });
+    read.open();
+    await Promise.all([updating1, updating2, jobOnPage2]);
+
+    // page3 で新処理を開始し、rememberUrl 前に #hash 移動が起きても tabUrls が page3Url のままなので中断されない
+    h.config.tabUrl = page3Url;
+    h.config.extractUrl = page3Url;
+    h.deps.ensureStorageAccess = () => storageGate.promise;
+    const sentBefore = h.sent.length;
+    const jobOnPage3 = restarted.startJob(TAB);
+    await tick();
+    await restarted.handleTabUpdated(TAB, { url: `${page3Url}#sec` });
+    storageGate.open();
+
+    expect(await jobOnPage3).toEqual({ status: "done", streamId: `${TAB}-s3` });
+    expect(h.pageUrls.get(TAB)).toBe(page3Url);
+    expect(h.sent.slice(sentBefore).map((message) => message.request.type)).not.toContain("RESTORE");
+  });
 });
