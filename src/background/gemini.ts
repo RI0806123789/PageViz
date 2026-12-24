@@ -231,15 +231,17 @@ async function forEachChunk(
   // イベントの扱いは、ここ 1 か所で決める（#95。以前は、途中では読み飛ばし、終端では失敗にしていた）。
   // 解釈できないイベントは、途中でも終端でも読み飛ばす。終端の書きかけのイベントを読み飛ばしても、そのイベントの
   // finishReason は届かないので、generateArtifact の「正常な finishReason がない」の確かめで、途切れとして扱われる。
+  // JSON として妥当でも、オブジェクトでない値は、同じく読み飛ばす（#116。null は chunk.error で TypeError になった）。
   const handleEvents = async (events: string[]): Promise<void> => {
     for (const data of events) {
-      let chunk: GeminiResponseBody;
+      let parsed: unknown;
       try {
-        chunk = JSON.parse(data) as GeminiResponseBody;
+        parsed = JSON.parse(data);
       } catch {
         continue;
       }
-      await handle(chunk);
+      if (!isRecord(parsed)) continue;
+      await handle(parsed as GeminiResponseBody);
     }
   };
   // 区切りの空行が届かないまま、大きなデータが続くと、毎回、全体を走査し直すことになる（二乗の時間）。上限で止める。
