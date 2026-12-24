@@ -94,6 +94,36 @@ describe("文章・入れ物・表・メディア", () => {
 
     expect(units).toEqual([]);
   });
+
+  it("display:none のメディア要素（img・canvas・video・picture・iframe）は対象にしない（#115）", () => {
+    document.body.innerHTML =
+      '<img id="hidden-img" style="display:none" alt="非表示画像">'
+      + '<canvas id="hidden-canvas" style="display:none"></canvas>'
+      + '<video id="hidden-video" style="display:none"></video>'
+      + '<picture id="hidden-picture" style="display:none"></picture>'
+      + '<iframe id="hidden-iframe" style="display:none"></iframe>'
+      + '<img id="visible-img" alt="表示画像">'
+      + '<canvas id="visible-canvas"></canvas>';
+    const { context, units } = createContext();
+
+    collectChildren(document.body, context);
+
+    expect(units.map((u) => u.root.id)).toEqual(["visible-img", "visible-canvas"]);
+    expect(context.known.has(document.getElementById("hidden-img")!)).toBe(false);
+    expect(context.known.has(document.getElementById("hidden-canvas")!)).toBe(false);
+  });
+
+  it("文章のブロックの中に display:none のメディアや図があっても、そのブロックを文章の単位として収集する（#115）", () => {
+    document.body.innerHTML =
+      '<p id="with-hidden-img">本文A<img style="display:none" alt="非表示"></p>'
+      + '<div id="with-hidden-svg">本文B<svg style="display:none"><text>x</text></svg></div>';
+    const { context, units } = createContext();
+
+    collectChildren(document.body, context);
+
+    expect(units.map((u) => u.root.id)).toEqual(["with-hidden-img", "with-hidden-svg"]);
+    expect(units.every((u) => u.steps.length === 1 && u.steps[0]!.el === u.root)).toBe(true);
+  });
 });
 
 describe("SVG の図", () => {
