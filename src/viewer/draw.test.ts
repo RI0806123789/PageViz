@@ -143,6 +143,38 @@ describe("startDrawing（一括）", () => {
     expect(hasDrawStyle()).toBe(false);
   });
 
+  it("display:none のメディア要素（img・canvas）があっても観測対象にせず、他の可視要素の完了で pv-armed が外れる（#115）", () => {
+    const [p] = setup(
+      '<img id="hidden-img" style="display:none" alt="非表示"><canvas id="hidden-canvas" style="display:none"></canvas><p>本文</p>',
+    ) as [Element];
+    const hiddenImg = doc.getElementById("hidden-img")!;
+    const hiddenCanvas = doc.getElementById("hidden-canvas")!;
+    const drawing = startDrawing(doc)!;
+
+    expect(pvClasses(hiddenImg)).toEqual([]);
+    expect(pvClasses(hiddenCanvas)).toEqual([]);
+    expect(pvClasses(p)).toEqual(["pv-pop"]);
+
+    drawing.play();
+    expect(observer().observed.has(hiddenImg)).toBe(false);
+    expect(observer().observed.has(hiddenCanvas)).toBe(false);
+    expect(observer().observed.has(p)).toBe(true);
+
+    observer().enter(p);
+    finishAnimation(p);
+
+    expect(armed()).toBe(false);
+    expect(hasDrawStyle()).toBe(false);
+  });
+
+  it("display:none のメディア要素だけの文書は、対象なしとして null を返す（#115）", () => {
+    setup('<img style="display:none" alt="非表示"><canvas style="display:none"></canvas>');
+
+    expect(startDrawing(doc)).toBeNull();
+    expect(armed()).toBe(false);
+    expect(hasDrawStyle()).toBe(false);
+  });
+
   it("擬似要素のアニメーションや、生成物独自の CSS アニメーション（pv-* 以外）の終了では早期解除しない", () => {
     const [a] = setup("<p>一つ目</p>") as [Element];
     const drawing = startDrawing(doc)!;

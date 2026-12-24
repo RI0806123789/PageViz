@@ -164,14 +164,17 @@ function hasBox(style: CSSStyleDeclaration): boolean {
   });
 }
 
+// それ自体が 1 つの単位になり、子要素へ降りない要素
+const isAtomicTag = (tag: string): boolean => tag === "svg" || tag === "table" || MEDIA_TAGS.has(tag);
+
 // 子として「別の単位になるもの」（ブロック・図・表・画像）を持つか。持たなければ、文章のブロック。
 function hasBlockChild(el: Element, ctx: CollectContext): boolean {
   return childrenOf(el).some((child) => {
     const tag = localNameOf(child);
     if (SKIP_TAGS.has(tag)) return false;
-    if (tag === "svg" || tag === "table" || MEDIA_TAGS.has(tag)) return true;
     const display = ctx.computed(child).display;
-    return display !== "none" && !display.startsWith("inline");
+    if (display === "none") return false;
+    return isAtomicTag(tag) || !display.startsWith("inline");
   });
 }
 
@@ -189,34 +192,29 @@ export function collect(el: Element, ctx: CollectContext): void {
   const tag = localNameOf(el);
   if (SKIP_TAGS.has(tag)) return;
   const already = ctx.known.has(el);
+  if (already && isAtomicTag(tag)) return;
+
+  // 表示されない要素（display:none。裏のタブの図・スプライト・非表示メディアなど）は、
+  // 画面に入らず描画の完了も来ない（html.pv-armed が外れなくなる）ため、対象にしない（#50・#115）。
+  const style = ctx.computed(el);
+  if (style.display === "none") return;
 
   if (tag === "svg") {
-    if (already) return;
-    // 表示されない図（display:none。裏のタブの図・スプライト）は、画面に入らず、描画の完了も来ないので、対象にしない
-    // （対象にすると、html.pv-armed が、保険のタイマー（約 13 秒）まで外れなかった。#50）。
-    const svgStyle = ctx.computed(el);
-    if (svgStyle.display === "none") return;
     // 背景・枠線のある図は、未開始時に面が露出しないよう、図自身も先頭に入れる（表と同じ）。
     const steps = svgSteps(el, ctx);
-    ctx.addUnit(el, hasBox(svgStyle) ? [{ el, kind: "sweep" }, ...steps] : steps);
+    ctx.addUnit(el, hasBox(style) ? [{ el, kind: "sweep" }, ...steps] : steps);
     return;
   }
   if (tag === "table") {
-    if (already) return;
-    const tableStyle = ctx.computed(el);
-    if (tableStyle.display === "none") return;
     const table = el as HTMLTableElement;
     const rows: Element[] = [...(table.caption ? [table.caption] : []), ...Array.from(table.rows)];
     ctx.addUnit(el, [{ el, kind: "frame" }, ...rows.map((row): Step => ({ el: row, kind: "sweep" }))]);
     return;
   }
   if (MEDIA_TAGS.has(tag)) {
-    if (!already) ctx.addUnit(el, [{ el, kind: "pop" }]);
+    ctx.addUnit(el, [{ el, kind: "pop" }]);
     return;
   }
-
-  const style = ctx.computed(el);
-  if (style.display === "none") return;
 
   if (tag === "li") {
     const hasMeaningfulContent = textOf(el).trim() !== "" || hasBox(style);
