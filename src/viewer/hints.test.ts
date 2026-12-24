@@ -288,12 +288,126 @@ describe("guardLinkSinks（<link> を作る経路を、足される前に塞ぐ�
       doc.writeln('<link rel="prerender" href="http://e/?');
       doc.write('d=1"><p>c</p>');
 
-      expect(calls.write).toEqual([[`<p>a</p>${GAP}<p>b</p>`], [`${GAP}<p>c</p>`]]);
-      expect(calls.writeln).toEqual([[""]]);
+      expect(calls.write).toEqual([[`<p>a</p>${GAP}<p>b</p>`], [""], [`${GAP}<p>c</p>`]]);
+      expect(calls.writeln).toBeUndefined();
     } finally {
       setDocumentWritable(false);
       resetWrites();
     }
+  });
+
+  // #109: document.writeln は仕様どおり末尾に "\n" を付けてからフィルターへ渡し、元の write を呼ぶ。
+  // フィルターの後ろで元の writeln を呼ぶと、未完結のタグ名の直前で "\n" だけ先に出力され HTML が壊れる。
+  describe("#109: document.writeln の改行はフィルター前に付与する", () => {
+    // 元の write・writeln に流れた文字列を順につなぎ、HTML として解釈する。
+    function runDocumentWrites(run: (doc: { write: Fn; writeln: Fn }) => void): {
+      written: string;
+      calls: Record<string, unknown[][]>;
+      parsed: Document;
+    } {
+      resetWrites();
+      setDocumentWritable(true);
+      try {
+        const { view, calls, documentProto } = fakeView();
+        const chunks: string[] = [];
+        const originalWrite = documentProto.write as Fn;
+        const originalWriteln = documentProto.writeln as Fn;
+        documentProto.write = function (this: unknown, ...args: unknown[]) {
+          chunks.push(typeof args[0] === "string" ? args[0] : "");
+          return originalWrite.apply(this, args);
+        };
+        documentProto.writeln = function (this: unknown, ...args: unknown[]) {
+          chunks.push(`${typeof args[0] === "string" ? args[0] : ""}\n`);
+          return originalWriteln.apply(this, args);
+        };
+        guardLinkSinks(view);
+        run(documentProto as { write: Fn; writeln: Fn });
+        const written = chunks.join("");
+        return { written, calls, parsed: new DOMParser().parseFromString(written, "text/html") };
+      } finally {
+        setDocumentWritable(false);
+        resetWrites();
+      }
+    }
+
+    it('writeln("<div") と writeln(\'id="x">ok</div>\') で <div id="x">ok</div> が正しく生成される', () => {
+      const { written, calls, parsed } = runDocumentWrites((doc) => {
+        doc.writeln("<div");
+        doc.writeln('id="x">ok</div>');
+      });
+
+      expect(written).toBe('<div\nid="x">ok</div>\n');
+      expect(calls.writeln).toBeUndefined();
+      const div = parsed.querySelector("div#x");
+      expect(div).not.toBeNull();
+      expect(div?.textContent).toBe("ok");
+    });
+
+    it('write("<div") → 引数なし writeln() → write(\'id="y">ok</div>\') が壊れない', () => {
+      const { written, calls, parsed } = runDocumentWrites((doc) => {
+        doc.write("<div");
+        doc.writeln();
+        doc.write('id="y">ok</div>');
+      });
+
+      expect(written).toBe('<div\nid="y">ok</div>');
+      expect(calls.writeln).toBeUndefined();
+      const div = parsed.querySelector("div#y");
+      expect(div).not.toBeNull();
+      expect(div?.textContent).toBe("ok");
+    });
+
+    it('writeln("<li") と writeln("nk >item</li>") が <link> と誤認されず <li> が保たれる', () => {
+      const { written, calls, parsed } = runDocumentWrites((doc) => {
+        doc.writeln("<li");
+        doc.writeln("nk >item</li>");
+      });
+
+      expect(written).toBe("<li\nnk >item</li>\n");
+      expect(calls.writeln).toBeUndefined();
+      const li = parsed.querySelector("li");
+      expect(li).not.toBeNull();
+      expect(li?.textContent).toBe("item");
+      expect(parsed.querySelectorAll("link")).toHaveLength(0);
+    });
+
+    it('writeln("<link") と writeln(\'rel="prerender" href="https://example.com/">\') は引き続き除去される', () => {
+      const { written, calls, parsed } = runDocumentWrites((doc) => {
+        doc.writeln("<link");
+        doc.writeln('rel="prerender" href="https://example.com/">');
+      });
+
+      expect(written).toBe(`${GAP}\n`);
+      expect(calls.writeln).toBeUndefined();
+      expect(parsed.querySelectorAll("link")).toHaveLength(0);
+    });
+
+    it('writeln("<iframe") と writeln(\'srcdoc="x"></iframe>\') も引き続き除去される', () => {
+      const { written, calls, parsed } = runDocumentWrites((doc) => {
+        doc.writeln("<iframe");
+        doc.writeln('srcdoc="x"></iframe>');
+      });
+
+      expect(written).toBe(`${GAP}</iframe>\n`);
+      expect(calls.writeln).toBeUndefined();
+      expect(parsed.querySelectorAll("iframe")).toHaveLength(0);
+    });
+
+    it("元の write がない環境では書き込み可能でも writeln を使えなくする", () => {
+      setDocumentWritable(true);
+      try {
+        const { view, calls, documentProto } = fakeView();
+        delete documentProto.write;
+        guardLinkSinks(view);
+        const doc = documentProto as { writeln: Fn };
+
+        expect(() => doc.writeln("<p>x</p>")).toThrowError(expect.objectContaining({ name: "NotSupportedError" }));
+        expect(calls.writeln).toBeUndefined();
+      } finally {
+        setDocumentWritable(false);
+        resetWrites();
+      }
+    });
   });
 
   // 文書を開き直す操作（#47）。document.open() は、文書の中身と、文書・window のリスナーを、すべて消す。
