@@ -218,7 +218,8 @@ function onPortMessage(event: MessageEvent): void {
 }
 
 // 接続の合図。親（window.parent）から、トークンが一致し、ポートが添えられているときだけ、1 回だけ受け付ける。
-// ホストページのスクリプトも、window.frames[n].postMessage で送れるが、トークンを知らないので、無視される。
+// ホストページの window.frames には、この viewer は現れない（closed の Shadow DOM の中）。ただし、生成物が
+// top.postMessage すると、event.source で参照を得られる（#113）。それを使って送っても、送信元が親ではないので、無視される。
 function onInit(event: MessageEvent): void {
   if (port !== null) return;
   const received = acceptViewerInit(event, { token, source: window.parent });
