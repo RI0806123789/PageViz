@@ -387,14 +387,11 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       await writeState(done);
       return done;
     } catch (error) {
-      // 重ねた表示が出ていれば、自分の表示だけを取り除く。
-      // 後続の新しい処理がすでに始まっている場合は、逐次の表示だったときだけ送る（streamId で自分の表示に限定する）。
+      // 重ねた表示が出ていれば、逐次・一括を問わず streamId つきの RESTORE で自分の表示だけを取り除く
+      // （後続の新しい処理がすでに始まっていても、streamId が一致する自分の表示だけを対象にするため壊さない。#110）。
       const restore = async (): Promise<void> => {
         stream.abort();
-        const shouldSend = (): boolean =>
-          !store.isRemoved(tabId) &&
-          job.render !== "none" &&
-          (store.latest(tabId) === job || job.render === "stream");
+        const shouldSend = (): boolean => !store.isRemoved(tabId) && job.render !== "none";
         // すでに RENDER_START が送信中（viewer の準備待ち）なら、先に RESTORE を送って待機を即座に中断させる。
         if (shouldSend()) {
           await deps.sendToTab(tabId, { type: "RESTORE", streamId: job.streamId }).catch(() => undefined);

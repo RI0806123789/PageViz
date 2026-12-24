@@ -65,7 +65,7 @@ export interface TabStateStore {
 
 export function createTabStateStore(setJobState: (tabId: number, state: JobState) => Promise<void>): TabStateStore {
   const runningJobs = new Map<number, RunningJob>();
-  // タブごとに最後に開始された処理（古い処理が catch で後続処理のオーバーレイを誤って RESTORE しないため）
+  // タブごとに最後に開始された処理（SPA 遷移時に、直前の処理の streamId でオーバーレイを取り除くため）
   const latestJobs = new Map<number, RunningJob>();
   // タブごとの状態世代番号（古い処理・遅れた通知が、後から始まった処理の状態を上書きしないため）
   const revisions = new Map<number, number>();
