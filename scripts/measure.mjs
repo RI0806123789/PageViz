@@ -39,7 +39,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { overlayElement } from "../e2e/helpers/shadow.mjs";
+import { scrollThroughDrawing } from "../e2e/helpers/drawing.mjs";
+import { overlayElement, overlayRevealed } from "../e2e/helpers/shadow.mjs";
 import { DIST, createOutputDir, createWorkspace, launchExtension, prepareExtension, startServer } from "../e2e/helpers/suite.mjs";
 import { readGeminiKey, resolveEnvPath } from "./env.mjs";
 import { loadTsModules } from "./loadTs.mjs";
@@ -255,9 +256,21 @@ export async function main(argv = process.argv.slice(2)) {
         };
         fs.writeFileSync(path.join(out, `${filePrefix}-${run}.html`), redact(sse.text));
 
-        // 図解の中身（viewer の中の DOM）。画面の外の図も描かれるよう、ウィンドウを文書の高さまで広げてから待つ。
+        // 図解の中身（viewer の中の DOM）。
         const viewer = findViewerFrame(page);
         if (started?.status === "done" && viewer) {
+          // START の応答は、塗り替えと図表の描画の終わりを待たずに返る。撮る前に、両方の終わりを待つ（#114）。
+          for (let i = 0; i < 150 && !(await overlayRevealed(page)); i += 1) await page.waitForTimeout(200);
+          // 画面の外の図表は、スクロールして画面に入るまで描かれないので、文書の終わりまで送って、先頭に戻る。
+          await scrollThroughDrawing(viewer);
+          const waitDrawn = () =>
+            viewer
+              .waitForFunction(() => !document.documentElement.classList.contains("pv-armed") && window.scrollY === 0, null, {
+                timeout: 30_000,
+              })
+              .then(() => true)
+              .catch(() => false);
+          await waitDrawn();
           // 1 画面の図解（#80）: ウィンドウを広げる前の、SCREEN_WIDTH×SCREEN_HEIGHT のままで、スクロールなしで収まったかを記録する。
           // 縮小（src/viewer/fit.ts）が当たるのを少し待ってから読み、その画面の画像（-screen.png）も保存する。
           await page.waitForTimeout(300);
@@ -273,13 +286,14 @@ export async function main(argv = process.argv.slice(2)) {
               scale: scale ? Number(scale) : 1, // 縮小の倍率（1 = 縮めていない）
             };
           }, SCREEN_CLASS);
+          result.screen.capturedComplete =
+            (await overlayRevealed(page)) &&
+            (await viewer.evaluate(() => !document.documentElement.classList.contains("pv-armed") && window.scrollY === 0));
           await page.screenshot({ path: path.join(out, `${filePrefix}-${run}-${scheme}-screen.png`) });
+          // 全体の画像と中身は、ウィンドウを文書の高さまで広げてから。
           const height = await viewer.evaluate(() => document.documentElement.scrollHeight);
           await page.setViewportSize({ width: SCREEN_WIDTH, height: Math.min(Math.max(height, SCREEN_HEIGHT), 12000) });
-          const settled = await viewer
-            .waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 30_000 })
-            .then(() => true)
-            .catch(() => false);
+          const settled = await waitDrawn();
           await page.waitForTimeout(300);
           result.drawSettled = settled;
           result.artifact = await viewer.evaluate(collectArtifactInPage);

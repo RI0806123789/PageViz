@@ -10,6 +10,7 @@ const good = () => ({
   mode: "逐次",
   sse: { events: 40, unexpected: 0, finishReason: "STOP" },
   drawSettled: true,
+  screen: { capturedComplete: true },
   artifact: { kit: { injected: true }, leftoverPvClasses: 0, hiddenAfterDraw: 0 },
 });
 
@@ -63,6 +64,14 @@ describe("findMeasureProblems", () => {
     });
     expect(problems).toHaveLength(4);
     expect(problems.join("\n")).toMatch(/pv-armed[\s\S]*viz-kit[\s\S]*3 個[\s\S]*5 個/);
+  });
+
+  it("1 画面の画像を、塗り替え・描画の完了前に撮っていたら、問題にする（#114）", () => {
+    for (const screen of [{ capturedComplete: false }, {}, undefined]) {
+      const problems = findMeasureProblems({ ...good(), screen });
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain("-screen.png");
+    }
   });
 
   it("想定外の形の結果（null・空のオブジェクト）でも、例外を投げずに、問題として返す", () => {
