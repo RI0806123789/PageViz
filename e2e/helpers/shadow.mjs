@@ -73,6 +73,20 @@ export async function overlayLayerState(page) {
 }
 
 /**
+ * オーバーレイの塗り替えが終わったか。START の応答は、塗り替えの終わりを待たずに返る。終わると、結果の iframe
+ * （.frame）の clip-path が none になる（src/content/overlay.ts の settle。「視覚効果を減らす」設定では、すぐ none）。
+ */
+export async function overlayRevealed(page) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const frame = await findInOverlay(session, "frame");
+    return frame !== null && /(^|;)\s*clip-path:\s*none\b/.test(attributesOf(frame).style ?? "");
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}
+
+/**
  * オーバーレイの Shadow DOM の中で、クラス名が className の要素を探す。
  * @returns {Promise<{ found: boolean, hidden?: boolean, text?: string }>}
  *   hidden: hidden 属性がある（表示されていない）。text: 中の文字。
