@@ -29,6 +29,10 @@ export function findMeasureProblems(result) {
     return problems;
   }
   if (result.drawSettled !== true) problems.push("描画が完了しませんでした（html.pv-armed が外れない）");
+  // 塗り替え・描画の途中の画像は、白紙や描きかけになる（#114）。
+  if (result.screen?.capturedComplete !== true) {
+    problems.push("1 画面の画像（-screen.png）を、塗り替え・描画の完了前に撮りました");
+  }
   if (artifact.kit?.injected !== true) problems.push("部品集（#viz-kit）が入っていません");
   if ((artifact.leftoverPvClasses ?? 0) > 0) problems.push(`描画用のクラス（pv-*）が ${artifact.leftoverPvClasses} 個の要素に残っています`);
   if ((artifact.hiddenAfterDraw ?? 0) > 0) problems.push(`描画の後も、隠れたまま（opacity: 0）の要素が ${artifact.hiddenAfterDraw} 個あります`);
