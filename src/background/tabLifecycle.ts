@@ -37,15 +37,12 @@ export function createTabLifecycle(store: TabStateStore, deps: TabLifecycleDeps)
   }
 
   /**
-   * 表示中のページの URL（# 以前）。メモリの tabUrls を優先し、サービスワーカーの再起動で失われていれば、
-   * 状態が done のときに限り、保存しておいた URL を使う。
+   * サービスワーカーの再起動でメモリの tabUrls が失われていたとき、状態が done の場合に限り、
+   * 保存しておいたページの URL（# 以前）を読む。読み取り中に世代が変わったら打ち切る。
    */
-  async function knownPageUrl(tabId: number): Promise<string | undefined> {
-    const inMemory = tabUrls.get(tabId);
-    if (inMemory !== undefined) return inMemory;
-    if (store.running(tabId)) return undefined;
+  async function loadStoredPageUrl(tabId: number, before: number | undefined): Promise<string | undefined> {
     const state = await store.enqueue(tabId, () => deps.getJobState(tabId));
-    if (state.status !== "done") return undefined;
+    if (!store.isUnchanged(tabId, before) || state.status !== "done") return undefined;
     return store.enqueue(tabId, () => deps.loadPageUrl(tabId));
   }
 
@@ -61,9 +58,22 @@ export function createTabLifecycle(store: TabStateStore, deps: TabLifecycleDeps)
    *    complete のときに、文書が生きているか確かめる。エラーの状態は、従来どおり、ここで待機に戻す。
    */
   async function handleTabUpdated(tabId: number, changeInfo: { status?: string; url?: string }): Promise<void> {
+    if (store.isRemoved(tabId)) return;
+
     if (changeInfo.url !== undefined) {
-      const prevRaw = await knownPageUrl(tabId);
+      const before = store.revision(tabId);
+      const inMemory = tabUrls.get(tabId);
+      // 非同期読み取りの前に記録しておき、待機中に先着した別ページ遷移や新しい処理の URL を
+      // 復帰後の古い値で巻き戻さないようにする（#111）。
       tabUrls.set(tabId, changeInfo.url);
+      const prevRaw =
+        inMemory !== undefined
+          ? inMemory
+          : store.running(tabId)
+            ? undefined
+            : await loadStoredPageUrl(tabId, before);
+      // 読み取り中に新しい処理・解除・タブ閉鎖が起きていたら、中断も解除もしない（#111）。
+      if (!store.isUnchanged(tabId, before)) return;
 
       // # 以前が同じなら、同一ページ内の移動なので、状態もオーバーレイも維持する。
       // （# を外す移動などで、実際には読み込み直していた場合は、complete のときの生存確認で拾う。）
@@ -72,7 +82,7 @@ export function createTabLifecycle(store: TabStateStore, deps: TabLifecycleDeps)
       // 前回の URL が分からず（サービスワーカーの再起動後など）、状態もないなら、取り除くものはない。
       if (prevRaw === undefined && !store.running(tabId)) {
         const state = await store.enqueue(tabId, () => deps.getJobState(tabId));
-        if (state.status === "idle") return;
+        if (!store.isUnchanged(tabId, before) || state.status === "idle") return;
       }
 
       const prevStreamId = store.latest(tabId)?.streamId;
@@ -92,7 +102,10 @@ export function createTabLifecycle(store: TabStateStore, deps: TabLifecycleDeps)
     if (changeInfo.status === "loading") {
       // エラーの状態には、守る表示がない。読み込み直しかもしれないので、従来どおり待機に戻す。
       if (store.running(tabId)) return;
+      const before = store.revision(tabId);
       const state = await store.enqueue(tabId, () => deps.getJobState(tabId));
+      // 読み取り中に新しい処理・解除・タブ閉鎖が起きていたら、その状態には触れない（#111）。
+      if (!store.isUnchanged(tabId, before)) return;
       if (state.status === "error") await store.resetIfCurrent(tabId, store.interruptJob(tabId));
       return;
     }
@@ -105,6 +118,7 @@ export function createTabLifecycle(store: TabStateStore, deps: TabLifecycleDeps)
    * （重ねた表示は、文書と一緒に消えている）。応答があれば、同一文書内の移動なので、何もしない。
    */
   async function verifyDocumentAlive(tabId: number): Promise<void> {
+    const before = store.revision(tabId);
     const running = store.running(tabId);
     if (running && !running.cancelled) {
       // 注入の前なら、確かめるものがない（これから、読み込み後の文書に注入される）。
@@ -113,16 +127,17 @@ export function createTabLifecycle(store: TabStateStore, deps: TabLifecycleDeps)
       // content.js を注入したはずの状態だけを確かめる（注入していない状態では、応答がないのが当然で、判断に使えない。
       // 例: 対象外のページのエラーの後に、そのページの読み込みが終わる）。
       const state = await store.enqueue(tabId, () => deps.getJobState(tabId));
+      // 読み取り中に新しい処理・解除・タブ閉鎖が起きていたら、それに任せる（#111）。
+      if (!store.isUnchanged(tabId, before)) return;
       const injected = state.status === "done" || (state.status === "loading" && state.stage !== "prepare");
       if (!injected) return;
     }
-    const before = store.revision(tabId);
     const alive = await deps.sendToTab(tabId, { type: "PING" }).then(
       () => true,
       () => false,
     );
     // 確かめている間に、新しい処理が始まった・別の解除が行われたなら、それに任せる。
-    if (alive || store.revision(tabId) !== before) return;
+    if (alive || !store.isUnchanged(tabId, before)) return;
     await store.resetIfCurrent(tabId, store.interruptJob(tabId));
   }
 
