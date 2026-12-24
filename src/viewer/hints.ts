@@ -313,15 +313,23 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
   // 生成物が、自分で、document.write・writeln を呼ぶ経路。viewer 自身の書き込みとは別の流れ（scriptWriteFilter）で扱う
   // （viewer 自身は、置き換える前の関数を使い、取り除きは、filterWrite で、自分で行う）。
   // 文書が閉じた後は、使えなくする（暗黙の document.open() で、文書とリスナーが消えるため。上の 4）。
-  for (const name of ["write", "writeln"]) {
-    replaceMethod(view.Document?.prototype, name, (original) =>
-      function (this: unknown, ...texts: unknown[]) {
-        if (!documentWritable) throw domException(`document.${name} は、文書が閉じた後は、使えません。`, "InvalidStateError");
-        let joined = "";
-        for (let i = 0; i < texts.length; i += 1) joined += toText(texts[i]);
-        return reflectApply(original, this, [scriptWriteFilter.push(joined)]);
-      });
-  }
+  // writeln は、仕様どおり引数の末尾に "\n" を付けてからフィルターへ渡し、差し替え前の write を呼ぶ（#109）。
+  // フィルターの後ろで元の writeln を呼ぶと、行末が未完結のタグ名（"<div"・"<li" など）のとき、
+  // 保留中のタグ名より先に "\n" だけが出力され、次の書き込みと直結して HTML が壊れるため。
+  let nativeWrite: AnyFunction | undefined;
+  const makeWriteWrapper = (name: "write" | "writeln", target: AnyFunction, suffix: string): AnyFunction =>
+    function (this: unknown, ...texts: unknown[]) {
+      if (!documentWritable) throw domException(`document.${name} は、文書が閉じた後は、使えません。`, "InvalidStateError");
+      let joined = "";
+      for (let i = 0; i < texts.length; i += 1) joined += toText(texts[i]);
+      return reflectApply(target, this, [scriptWriteFilter.push(joined + suffix)]);
+    };
+  replaceMethod(view.Document?.prototype, "write", (original) => {
+    nativeWrite = original;
+    return makeWriteWrapper("write", original, "");
+  });
+  replaceMethod(view.Document?.prototype, "writeln", () =>
+    nativeWrite ? makeWriteWrapper("writeln", nativeWrite, "\n") : disabled("document.writeln"));
   // srcdoc（#84）。フレームを作る要素は、上の経路で、すべて塞いでいるので、srcdoc を持つ要素は、生成物には作れない
   // はずだが、取りこぼし（新しい API など）に備えて、srcdoc の書き込みも、使えなくする（二重の備え）。
   // 属性のノード（createAttribute・setAttributeNode・Attr の value）の経路は、塞いでいない（要素を作れないことに頼る）。
