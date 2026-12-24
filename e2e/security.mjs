@@ -3,7 +3,7 @@
 // 事前に: npm run build && npx playwright install chromium
 //
 // 検査は、攻撃を実際に試す形で書く。PAGEVIZ_DIST=<変更前のビルド> で、同じスイートを流すと、検出できる（失敗する）ことも確かめられる。
-//   A. ホストページが、window.postMessage で viewer に割り込む（偽の接続の合図・偽の描画の依頼を、連打する）
+//   A. viewer への割り込み（ホストページから iframe が見えないこと・偽の接続の合図と描画の依頼を、受け付けないこと。#113）
 //   B. 生成物のスクリプトが、ページを移動させて、データを URL に載せて外へ出そうとする（8 通り）
 //   C. リンク（利用者本人のクリックだけが、親に伝わり、新しいタブで開く）
 //   D. DOM Clobbering（名前つきの要素で、document・フォームの組み込みのプロパティを覆い隠す）
@@ -17,6 +17,7 @@
 //      開く依頼にすり替える・SVG の <a xlink:href> や空の href で viewer を移動させる（#47）
 import { createPixelReader } from "./helpers/pixels.mjs";
 import { runBeforeToggleChecks } from "./helpers/securityBeforeToggle.mjs";
+import { runConnectionChecks } from "./helpers/securityConnection.mjs";
 import { DESKTOP_LAUNCH, findViewerFrame, hasOverlay, mockGemini, openSender, overlayGone, seedStorage, sleep, tabIdOf, waitForViewerFrame } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 import { runDocumentChecks } from "./helpers/securityDocument.mjs";
@@ -77,50 +78,8 @@ await runSuite("security", { serve, launch: DESKTOP_LAUNCH }, async ({ context, 
     await overlayGone(page);
   };
 
-  // ---------- A. ホストページが、viewer に割り込む ----------
-  {
-    await mockGemini(sw, `<!doctype html><html><head><title>t</title></head><body><h1 id="real">本物の結果</h1></body></html>`);
-    const { page, tabId } = await open();
-    // ホストページの main world で動く、悪意あるスクリプト（ページ自身のスクリプトと同じ権限）。
-    await page.evaluate(() => {
-      window.__seen = []; // window に届いた message
-      window.__got = []; // 自分が作ったポートに届いた message
-      window.addEventListener("message", (e) => window.__seen.push(e.data && e.data.type));
-      // 数ミリ秒おきに、すべての子フレームへ、偽の接続の合図（トークンを知らない）と、偽の描画の依頼を送り続ける。
-      // window.frames は、closed Shadow DOM の中の iframe も数える。
-      window.__attack = setInterval(() => {
-        for (let i = 0; i < window.frames.length; i++) {
-          const channel = new MessageChannel();
-          channel.port1.onmessage = (e) => window.__got.push(e.data && e.data.type);
-          try { window.frames[i].postMessage({ type: "PAGEVIZ_VIEWER_INIT", token: "0".repeat(32) }, "*", [channel.port2]); } catch {}
-          try { window.frames[i].postMessage({ type: "PAGEVIZ_VIEWER_RENDER", html: "<h1 id='pwned'>PWNED</h1>", animate: false }, "*"); } catch {}
-        }
-      }, 1);
-    });
-
-    const started = await send({ type: "START", tabId });
-    check("A: 割り込みを受け続けても、START は done になる", started.status === "done", JSON.stringify(started));
-    await sleep(600);
-    const viewer = await viewerOf(page);
-    check("A: viewer フレームが存在する", !!viewer);
-    if (viewer) {
-      const body = await viewer.evaluate(() => ({ real: !!document.getElementById("real"), pwned: !!document.getElementById("pwned") }));
-      check("A: 本物の結果が表示される", body.real, JSON.stringify(body));
-      check("A: ホストページが送った偽の描画の依頼は、表示されない", !body.pwned, JSON.stringify(body));
-      // viewer は、殻（shell.html）の子フレーム。親（殻）の CSP が、viewer の移動を検査する。
-      check("A: viewer は、殻の子フレームとして開かれている", /^chrome-extension:\/\/[^/]+\/shell\.html/.test(viewer.parentFrame()?.url() ?? ""), viewer.parentFrame()?.url().split("#")[0]);
-    }
-    const seen = await page.evaluate(() => ({ seen: window.__seen, got: window.__got }));
-    check("A: ホストページの window に、viewer からの準備完了（VIEWER_READY）が届かない", !seen.seen.includes("PAGEVIZ_VIEWER_READY"), JSON.stringify(seen.seen));
-    check("A: ホストページが作ったポートに、viewer からの応答が届かない（トークンを知らないと、接続できない）", seen.got.length === 0, JSON.stringify(seen.got));
-    const location = await page.evaluate(() => {
-      try { return `読めた: ${window.frames[0].location.href}`; } catch (e) { return `blocked: ${e.name}`; }
-    });
-    check("A: ホストページは、viewer の URL（トークン入り）を読めない", location.startsWith("blocked:"), location);
-    await page.evaluate(() => clearInterval(window.__attack));
-    await restore(page, tabId);
-    await page.close();
-  }
+  // ---------- A. viewer への割り込み ----------
+  await runConnectionChecks({ sw, id, check, send, viewerOf, open, restore }); // e2e/helpers/securityConnection.mjs
 
   // ---------- B. 生成物のスクリプトが、外へ移動してデータを出そうとする ----------
   {
