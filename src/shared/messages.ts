@@ -155,7 +155,8 @@ export function isExtractResponse(response: ContentResponse): response is Extrac
 // 接続（ホストページに見られない・割り込まれないための手順）:
 //   1. コンテンツスクリプトが、使い捨てのトークンを作り、viewer の URL のフラグメント（#トークン）に入れて、iframe を作る。
 //      iframe は、ホストページの closed Shadow DOM の中にある。ホストページは、フラグメントを読めない
-//      （window.frames[n] で、iframe の WindowProxy までは届くが、cross-origin の location は読めない）。
+//      （iframe 要素に触れず、window.frames にも現れない。生成物が top.postMessage すると、event.source で
+//      WindowProxy は得られるが、cross-origin の location は読めない。#113）。
 //   2. iframe の load の後、コンテンツスクリプトが VIEWER_INIT（{ token }）と MessagePort を、1 回だけ送る。
 //      viewer は、送信元が親で、token が自分の URL のフラグメントと一致し、ポートが添えられているときだけ、受け付ける。
 //      トークンを知らないホストページが、同じ window.postMessage で割り込んでも、無視される。
