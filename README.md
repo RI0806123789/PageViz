@@ -1,4 +1,4 @@
-PageViz
+# PageViz
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/header-dark.png">
