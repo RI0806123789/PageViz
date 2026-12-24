@@ -439,6 +439,140 @@ describe("二重開始・中止", () => {
     expect(h.states.get(TAB)).toMatchObject({ status: "done" });
   });
 
+  it("一括表示の RENDER 待機中に中止→再実行しても、遅れて完了した古い表示を streamId つき RESTORE で取り除き、後続の表示を壊さない（#110）", async () => {
+    const firstRender = gate();
+    const secondGenerate = gate();
+    // コンテンツスクリプト側（overlay.ts）の streamId 照合を模して、ページ上の表示の残留と破壊を確かめる。
+    let shownOverlay: string | null = null;
+    const h = makeHarness({
+      sendToTab: async (tabId, request) => {
+        h.sent.push({ tabId, request });
+        if (request.type === "EXTRACT") {
+          return { ok: true, page: { title: "題", url: PAGE_URL, text: "あ".repeat(150), truncated: false } };
+        }
+        if (request.type === "RENDER") {
+          if (request.streamId === `${TAB}-s1`) await firstRender.promise;
+          shownOverlay = request.streamId ?? null;
+          return { ok: true };
+        }
+        if (request.type === "RESTORE") {
+          if (request.streamId === undefined || shownOverlay === request.streamId) shownOverlay = null;
+          return { ok: true };
+        }
+        return { ok: true };
+      },
+    });
+    h.deps.generateArtifact
+      .mockImplementationOnce(async () => ({ streamed: false, html: "<p>first</p>" }))
+      .mockImplementationOnce(async () => {
+        await secondGenerate.promise;
+        return { streamed: false, html: "<p>second</p>" };
+      });
+
+    const first = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.types()).toContain("RENDER"));
+
+    // 1 回目の RENDER（viewer 接続待ち）の間に、中止 → 再実行（2 回目は生成中）
+    expect(await h.coordinator.cancelJob(TAB)).toEqual({ status: "idle" });
+    const second = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.deps.generateArtifact).toHaveBeenCalledTimes(2));
+
+    // 遅れて 1 回目の RENDER が完了しても、1 回目の streamId つき RESTORE が送られ、表示が残留しない
+    firstRender.open();
+    expect(await first).toEqual({ status: "idle" });
+    const restores = h.sent.filter((message) => message.request.type === "RESTORE").map((message) => message.request);
+    expect(restores.length).toBeGreaterThan(0);
+    expect(restores.every((request) => request.type === "RESTORE" && request.streamId === `${TAB}-s1`)).toBe(true);
+    expect(shownOverlay).toBeNull();
+
+    // 後続 2 回目はそのまま完了し、自分の表示と状態を保つ
+    secondGenerate.open();
+    expect(await second).toEqual({ status: "done", streamId: `${TAB}-s2` });
+    expect(h.states.get(TAB)).toEqual({ status: "done", streamId: `${TAB}-s2` });
+    expect(shownOverlay).toBe(`${TAB}-s2`);
+  });
+
+  it("一括表示の RENDER 待機中に中止→再実行し、後続が先に表示を終えても、古い処理の RESTORE は後続の表示を壊さない（#110）", async () => {
+    const firstRender = gate();
+    let shownOverlay: string | null = null;
+    const h = makeHarness({
+      sendToTab: async (tabId, request) => {
+        h.sent.push({ tabId, request });
+        if (request.type === "EXTRACT") {
+          return { ok: true, page: { title: "題", url: PAGE_URL, text: "あ".repeat(150), truncated: false } };
+        }
+        if (request.type === "RENDER") {
+          if (request.streamId === `${TAB}-s1`) {
+            await firstRender.promise;
+            // 実機（overlay.ts）と同様に、後続の表示で置き換えられて失敗する経路
+            return { ok: false, message: "表示が別の処理に置き換えられました。" };
+          }
+          shownOverlay = request.streamId ?? null;
+          return { ok: true };
+        }
+        if (request.type === "RESTORE") {
+          if (request.streamId === undefined || shownOverlay === request.streamId) shownOverlay = null;
+          return { ok: true };
+        }
+        return { ok: true };
+      },
+    });
+
+    const first = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.types()).toContain("RENDER"));
+
+    expect(await h.coordinator.cancelJob(TAB)).toEqual({ status: "idle" });
+    expect(await h.coordinator.startJob(TAB)).toEqual({ status: "done", streamId: `${TAB}-s2` });
+    expect(shownOverlay).toBe(`${TAB}-s2`);
+
+    firstRender.open();
+    expect(await first).toEqual({ status: "idle" });
+    const restores = h.sent.filter((message) => message.request.type === "RESTORE").map((message) => message.request);
+    expect(restores.length).toBeGreaterThan(0);
+    expect(restores.every((request) => request.type === "RESTORE" && request.streamId === `${TAB}-s1`)).toBe(true);
+    expect(shownOverlay).toBe(`${TAB}-s2`);
+    expect(h.states.get(TAB)).toEqual({ status: "done", streamId: `${TAB}-s2` });
+  });
+
+  it("一括表示の RENDER 待機中に中止→再実行し、後続が表示前に失敗しても、古い表示を取り除き後続のエラー状態を保つ（#110）", async () => {
+    const firstRender = gate();
+    let shownOverlay: string | null = null;
+    const h = makeHarness({
+      sendToTab: async (tabId, request) => {
+        h.sent.push({ tabId, request });
+        if (request.type === "EXTRACT") {
+          return { ok: true, page: { title: "題", url: PAGE_URL, text: "あ".repeat(150), truncated: false } };
+        }
+        if (request.type === "RENDER") {
+          if (request.streamId === `${TAB}-s1`) await firstRender.promise;
+          shownOverlay = request.streamId ?? null;
+          return { ok: true };
+        }
+        if (request.type === "RESTORE") {
+          if (request.streamId === undefined || shownOverlay === request.streamId) shownOverlay = null;
+          return { ok: true };
+        }
+        return { ok: true };
+      },
+    });
+    h.deps.generateArtifact
+      .mockImplementationOnce(async () => ({ streamed: false, html: "<p>first</p>" }))
+      .mockImplementationOnce(async () => {
+        throw new GeminiError("API_ERROR", "後続の失敗");
+      });
+
+    const first = h.coordinator.startJob(TAB);
+    await vi.waitFor(() => expect(h.types()).toContain("RENDER"));
+
+    expect(await h.coordinator.cancelJob(TAB)).toEqual({ status: "idle" });
+    expect(await h.coordinator.startJob(TAB)).toMatchObject({ status: "error", code: "API_ERROR" });
+
+    firstRender.open();
+    expect(await first).toEqual({ status: "idle" });
+    expect(shownOverlay).toBeNull();
+    expect(h.states.get(TAB)).toMatchObject({ status: "error", code: "API_ERROR" });
+  });
+
   it("止まったサービスワーカーが残した「処理中」（孤立）は、待たずに新しく始め、書きかけの表示を取り除く", async () => {
     const h = makeHarness();
     h.states.set(TAB, { status: "loading", stage: "render", startedAt: 1, stageStartedAt: 1 });
