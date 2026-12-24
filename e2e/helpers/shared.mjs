@@ -15,6 +15,7 @@ export const {
   REVEAL_MS,
   SCREEN_CLASS,
   SCREEN_HEIGHT,
+  SCREEN_MIN_SCALE,
   SCREEN_WIDTH,
   VIEWER_PLAY_WAIT_MS,
 } = constants;
