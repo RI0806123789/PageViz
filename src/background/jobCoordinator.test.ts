@@ -735,6 +735,43 @@ describe("handleOverlayClosed（ページ上の「元の表示に戻す」）", 
     expect(h.states.has(TAB)).toBe(false);
   });
 
+  it.each([false, true])("表示の途中で失敗した処理の、遅れて届いた通知は、エラーを消さない（#112。再起動=%s）", async (restart) => {
+    const h = makeHarness({
+      generateArtifact: async (options) => {
+        await options.onUnit?.("<section>1</section>", 0);
+        throw new GeminiError("API_ERROR", "失敗");
+      },
+    });
+    const failed = await h.coordinator.startJob(TAB);
+    expect(failed).toMatchObject({ status: "error", code: "API_ERROR" });
+    expect(h.types()).toContain("RENDER_START");
+    const coordinator = restart ? h.restart() : h.coordinator;
+    const writeCount = h.writes.length;
+    await coordinator.handleOverlayClosed(TAB, `${TAB}-s1`);
+    await coordinator.handleOverlayClosed(TAB);
+    expect(h.states.get(TAB)).toEqual(failed);
+    expect(h.writes).toHaveLength(writeCount);
+  });
+
+  it.each<[string, JobState]>([
+    ["待機", { status: "idle" }],
+    ["孤立した準備中", { status: "loading", stage: "prepare", startedAt: 1, stageStartedAt: 1 }],
+    ["孤立した抽出中", { status: "loading", stage: "extract", startedAt: 1, stageStartedAt: 1 }],
+  ])("対応するオーバーレイがない状態（%s）には、通知が届いても何も書かない（#112）", async (_label, state) => {
+    const h = makeHarness();
+    h.states.set(TAB, state);
+    await h.coordinator.handleOverlayClosed(TAB, `${TAB}-s1`);
+    expect(h.states.get(TAB)).toEqual(state);
+    expect(h.writes).toEqual([]);
+  });
+
+  it.each(["generate", "render"] as const)("書きかけの表示がありうる孤立状態（%s）は、閉じられたら待機に戻す", async (stage) => {
+    const h = makeHarness();
+    h.states.set(TAB, { status: "loading", stage, startedAt: 1, stageStartedAt: 1 });
+    await h.coordinator.handleOverlayClosed(TAB, `${TAB}-s1`);
+    expect(h.states.has(TAB)).toBe(false);
+  });
+
   it("実行中の処理と、識別子が違う通知（古い処理の通知）は、無視する。新しい処理を壊さない", async () => {
     const stop = gate();
     const h = makeHarness({ generateArtifact: async () => (await stop.promise, { streamed: false as const, html: "x" }) });

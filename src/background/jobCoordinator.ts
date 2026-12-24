@@ -437,7 +437,13 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       const state = await enqueue(tabId, () => deps.getJobState(tabId));
       // 読み込み中に別の処理・解除が始まったなら、その状態には触れない。
       if (store.revision(tabId) !== revision) return;
-      if (state.status === "done" && state.streamId !== undefined && state.streamId !== streamId) return;
+      // 待機に戻すのは、閉じた表示に対応しうる状態だけ: 完了（識別子が一致。識別子のない旧版の状態を含む）か、
+      // 書きかけの表示がありうる段階の孤立した「処理中」。エラーなどは、遅れて届いた通知で消さない（#112）。
+      const closable =
+        state.status === "done"
+          ? state.streamId === undefined || state.streamId === streamId
+          : mayHaveOverlay(state);
+      if (!closable) return;
     }
     await resetIfCurrent(tabId, interruptJob(tabId));
   }
