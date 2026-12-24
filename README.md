@@ -1,4 +1,4 @@
-# <img src="public/icons/icon-128.png" width="32" height="32" align="center" alt=""> PageViz
+PageViz
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/header-dark.png">
