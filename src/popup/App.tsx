@@ -27,30 +27,27 @@ export function App() {
 
       {job.status === "loading" && <GenerationProgress job={job} onCancel={() => void cancel()} />}
 
-      {cancelled && job.status === "idle" && (
-        <p className="notice ok" role="status">
-          生成を中止しました。元のページは変更されていません。
-        </p>
-      )}
+      <div className="live-notice" role="status">
+        {cancelled && job.status === "idle" && (
+          <p className="notice ok">生成を中止しました。元のページは変更されていません。</p>
+        )}
+        {job.status === "done" && <p className="notice ok">図解を表示しています。</p>}
+        {needsApiKey && <p className="notice warn">Gemini API キーが未設定です。設定画面で入力してください。</p>}
+      </div>
+      <div className="live-notice" role="alert">
+        {job.status === "error" && <p className="notice error">{job.message}</p>}
+      </div>
 
       {job.status === "done" && (
-        <>
-          <p className="notice ok">図解を表示しています。</p>
-          <button type="button" className="primary" disabled={submitting} onClick={() => void restore()}>
-            元の表示に戻す
-          </button>
-        </>
+        <button type="button" className="primary" disabled={submitting} onClick={() => void restore()}>
+          元の表示に戻す
+        </button>
       )}
 
-      {job.status === "error" && <p className="notice error">{job.message}</p>}
-
       {needsApiKey && (
-        <>
-          <p className="notice warn">Gemini API キーが未設定です。設定画面で入力してください。</p>
-          <button type="button" className="primary" onClick={() => void chrome.runtime.openOptionsPage()}>
-            設定を開く
-          </button>
-        </>
+        <button type="button" className="primary" onClick={() => void chrome.runtime.openOptionsPage()}>
+          設定を開く
+        </button>
       )}
 
       {job.status !== "done" && !needsApiKey && !loading && (

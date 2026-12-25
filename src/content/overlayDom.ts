@@ -183,6 +183,7 @@ export function buildOverlayElements(doc: Document, frameSrc: string): OverlayEl
   applyShadowStyle(shadow, doc);
 
   const frame = createElementIn(doc, "iframe");
+  frame.title = "PageViz の図解";
   frame.className = "frame";
   frame.setAttribute("sandbox", "allow-scripts");
   frame.referrerPolicy = "no-referrer";
