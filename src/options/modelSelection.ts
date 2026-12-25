@@ -29,13 +29,15 @@ export function failureNotice(prefix: string, error: unknown): Notice {
 /**
  * 取得した一覧を、画面に反映するときの、選択と通知。
  * 保存済みのモデルがこのキーで使えない場合は、勝手に差し替えず（選択は保存済みのまま）、警告する。
- * @param saved 利用者が選んで保存したモデル（なければ null）
+ * @param saved 優先するモデル（なければ null）
+ * @param manual 未保存の手動選択か
  * @param authenticated 利用者が「認証」を押した結果か（開いたときの自動取得ではない）
  */
 export function summarizeModelList(
   list: ModelInfo[],
   saved: string | null,
   authenticated: boolean,
+  manual = false,
 ): { selected: string; notice: Notice } {
   if (list.length === 0) {
     return {
@@ -53,7 +55,7 @@ export function summarizeModelList(
       selected,
       notice: {
         kind: "warn",
-        text: `保存済みのモデル「${saved}」は、この API キーで使えるモデルの一覧にありません。下の一覧から選び直して、保存してください。`,
+        text: `${manual ? "選択中" : "保存済み"}のモデル「${saved}」は、この API キーで使えるモデルの一覧にありません。下の一覧から選び直して、保存してください。`,
       },
     };
   }
@@ -68,8 +70,12 @@ export function summarizeModelList(
  * 利用者が、プルダウンで選び直していれば、その選択を優先する（保存済みのモデルを渡すと、選んだものが破棄される。#50）。
  * 選び直していない（初期値のまま）・空なら、保存済みのモデル（なければ null）。
  */
-export function chooseModelForListing(selectedModel: string, savedModel: string | null): string | null {
-  return selectedModel !== (savedModel ?? DEFAULT_MODEL) && selectedModel !== "" ? selectedModel : savedModel;
+export function chooseModelForListing(
+  selectedModel: string,
+  savedModel: string | null,
+  manual = selectedModel !== DEFAULT_MODEL,
+): string | null {
+  return manual && selectedModel ? selectedModel : savedModel;
 }
 
 export type SaveDecision = { ok: true; model: string } | { ok: false; notice: Notice };

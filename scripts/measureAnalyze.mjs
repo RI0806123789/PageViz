@@ -27,7 +27,7 @@ export function parseResponse(raw, contentType, flushSseEvents) {
     if (candidate?.finishReason) finishReason = candidate.finishReason;
   };
 
-  if (!contentType.includes("text/event-stream")) {
+  if (!contentType.toLowerCase().includes("text/event-stream")) {
     const trimmed = raw.trim();
     if (!trimmed) return { text, finishReason, events: 0, unexpected: 0 };
     try {
@@ -148,7 +148,8 @@ export function collectArtifactInPage() {
   for (const svg of svgs) {
     for (const t of svg.querySelectorAll("text")) {
       const size = parseFloat(getComputedStyle(t).fontSize);
-      const scale = t.getScreenCTM?.()?.a ?? 1;
+      const ctm = t.getScreenCTM?.();
+      const scale = ctm ? Math.hypot(ctm.c, ctm.d) : 1;
       if (size && (t.textContent ?? "").trim()) textPx.push(size * scale);
     }
   }

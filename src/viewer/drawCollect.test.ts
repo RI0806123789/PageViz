@@ -395,3 +395,13 @@ describe("図の中での要素の役割（stepRole。#82）", () => {
     expect(stepRole({ el: make("text"), kind: "sweep" }, false)).toBe("shape");
   });
 });
+
+it("非表示の図形・グループ・表題・行・行グループは収集しない", () => {
+  document.body.innerHTML = `
+    <svg><g style="display:none"><rect/></g><circle style="display:none"/><text>表示</text></svg>
+    <table><caption style="display:none">題</caption><thead style="display:none"><tr><th>A</th></tr></thead>
+    <tbody><tr style="display:none"><td>B</td></tr><tr><td>C</td></tr></tbody></table>`;
+  const { context, units } = createContext();
+  collectChildren(document.body, context);
+  expect(units.flatMap((unit) => unit.steps.map((step) => step.el.localName))).toEqual(["text", "table", "tr"]);
+});

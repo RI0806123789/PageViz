@@ -136,7 +136,7 @@ await runSuite("anim", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     const before = started;
     await send({ type: "RESTORE", tabId });
     await page.waitForTimeout(300);
-    check("途中の解除は、新しいアニメーションを作らず、その位置から逆再生する", started === before, `新規: ${started - before} 件`);
+    check("途中の解除は、新しいアニメーションを作らず、その位置から逆再生する", before === 2 && started === before, `開始済み: ${before} 件、新規: ${started - before} 件`);
 
     const gone = await overlayGone(page, REVEAL_MS + 1000);
     check("途中で解除しても、最後に取り除かれる（残骸が出ない）", gone);

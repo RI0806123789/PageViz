@@ -30,7 +30,7 @@ const getDocumentElement = getter<HTMLElement | null>(Document.prototype, "docum
 const getBody = getter<HTMLElement | null>(Document.prototype, "body");
 const getTitle = getter<string>(Document.prototype, "title");
 const getDefaultView = getter<Window | null>(Document.prototype, "defaultView");
-const nativeCreateElement = uncurry(Document.prototype.createElement as (this: Document, tag: string) => HTMLElement);
+const nativeCreateElement = uncurry(Document.prototype.createElementNS as (this: Document, ns: string, tag: string) => Element);
 const nativeDocQueryAll = uncurry(
   Document.prototype.querySelectorAll as (this: Document, selectors: string) => NodeListOf<Element>,
 );
@@ -40,7 +40,7 @@ export const docBody = (doc: Document): HTMLElement | null => getBody(doc);
 export const docTitle = (doc: Document): string => getTitle(doc);
 export const docView = (doc: Document): Window | null => getDefaultView(doc);
 export const createElementIn = <K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K): HTMLElementTagNameMap[K] =>
-  nativeCreateElement(doc, tag) as HTMLElementTagNameMap[K];
+  nativeCreateElement(doc, "http://www.w3.org/1999/xhtml", tag) as HTMLElementTagNameMap[K];
 export const queryAllIn = (doc: Document, selectors: string): Element[] => Array.from(nativeDocQueryAll(doc, selectors));
 
 // ---------- 節・要素 ----------

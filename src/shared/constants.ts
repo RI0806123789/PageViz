@@ -118,9 +118,5 @@ export const DRAW_UNIT_MAX_MS = 2_400;
 // 描画の合図から、新しい図・表を描き始めてよい期限。超えたら、残りは即表示する。
 export const DRAW_TOTAL_MAX_MS = 10_000;
 
-// 拡張機能が動作しないページ（URL スキームと Chrome ウェブストア）
+// 対応するページの URL スキーム
 export const SUPPORTED_URL_PATTERN = /^https?:\/\//i;
-export const BLOCKED_URL_PATTERNS: RegExp[] = [
-  /^https?:\/\/chromewebstore\.google\.com(?:[/?#]|$)/i,
-  /^https?:\/\/chrome\.google\.com\/webstore(?:[/?#]|$)/i,
-];

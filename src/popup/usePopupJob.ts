@@ -70,34 +70,43 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
     setJob(next);
   }, []);
 
-  // 操作対象のタブと、その現在の処理状態を取得する。
   useEffect(() => {
-    void (async () => {
-      try {
-        const id = await deps.queryActiveTabId();
-        if (!mountedRef.current || id === undefined) return;
-        setTabId(id);
-        const initial = await send({ type: "GET_STATE", tabId: id });
-        if (!mountedRef.current || hasLiveUpdateRef.current) return;
-        applyJob(initial);
-      } catch {
-        // サービスワーカー未応答時は 待機のまま操作可能にする
-      } finally {
-        if (mountedRef.current) setReady(true);
-      }
-    })();
-  }, [deps, send, applyJob, mountedRef]);
+    let active = true;
+    void deps.queryActiveTabId().then((id) => {
+      if (!active) return;
+      if (id === undefined) setReady(true);
+      else setTabId(id);
+    }).catch(() => {
+      if (active) setReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [deps]);
 
-  // サービスワーカーが更新する処理状態を購読する（ポップアップを開き直しても追従できる）。
+  // 初期状態の取得中に届く変更も先に購読し、遅い応答では上書きしない。
   useEffect(() => {
     if (tabId === null) return;
-    // 取り除かれた・形が壊れている状態は、storage.ts が待機にして渡す。
-    return deps.subscribeJobState(tabId, (next) => {
-      if (cancellingRef.current && next.status !== "idle") return;
+    let active = true;
+    hasLiveUpdateRef.current = false;
+    const unsubscribe = deps.subscribeJobState(tabId, (next) => {
+      if (!active || (cancellingRef.current && next.status !== "idle")) return;
       hasLiveUpdateRef.current = true;
       applyJob(next);
     });
-  }, [deps, tabId, applyJob]);
+    void send({ type: "GET_STATE", tabId })
+      .then((initial) => {
+        if (active && !hasLiveUpdateRef.current) applyJob(initial);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setReady(true);
+      });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [deps, tabId, applyJob, send]);
 
   const start = useCallback(async () => {
     if (tabId === null || busyRef.current) return;

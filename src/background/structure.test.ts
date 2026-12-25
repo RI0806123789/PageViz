@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { analyzeStructure, formatOutline, neutralizeSectionTags } from "./structure";
 
 describe("analyzeStructure", () => {
+  it("リスト内の独立したコードフェンスの後も構造を数える", () => {
+    const text = "- 項目\n  ```\n# コード\n  ```\n| A |\n## 後続";
+    expect(analyzeStructure(text)).toMatchObject({ headingTotal: 1, tableCount: 1, listCount: 1 });
+  });
+
   it("見出し（レベルつき）・表・箇条書きを数える", () => {
     const text = [
       "# 大見出し",

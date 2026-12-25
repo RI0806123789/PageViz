@@ -309,6 +309,30 @@ describe("overlay（上書き表示）", () => {
       expect(new Set(timings.map((timing) => (timing as KeyframeAnimationOptions).easing)).size).toBe(1);
     });
 
+    it("塗り替え中の即時解除後に描画を開始しない", async () => {
+      await showOverlay("<p>x</p>", onClosed);
+      const { frame } = built();
+      hideOverlay(false);
+      animations[0]!.end();
+      await flush();
+      expect(frame.style.clipPath).not.toBe("none");
+      expect(sent().some((message) => message.type === VIEWER_PLAY)).toBe(false);
+      expect(isOverlayShown()).toBe(false);
+    });
+
+    it("ルートの style と append が隠れていても解除できる", async () => {
+      const form = document.createElement("form");
+      document.body.append(form);
+      Object.defineProperties(form, { style: { value: {} }, append: { value: {} } });
+      await vi.mocked(docRoot).withImplementation(() => form, async () => {
+        await showOverlay("<p>x</p>", onClosed);
+        expect(form.contains(built().host)).toBe(true);
+        hideOverlay(false);
+      });
+      form.remove();
+      expect(isOverlayShown()).toBe(false);
+    });
+
     it("塗り替えの間は、クリップが残り、終わると、描画の合図（VIEWER_PLAY）を送って、通常の表示にする", async () => {
       await showOverlay("<p>x</p>", onClosed);
       const { frame } = built();

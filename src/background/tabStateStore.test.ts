@@ -47,6 +47,7 @@ describe("createTabStateStore", () => {
 
     store.rememberRemovedTab(TAB);
     expect(store.isRemoved(TAB)).toBe(true);
+    expect(store.revision(TAB)).toBeUndefined();
     expect(store.isUnchanged(TAB, store.revision(TAB))).toBe(false);
     await store.writeStateIfCurrent(TAB, running, { status: "done" });
     expect(setJobState).toHaveBeenCalledTimes(1);

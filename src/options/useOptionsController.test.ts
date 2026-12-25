@@ -126,3 +126,50 @@ describe("useOptionsController", () => {
     expect(hook.current().consented).toBe(false);
   });
 });
+
+it("別キーの認証失敗でも元の一覧で一覧外モデルの保存を拒否する", async () => {
+  const { deps } = makeDeps({ apiKey: KEY, model: "missing" });
+  const hook = render(deps);
+  await flush();
+  hook.current().setKeyInput(NEW_KEY);
+  await flush();
+  vi.mocked(deps.listModels).mockRejectedValueOnce(new Error("failed"));
+  await hook.current().authenticate();
+  await flush();
+  expect(hook.current().models).toEqual(MODELS);
+  hook.current().setKeyInput("");
+  await flush();
+  await hook.current().save();
+  expect(deps.saveSettings).not.toHaveBeenCalled();
+});
+
+it("外部変更のモデル読み取り中に削除されたキーを再利用しない", async () => {
+  const { deps, store, emit } = makeDeps({ apiKey: KEY });
+  const hook = render(deps);
+  await flush();
+  let finish!: () => void;
+  vi.mocked(deps.getSavedModel).mockImplementationOnce(() => new Promise((resolve) => {
+    finish = () => resolve(null);
+  }));
+  store.apiKey = NEW_KEY;
+  emit("apiKey");
+  await flush();
+  store.apiKey = null;
+  emit("apiKey");
+  await flush();
+  finish();
+  await flush();
+  expect(deps.listModels).toHaveBeenCalledTimes(1);
+  expect(hook.current()).toMatchObject({ apiKey: null, models: null, notice: null });
+});
+
+it("モデル未保存でキーを変更すると新しい一覧から既定値を選ぶ", async () => {
+  const { deps } = makeDeps({ apiKey: KEY });
+  const hook = render(deps);
+  await flush();
+  hook.current().setKeyInput(NEW_KEY);
+  await flush();
+  vi.mocked(deps.listModels).mockResolvedValueOnce([{ id: "gemini-b", label: "B" }]);
+  await hook.current().save();
+  expect(deps.saveSettings).toHaveBeenCalledWith({ model: "gemini-b" });
+});

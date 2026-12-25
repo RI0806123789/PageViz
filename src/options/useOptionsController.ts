@@ -73,7 +73,8 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
   const busy = !ready || loading || saving;
 
   const mountedRef = useMountedRef();
-  // 通信・削除の世代番号（遅れて完了した listModels が削除や新しい認証を上書きしないため）
+  const manualSelection = useRef(false);
+  // 通信・削除の世代番号（遅れて完了した一覧が削除や新しい認証を上書きしないため）
   const requestIdRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   // 自分自身の書き込みによる storage.onChanged と外部変更を見分ける参照値
@@ -90,16 +91,12 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
 
   // 一覧を画面に反映する。保存済みのモデルがこのキーで使えない場合は、勝手に差し替えず、警告する。
   const applyModels = useCallback((list: ModelInfo[], saved: string | null, authenticated: boolean): string => {
-    const { selected, notice: next } = summarizeModelList(list, saved, authenticated);
+    const manual = manualSelection.current && saved !== knownSavedModelRef.current;
+    const { selected, notice: next } = summarizeModelList(list, saved, authenticated, manual);
     setModels(list);
     setSelectedModel(selected);
     setNotice(next);
     return selected;
-  }, []);
-
-  const failWith = useCallback((error: unknown) => {
-    setModels(null);
-    setNotice({ kind: "error", text: error instanceof ModelListError ? error.message : String(error) });
   }, []);
 
   const fetchModelsForKey = useCallback(
@@ -129,7 +126,10 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
         return { list, selected: applyModels(list, saved, authenticated) };
       } catch (error) {
         if (!mountedRef.current || requestIdRef.current !== reqId || isAbortError(error)) return null;
-        failWith(error);
+        if (!typedToPersist || typedToPersist === knownApiKeyRef.current) setModels(null);
+        setNotice(error instanceof ModelListError
+          ? { kind: "error", text: error.message }
+          : failureNotice("モデル一覧の取得に失敗しました", error));
         return null;
       } finally {
         if (abortRef.current === controller) abortRef.current = null;
@@ -138,7 +138,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
         }
       }
     },
-    [deps, applyModels, cancelPendingRequest, failWith, mountedRef],
+    [deps, applyModels, cancelPendingRequest, mountedRef],
   );
 
   // 開いたとき: 保存済みの API キーがあれば、使えるモデルの一覧を取得する。
@@ -179,22 +179,31 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
             if (mountedRef.current && saved !== knownSavedModelRef.current) {
               knownSavedModelRef.current = saved;
               setSavedModel(saved);
-              if (saved) setSelectedModel(saved);
+              manualSelection.current = false;
+              setSelectedModel(saved ?? DEFAULT_MODEL);
             }
           }
           if (changed.has(STORAGE_KEYS.apiKey)) {
             const nextKey = await deps.getApiKey();
             if (!mountedRef.current || nextKey === knownApiKeyRef.current) return;
             knownApiKeyRef.current = nextKey;
+            ++requestIdRef.current;
+            cancelPendingRequest();
+            setLoading(!!nextKey);
+            manualSelection.current = false;
+            setModels(null);
+            setNotice(null);
             setApiKeyState(nextKey);
-            if (!nextKey) {
-              ++requestIdRef.current;
-              cancelPendingRequest();
-              setLoading(false);
-              setModels(null);
-            } else {
-              const saved = await deps.getSavedModel();
-              if (!mountedRef.current) return;
+            if (nextKey) {
+              const revision = requestIdRef.current;
+              let saved: string | null;
+              try {
+                saved = await deps.getSavedModel();
+              } catch {
+                if (mountedRef.current && revision === requestIdRef.current) setLoading(false);
+                return;
+              }
+              if (!mountedRef.current || revision !== requestIdRef.current || nextKey !== knownApiKeyRef.current) return;
               await fetchModelsForKey(nextKey, saved, false);
             }
           }
@@ -213,7 +222,8 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
       setNotice({ kind: "warn", text: "API キーを入力してください。" });
       return null;
     }
-    return fetchModelsForKey(key, chooseModelForListing(selectedModel, savedModel), true, typed || undefined);
+    const preferred = chooseModelForListing(selectedModel, savedModel, manualSelection.current);
+    return fetchModelsForKey(key, preferred, true, typed || undefined);
   };
 
   const save = async (): Promise<void> => {
@@ -242,6 +252,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     try {
       await writeWithRollback(knownSavedModelRef, model, () => deps.saveSettings({ model }));
       if (!mountedRef.current) return;
+      manualSelection.current = false;
       setSavedModel(model);
       setSelectedModel(model);
       setNotice({ kind: "ok", text: "保存しました。" });
@@ -262,6 +273,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     try {
       await writeWithRollback(knownApiKeyRef, null, deps.clearApiKey);
       if (!mountedRef.current) return;
+      manualSelection.current = false;
       setApiKeyState(null);
       setModels(null);
       setNotice({ kind: "ok", text: "API キーを削除しました。" });
@@ -295,7 +307,10 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     setKeyInput,
     savedModel,
     selectedModel,
-    setSelectedModel,
+    setSelectedModel: (model: string) => {
+      manualSelection.current = true;
+      setSelectedModel(model);
+    },
     models,
     loading,
     consented,

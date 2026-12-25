@@ -17,6 +17,11 @@ describe("isSupportedUrl", () => {
     "http://chromewebstore.google.com/detail/x",
     "https://chrome.google.com/webstore/detail/x",
     "http://chrome.google.com/webstore",
+    "https://chromewebstore.google.com:8080/",
+    "https://chromewebstore.google.com./",
+    "https://user:pass@" + "chrome.google.com:444//WEBSTORE/item",
+    "https://bad host/",
+    "https://",
     "",
     undefined,
   ])("%s は対象外", (url) => {
