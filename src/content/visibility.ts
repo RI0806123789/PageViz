@@ -95,10 +95,12 @@ function pruneWrappers(root: Element): void {
   const total = measure(root);
   for (const el of candidates) {
     const size = sizes.get(el) ?? 0;
-    // 小さな検索フォームや Cookie 通知は残さない。短い記事も、本文を丸ごと囲む場合は救う。
-    if (!articleRoots.has(el) && (size * 2 < total || (size < 100 && size !== total))) {
+    // 本文と並ぶ Cookie 通知は、記事より長くても除く。フォームだけは記事本体を囲むことがある。
+    const isForm = tagOf(el) === "form";
+    const wrapsBody = size === total || articleRoots.has(el) || (isForm && size >= 100 && size * 2 >= total);
+    if (!wrapsBody) {
       elRemove(el);
-    } else if (tagOf(el) === "form") {
+    } else if (isForm) {
       // 名前つきの子が組み込みを覆い隠せる form を serialize に渡さない。
       const wrapper = createElementIn(root.ownerDocument, "div");
       for (const child of childNodesOf(el)) wrapper.appendChild(child);
