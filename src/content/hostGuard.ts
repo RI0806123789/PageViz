@@ -51,18 +51,18 @@ export function guardHost(options: HostGuardOptions): void {
   const { host, frame, hostAttributes, signal } = options;
   const active = (): boolean => options.isActive() && !signal.aborted;
 
-  const check = (): void => {
+  const initialRoot = docRoot(document);
+  const check = (records: MutationRecord[] = []): void => {
     if (!active()) return;
-    const root = docRoot(document);
-    if (!isConnectedNode(host) || root === null || parentElementOf(host) !== root) {
+    const detached = records.some((record) => Array.from(record.removedNodes).some((node) => node === host || node === initialRoot));
+    if (detached || !initialRoot || docRoot(document) !== initialRoot || !isConnectedNode(host) || parentElementOf(host) !== initialRoot) {
       options.onLost(); // 取り外された・別の要素へ移された
       return;
     }
     if (restoreHostAttributes(host, hostAttributes)) options.onAttributesRestored();
   };
 
-  // 同じ場所へ付け直された（root.append(host) など）と、取り外しの記録と付け直しの記録が、まとめて届き、上の判定では
-  // 気づけない。そのとき iframe は読み込み直しになる（結果が消え、白い画面になる）ので、2 回目の load で気づく。
+  // 配置の変更に加え、iframe 自身の再読み込みでも結果の消失を検出する。
   let frameLoads = 0;
   addListener(
     frame,
@@ -79,8 +79,7 @@ export function guardHost(options: HostGuardOptions): void {
   // 取り外し: ホストの親（<html>）の子の変化と、文書の子の変化（<html> ごと差し替え）を見る。
   const placement = new MutationObserver(check);
   placement.observe(document, { childList: true });
-  const root = parentElementOf(host);
-  if (root) placement.observe(root, { childList: true });
+  if (initialRoot) placement.observe(initialRoot, { childList: true });
   signal.addEventListener(
     "abort",
     () => {

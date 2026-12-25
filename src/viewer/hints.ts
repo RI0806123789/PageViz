@@ -181,12 +181,17 @@ const HTML_ARGUMENT_INDEX: Readonly<Record<string, number>> = {
   parseHTMLUnsafe: 0,
 };
 // 名前に HTML を含むが、HTML の文字列から DOM を作らないもの（そのまま）。
+const PATCH_METHODS = new Set(["patchSelf", "patchAll", "patchBefore", "patchAfter", "patchBetween"]);
 const HTML_NAMES_WITHOUT_PARSING = new Set(["getHTML", "createHTMLDocument"]);
 
 // 対象（プロトタイプ・コンストラクター）の、名前に HTML を含むメソッドと、書き込みのアクセサを、塞ぐ。
 function guardHtmlNamedMembers(target: object | undefined): void {
   if (!target) return;
   for (const name of Object.getOwnPropertyNames(target)) {
+    if (PATCH_METHODS.has(name)) {
+      replaceMethod(target, name, () => disabled(name));
+      continue;
+    }
     if (!name.includes("HTML") || HTML_NAMES_WITHOUT_PARSING.has(name)) continue;
     const descriptor = Object.getOwnPropertyDescriptor(target, name);
     if (!descriptor) continue;
@@ -271,8 +276,17 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
   // ---- 文字列から作る経路 ----
   // 名前に HTML を含むもの（innerHTML・outerHTML・insertAdjacentHTML・setHTMLUnsafe・appendHTMLUnsafe・
   // Document.parseHTMLUnsafe など。知らないもの・stream で始まるものは、使えなくする）
-  for (const target of [
+  // HTMLDocument と Document が同じプロトタイプを共有する場合は一度だけ処理する。
+  for (const target of new Set([
     view.Element?.prototype,
+    view.CharacterData?.prototype,
+    view.DocumentType?.prototype,
+    view.Text?.prototype,
+    view.Comment?.prototype,
+    view.CDATASection?.prototype,
+    view.ProcessingInstruction?.prototype,
+    view.HTMLDocument?.prototype,
+    view.XMLDocument?.prototype,
     view.ShadowRoot?.prototype,
     view.Document?.prototype,
     view.Document,
@@ -282,7 +296,7 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
     view.HTMLTemplateElement?.prototype,
     view.Range?.prototype,
     view.DOMImplementation?.prototype,
-  ]) {
+  ])) {
     guardHtmlNamedMembers(target);
   }
   replaceMethod(view.Range?.prototype, "createContextualFragment", (original) => withStrippedArgument(original, 0));
