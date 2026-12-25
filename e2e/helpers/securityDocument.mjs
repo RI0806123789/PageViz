@@ -37,7 +37,12 @@ export async function runDocumentChecks(env) {
     const press = async (viewer, selector, { expectTab = false } = {}) => {
       const urlBefore = viewer.url();
       const popup = context.waitForEvent("page", { timeout: expectTab ? 4000 : 900 }).then((p) => p, () => null);
-      await viewer.click(selector, { timeout: 5000 }).catch(() => {});
+      try {
+        await viewer.click(selector, { timeout: 5000 });
+      } catch (error) {
+        const detached = viewer.isDetached() && /frame (?:was|has been) detached/i.test(error.message);
+        if (!detached) check(`H: ${selector} をクリックできる`, false, error.message);
+      }
       const opened = await popup;
       let openedUrl = null;
       if (opened) {
@@ -88,6 +93,7 @@ setTimeout(() => {
 }, 500);
 </script></body></html>`);
       check("H1: START は done になる", started.status === "done", JSON.stringify(started));
+      check("H1: viewer フレームが存在する", !!viewer);
       if (viewer) {
         const r = await resultOf(viewer, "H1:");
         check("H1: document.open()（引数なし・3 引数・MIME 型・Document.prototype.open.call）は、NotSupportedError で拒否される", ["open", "open3", "openMime", "protoOpen"].every((k) => r[k] === "NotSupportedError"), JSON.stringify(r));
@@ -135,6 +141,7 @@ Object.defineProperty(Element, Symbol.hasInstance, { value: () => false, configu
 document.title = "H2:" + JSON.stringify({ ready: true });
 </script></body></html>`);
       check("H2: START は done になる", started.status === "done", JSON.stringify(started));
+      check("H2: viewer フレームが存在する", !!viewer);
       if (viewer) {
         await resultOf(viewer, "H2:");
         const scrolled = async () => viewer.evaluate(() => window.scrollY).catch(() => -1);
@@ -168,6 +175,7 @@ document.addEventListener("auxclick", (e) => e.stopImmediatePropagation(), true)
 document.title = "H3:" + JSON.stringify({ ready: true });
 </script></body></html>`);
       check("H3: START は done になる", started.status === "done", JSON.stringify(started));
+      check("H3: viewer フレームが存在する", !!viewer);
       if (viewer) {
         await resultOf(viewer, "H3:");
         const self = await press(viewer, "#self");
@@ -186,6 +194,7 @@ document.title = "H3:" + JSON.stringify({ ready: true });
 <a id="ext" href="${target("title")}">x</a>
 <body><main><section><h1 id="sentinel">結果</h1><p>本文</p></section><section><p>二つ目</p></section></main></body></html>`);
       check("H4: START は done になる", started.status === "done", JSON.stringify(started));
+      check("H4: viewer フレームが存在する", !!viewer);
       if (viewer) {
         await viewer.waitForSelector("#sentinel", { timeout: 6000 }).catch(() => {});
         const head = await headOf(viewer).catch(() => null);
@@ -217,6 +226,7 @@ window.addEventListener("load", () => {
 });
 </script></body></html>`);
       check("H5: START は done になる", started.status === "done", JSON.stringify(started));
+      check("H5: viewer フレームが存在する", !!viewer);
       if (viewer) {
         const r = await resultOf(viewer, "H5:");
         check("H5: DOMContentLoaded・load・タイマーの document.write は、どれも InvalidStateError で拒否される", r.dcl === "InvalidStateError" && r.load === "InvalidStateError" && r.timer === "InvalidStateError", JSON.stringify(r));
@@ -240,6 +250,7 @@ window.addEventListener("load", () => {
 <section id="third"><p id="third-text">三つ目</p></section>
 </main></body></html>`);
       check("H6: START は done になる", started.status === "done", JSON.stringify(started));
+      check("H6: viewer フレームが存在する", !!viewer);
       if (viewer) {
         await sleep(800);
         const state = await viewer.evaluate(() => ({

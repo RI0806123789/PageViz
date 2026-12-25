@@ -59,24 +59,29 @@ function runOnce(name) {
     });
     let output = "";
     let timedOut = false;
-    const onData = (chunk) => {
-      const text = chunk.toString();
+    const onData = (text) => {
       output += text;
       process.stdout.write(text);
     };
-    child.stdout.on("data", onData);
-    child.stderr.on("data", onData);
+    child.stdout.setEncoding("utf8").on("data", onData);
+    child.stderr.setEncoding("utf8").on("data", onData);
     const timer = setTimeout(() => {
       timedOut = true;
       killTree(child);
     }, timeoutMs);
-    child.on("close", (code) => {
+    let finished = false;
+    const finish = (code, error) => {
+      if (finished) return;
+      finished = true;
+      if (error) console.error(`${name} の起動に失敗しました`, error.message);
       clearTimeout(timer);
       const summary = parseSummary(output);
       const ok = code === 0 && summary !== null && summary.failed === 0;
       const status = ok ? "成功" : timedOut ? "タイムアウト" : summary === null ? "異常終了" : "失敗";
       resolve({ status, total: summary?.total ?? null, failed: summary?.failed ?? null, ms: Date.now() - started });
-    });
+    };
+    child.once("error", (error) => finish(null, error));
+    child.once("close", (code) => finish(code));
   });
 }
 
