@@ -11,8 +11,10 @@ const INLINE_TAGS = new Set([
   "ruby", "rb", "output", "big", "tt", "acronym", "nobr", "picture",
 ]);
 
-function isInline(tag: string): boolean {
-  return INLINE_TAGS.has(tag) || tag.includes("-");
+function isInline(el: Element, tag: string): boolean {
+  if (!tag.includes("-")) return INLINE_TAGS.has(tag);
+  const display = el instanceof HTMLElement ? el.style.display : "";
+  return !display || display === "contents" || display.startsWith("inline");
 }
 
 export function normalize(text: string): string {
@@ -39,7 +41,7 @@ function extractInline(node: Node): string {
   for (const child of Array.from(el.childNodes)) {
     if (child.nodeType === Node.ELEMENT_NODE) {
       const childTag = (child as Element).tagName.toLowerCase();
-      if (childTag !== "br" && !isInline(childTag)) {
+      if (childTag !== "br" && !isInline(child as Element, childTag)) {
         out += ` ${extractInline(child)} `;
         continue;
       }
@@ -69,7 +71,7 @@ function walkChildren(parent: Element, out: string[], depth: number): void {
     const tag = el.tagName.toLowerCase();
     if (tag === "br" || tag === "img" || tag === "wbr") {
       buffer += extractInline(el);
-    } else if (isInline(tag)) {
+    } else if (isInline(el, tag)) {
       el.childNodes.forEach(visit);
     } else {
       flush();

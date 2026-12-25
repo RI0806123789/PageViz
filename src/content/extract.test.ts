@@ -8,6 +8,11 @@ function parse(html: string): Document {
 }
 
 describe("extractPage", () => {
+  it("ブロック表示のカスタム要素は別の段落にする", () => {
+    const doc = parse('<my-card style="display:block">一</my-card><my-card style="display:block">二</my-card>');
+    expect(extractPage(doc).text).toBe("一\n\n二");
+  });
+
   it("短い記事より長い Cookie 通知も本文から除く", () => {
     const doc = parse(`<p>短い記事</p><div class="cookie-notice">${"利用条件".repeat(60)}</div>`);
     expect(extractPage(doc).text).toBe("短い記事");

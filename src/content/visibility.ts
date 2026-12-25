@@ -298,6 +298,10 @@ function pruneHidden(live: Element, clone: Element, opacity = 1, textBackground 
     const el = liveNode as Element;
     if (elMatches(el, NOISE_SELECTOR)) return;
     const style = computedStyleOf(el);
+    // 複製ではスタイルシートを参照できないので、カスタム要素の表示種別だけを写す。
+    if (style?.display && tagOf(el).includes("-") && cloneNode instanceof HTMLElement) {
+      cloneNode.style.display = style.display;
+    }
     if (style && hidesSubtree(style, opacity)) {
       removeChildOf(clone, cloneNode);
       return;
