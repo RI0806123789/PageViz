@@ -682,14 +682,19 @@ describe("追跡ファイルは、push される HEAD の中身を調べる（#1
     try {
       repo.git("config", "color.ui", "always");
       repo.git("config", "diff.noprefix", "true");
+      repo.git("config", "diff.mnemonicPrefix", "true");
+      repo.write("new b/image.png", Buffer.from([0, 255]));
       repo.write("a.txt", fakeToken());
       repo.commit();
+      repo.git("branch", fakeToken());
       repo.write("a.txt", "clean");
       repo.commit();
       repo.write("a.txt", fakeToken());
       repo.git("add", "a.txt");
       repo.write("a.txt", "clean");
       const result = repo.run("--all");
+      expect(result.stdout).toContain("[ブランチ名]");
+      expect(result.stdout).not.toContain("UNDECODABLE");
       expect(result.stdout).toContain("[ステージ] a.txt");
       expect(result.stdout).toContain("[履歴 ");
       expect(result.stdout).not.toContain(fakeToken());

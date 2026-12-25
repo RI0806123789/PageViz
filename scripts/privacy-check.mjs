@@ -133,7 +133,9 @@ function main() {
   // git の失敗は、黙らせず、標準エラーの内容を添えて、投げる（以前は、捨てていて、原因が見えなかった）。
   const run = (encoding, gitArgs, input) => {
     try {
-      return execFileSync("git", ["-C", repo, "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "color.branch=false", ...gitArgs], {
+      const settings = ["core.quotePath=false", "color.ui=false", "color.branch=false", "diff.noprefix=false", "diff.mnemonicPrefix=false"];
+      const options = settings.flatMap((setting) => ["-c", setting]);
+      return execFileSync("git", ["-C", repo, ...options, ...gitArgs], {
         encoding,
         input,
         maxBuffer: 256 * 1024 * 1024,
