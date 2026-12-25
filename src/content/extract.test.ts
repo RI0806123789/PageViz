@@ -8,6 +8,12 @@ function parse(html: string): Document {
 }
 
 describe("extractPage", () => {
+  it("表の行末が本文上限ちょうどのとき、後続行の有無で省略を判定する", () => {
+    const row = `<tr><td>${"字".repeat(59996)}</td></tr>`;
+    expect(extractPage(parse(`<table>${row}</table>`)).truncated).toBe(false);
+    expect(extractPage(parse(`<table>${row}<tr><td>続き</td></tr></table>`)).truncated).toBe(true);
+  });
+
   it("本文を囲む form の先頭見出しを後続の見出しより優先する", () => {
     const doc = parse(`<form><h1>最初</h1><p>${"本文".repeat(120)}</p></form><h1>次</h1>`);
     expect(extractPage(doc).title).toBe("最初");

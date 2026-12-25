@@ -143,6 +143,8 @@ function tableRows(table: HTMLTableElement): string {
       if (column * 3 > MAX_PAGE_CHARS) break;
     }
     if (!cells.some(Boolean)) continue;
+    // 行の区切りは次の行があるときだけ数え、上限ちょうどの後に続く行を検出する。
+    if (lines.length) remaining -= 1;
     // 長い文字を結合幅の分だけ複製する前に、切り詰めの判定に必要な長さで止める。
     let line = "|";
     for (const value of cells) {
@@ -150,7 +152,7 @@ function tableRows(table: HTMLTableElement): string {
       if (line.length >= remaining) break;
     }
     lines.push(line.slice(0, remaining));
-    remaining -= line.length + 1;
+    remaining -= line.length;
     if (remaining <= 0) break;
   }
   return lines.join("\n");
