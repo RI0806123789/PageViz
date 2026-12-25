@@ -149,3 +149,8 @@ describe("describeModelHint", () => {
     expect(describeModelHint(LIST)).toContain("flash");
   });
 });
+
+it("未保存の手動選択は選択中と表示し、自動選択は引き継がない", () => {
+  expect(chooseModelForListing("old", null, false)).toBeNull();
+  expect(summarizeModelList([{ id: "new", label: "New" }], "old", true, true).notice.text).toContain("選択中");
+});

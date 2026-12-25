@@ -91,14 +91,18 @@ export function screenMainOf(doc: Document): Element | null {
 export function fitScreen(doc: Document): number {
   const main = screenMainOf(doc);
   if (!main) return 1;
-  const viewportHeight = clientHeightOf(docRoot(doc));
-  const scale = fitScale(
-    (candidate) => {
-      applyScale(main, candidate, viewportHeight);
-      return rectOf(main).height; // transform を含む、見た目の高さ
-    },
-    viewportHeight,
-  );
-  applyScale(main, scale, viewportHeight);
-  return scale;
+  const root = docRoot(doc);
+  const fit = (height: number): number => {
+    const scale = fitScale((candidate) => {
+      applyScale(main, candidate, height);
+      return rectOf(main).height;
+    }, height);
+    applyScale(main, scale, height);
+    return scale;
+  };
+  const height = clientHeightOf(root);
+  const scale = fit(height);
+  // 横スクロールバーの出入りに一度だけ追従する。
+  const nextHeight = clientHeightOf(root);
+  return nextHeight === height ? scale : fit(nextHeight);
 }

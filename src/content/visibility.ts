@@ -109,20 +109,14 @@ function pruneWrappers(root: Element): void {
   }
 }
 
-// インラインの style が、要素と子孫のすべてを隠す指定（子孫が上書きできない）。
-const SUBTREE_HIDDEN_STYLE_PATTERN = /(?:^|;)\s*(?:display\s*:\s*none|content-visibility\s*:\s*hidden)\b/i;
-// 上に加えて、visibility（継承するが、子孫が visibility:visible で上書きできる）。画面を持たない文書でだけ使う。
+// 計算済みのスタイルを取得できない文書だけで使う。
 const HIDDEN_STYLE_PATTERN =
   /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|content-visibility\s*:\s*hidden)\b/i;
 
-// インラインの style で隠されているか。画面を持つ文書では、visibility を、ここでは見ない（子孫が上書きして見える
-// ことがある。<div style="visibility:hidden"><p style="visibility:visible">…</p></div> の p を、親ごと消さない。
-// visibility は、計算済みのスタイルで、要素ごとに判断する。#50）。
 function isHiddenByInlineStyle(el: Element): boolean {
   const style = elAttribute(el, "style");
   if (style === null) return false;
-  const pattern = viewOf(el) ? SUBTREE_HIDDEN_STYLE_PATTERN : HIDDEN_STYLE_PATTERN;
-  return pattern.test(style);
+  return HIDDEN_STYLE_PATTERN.test(style);
 }
 
 // --- CSS（スタイルシート・継承を含む、計算済みのスタイル）で、利用者には見えない要素・文字 ---
@@ -318,7 +312,8 @@ function pruneHidden(live: Element, clone: Element, opacity = 1, textBackground 
 // 要素の複製から不要要素・非表示要素を取り除く。ルート自身が非表示・不要要素なら null。
 // ルートが利用者に見えるかは、インラインの style（画面を持たない文書でも判断できる）と、計算済みのスタイルで判断する。
 export function cleanClone(root: Element, insideArticle = false): PrunedClone | null {
-  if (elMatches(root, NOISE_SELECTOR) || isHiddenByInlineStyle(root)) return null;
+  const withoutView = !viewOf(root);
+  if (elMatches(root, NOISE_SELECTOR) || (withoutView && isHiddenByInlineStyle(root))) return null;
   const ancestry = inspectAncestry(root);
   if (ancestry.hidden) return null;
   const clone = cloneDeep(root);
@@ -327,10 +322,11 @@ export function cleanClone(root: Element, insideArticle = false): PrunedClone | 
   pruneHidden(root, clone, ancestry.opacity, ancestry.clipsText);
   // 複製の中のフォームも、名前つきの要素で、remove などを覆い隠せるので、./dom の関数で取り除く。
   queryAllUnder(clone, NOISE_SELECTOR).forEach(elRemove);
-  // 計算済みのスタイルが使えない文書（画面を持たない）や、インラインの指定の取りこぼしへの、備え。
-  queryAllUnder(clone, "[style]").forEach((el) => {
-    if (isHiddenByInlineStyle(el)) elRemove(el);
-  });
+  if (withoutView) {
+    queryAllUnder(clone, "[style]").forEach((el) => {
+      if (isHiddenByInlineStyle(el)) elRemove(el);
+    });
+  }
   for (const button of queryAllUnder(clone, "button")) {
     for (const child of childNodesOf(button)) button.before(child);
     button.remove();

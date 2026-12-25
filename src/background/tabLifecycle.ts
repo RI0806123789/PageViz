@@ -37,16 +37,6 @@ export function createTabLifecycle(store: TabStateStore, deps: TabLifecycleDeps)
   }
 
   /**
-   * サービスワーカーの再起動でメモリの tabUrls が失われていたとき、状態が done の場合に限り、
-   * 保存しておいたページの URL（# 以前）を読む。読み取り中に世代が変わったら打ち切る。
-   */
-  async function loadStoredPageUrl(tabId: number, before: number | undefined): Promise<string | undefined> {
-    const state = await store.enqueue(tabId, () => deps.getJobState(tabId));
-    if (!store.isUnchanged(tabId, before) || state.status !== "done") return undefined;
-    return store.enqueue(tabId, () => deps.loadPageUrl(tabId));
-  }
-
-  /**
    * タブの URL 変化・読み込みの通知（tabs.onUpdated）。
    *
    * Chromium は、同一文書内の移動（#hash・pushState・replaceState）でも status: "loading" を付けて通知する。
@@ -66,26 +56,20 @@ export function createTabLifecycle(store: TabStateStore, deps: TabLifecycleDeps)
       // 非同期読み取りの前に記録しておき、待機中に先着した別ページ遷移や新しい処理の URL を
       // 復帰後の古い値で巻き戻さないようにする（#111）。
       tabUrls.set(tabId, changeInfo.url);
-      const prevRaw =
-        inMemory !== undefined
-          ? inMemory
-          : store.running(tabId)
-            ? undefined
-            : await loadStoredPageUrl(tabId, before);
-      // 読み取り中に新しい処理・解除・タブ閉鎖が起きていたら、中断も解除もしない（#111）。
-      if (!store.isUnchanged(tabId, before)) return;
-
-      // # 以前が同じなら、同一ページ内の移動なので、状態もオーバーレイも維持する。
-      // （# を外す移動などで、実際には読み込み直していた場合は、complete のときの生存確認で拾う。）
-      if (prevRaw !== undefined && stripHash(prevRaw) === stripHash(changeInfo.url)) return;
-
-      // 前回の URL が分からず（サービスワーカーの再起動後など）、状態もないなら、取り除くものはない。
-      if (prevRaw === undefined && !store.running(tabId)) {
+      const next = stripHash(changeInfo.url);
+      if (inMemory !== undefined && stripHash(inMemory) === next) return;
+      let prevStreamId = store.latest(tabId)?.streamId;
+      if (!store.running(tabId)) {
         const state = await store.enqueue(tabId, () => deps.getJobState(tabId));
         if (!store.isUnchanged(tabId, before) || state.status === "idle") return;
+        if (state.status === "done") {
+          prevStreamId ??= state.streamId;
+          if (inMemory === undefined) {
+            const stored = await store.enqueue(tabId, () => deps.loadPageUrl(tabId));
+            if (!store.isUnchanged(tabId, before) || (stored !== undefined && stripHash(stored) === next)) return;
+          }
+        }
       }
-
-      const prevStreamId = store.latest(tabId)?.streamId;
       const rev = store.interruptJob(tabId);
       // SPA 遷移ではドキュメントが破棄されないため、残っている旧ページのオーバーレイも即座に取り除く。
       await deps
@@ -133,7 +117,7 @@ export function createTabLifecycle(store: TabStateStore, deps: TabLifecycleDeps)
       if (!injected) return;
     }
     const alive = await deps.sendToTab(tabId, { type: "PING" }).then(
-      () => true,
+      (response) => response.ok,
       () => false,
     );
     // 確かめている間に、新しい処理が始まった・別の解除が行われたなら、それに任せる。

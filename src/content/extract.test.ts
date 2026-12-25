@@ -8,6 +8,14 @@ function parse(html: string): Document {
 }
 
 describe("extractPage", () => {
+  it("li の先頭のコードや表の行頭を保ち、後続の見出しも数える", () => {
+    const doc = parse("<ul><li><pre></pre></li><li><table><tr><td>A</td></tr></table></li></ul><h2>後続</h2>");
+    doc.querySelector("pre")!.textContent = "\r\n\r\n  code";
+    const { text } = extractPage(doc);
+    expect(text).toContain("```\n  code\n```\n| A |");
+    expect(analyzeStructure(text)).toMatchObject({ headingTotal: 1, tableCount: 1 });
+  });
+
   it("表の行末が本文上限ちょうどのとき、後続行の有無で省略を判定する", () => {
     const row = `<tr><td>${"字".repeat(59996)}</td></tr>`;
     expect(extractPage(parse(`<table>${row}</table>`)).truncated).toBe(false);
@@ -304,6 +312,12 @@ describe("extractPage", () => {
 // CSS（スタイルシート・継承）で、利用者には見えない文字。計算済みのスタイルが要るので、画面を持つ（jsdom の）実際の文書で調べる
 // （DOMParser で作った文書は、画面を持たず、計算済みのスタイルが取れない）。
 describe("extractPage（CSS で見えない文字）", () => {
+  it("上書きされた display:none は計算済みの表示に従う", () => {
+    const doc = load(".show { display:block !important }", '<main style="display:none; display:block"><p class="show" style="display:none">表示</p></main>');
+    expect(extractPage(doc).text).toBe("表示");
+    expect(extractPage(parse('<p style="display:none">隠す</p>')).text).toBe("");
+  });
+
   afterEach(() => {
     document.head.innerHTML = "";
     document.body.innerHTML = "";

@@ -129,6 +129,20 @@ describe("fitScreen（文書への適用）", () => {
     expect(main.style.width).toBe("");
   });
 
+  it.each([-15, 15])("横スクロールバーによる高さの変化 %i px を反映する", (delta) => {
+    document.body.innerHTML = `<main class="${SCREEN_CLASS}"></main>`;
+    layoutMock.viewportHeight = 650;
+    layoutMock.heightOf = (el) => {
+      const scale = Number((el as HTMLElement).style.transform.slice(6, -1)) || 1;
+      layoutMock.viewportHeight = scale < 1 ? 650 + delta : 650;
+      return 711 * scale;
+    };
+    const scale = fitScreen(document);
+    expect(scale).toBe(fitScale((s) => 711 * s, 650 + delta));
+    const main = screenMainOf(document) as HTMLElement;
+    expect(parseFloat(main.style.minHeight) * scale).toBeCloseTo(650 + delta);
+  });
+
   it("縮小が発動すると絶対配置と拡大・縮小スタイルを当て、画面が広がって倍率 1 に戻ると外す（#108）", () => {
     document.body.innerHTML = `<main class="${SCREEN_CLASS}"><section><h1>1 画面</h1></section></main>`;
     const main = screenMainOf(document) as HTMLElement;

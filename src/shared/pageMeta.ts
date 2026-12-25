@@ -8,7 +8,6 @@
 //  - タイトル: 空白をそろえ、長すぎれば切る。
 // 本文を含めた全体の上限（MAX_PAGE_CHARS）とは別に、タイトルと URL だけで、大きな文字列を、送らせない。
 import {
-  BLOCKED_URL_PATTERNS,
   MAX_PAGE_CHARS,
   MAX_PAGE_TITLE_CHARS,
   MAX_PAGE_URL_CHARS,
@@ -23,7 +22,14 @@ import { clipWithEllipsis, sliceSafe } from "./text";
  */
 export function isSupportedUrl(url: string | undefined): boolean {
   if (!url || !SUPPORTED_URL_PATTERN.test(url)) return false;
-  return !BLOCKED_URL_PATTERNS.some((pattern) => pattern.test(url));
+  try {
+    const { hostname, pathname, protocol } = new URL(url);
+    if (protocol !== "https:" && protocol !== "http:") return false;
+    const host = hostname.toLowerCase().replace(/\.+$/, "");
+    return host !== "chromewebstore.google.com" && !(host === "chrome.google.com" && /^\/+webstore(?:\/|$)/i.test(pathname));
+  } catch {
+    return false;
+  }
 }
 
 export function sanitizeTitle(title: unknown): string {

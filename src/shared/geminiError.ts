@@ -66,8 +66,14 @@ export function redactSecrets(text: string, secrets: string[]): string {
   for (const raw of secrets) {
     const secret = typeof raw === "string" ? raw.trim() : "";
     if (secret.length < MIN_SECRET_CHARS) continue;
-    for (const form of [secret, encodeURIComponent(secret), encodeURI(secret)]) {
-      forms.set(form.toLowerCase(), form);
+    forms.set(secret.toLowerCase(), secret);
+    // 孤立サロゲートは両エンコーダが拒否する。生の値は必ず伏せる。
+    try {
+      for (const form of [encodeURIComponent(secret), encodeURI(secret)]) {
+        forms.set(form.toLowerCase(), form);
+      }
+    } catch (error) {
+      if (!(error instanceof URIError)) throw error;
     }
   }
   let result = text;

@@ -219,3 +219,8 @@ describe("readTextUpTo（#105）", () => {
     expect(await readTextUpTo(response, 2)).toBeNull();
   });
 });
+
+it("孤立サロゲートも伏せる", () => {
+  const secret = "dummy-key-\ud800";
+  expect(redactSecrets("x " + secret, [secret])).toBe("x ***");
+});

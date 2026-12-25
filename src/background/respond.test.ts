@@ -58,3 +58,17 @@ describe("restrictStorageAccess（#46）", () => {
     await expect(restrictStorageAccess()).rejects.toMatchObject({ code: "STORAGE_ACCESS_FAILED", message: expect.not.stringContaining(KEY) });
   });
 });
+
+it("送信先の同期例外では再送しない", async () => {
+  const send = vi.fn(() => {
+    throw new Error("closed");
+  });
+  respond(Promise.resolve({ status: "idle" }), send, async () => KEY);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("例外を文字列化できなくても安全な状態を返す", async () => {
+  const state = await reply(Promise.reject(Object.create(null)), async () => KEY);
+  expect(state).toMatchObject({ status: "error", code: "UNKNOWN" });
+});
