@@ -116,6 +116,7 @@ describe("buildOverlayElements", () => {
 
   it("結果の iframe は、スクリプトだけを許し、ページの URL を送らず、殻を読み込む", () => {
     const { frame } = buildOverlayElements(document, src);
+    expect(frame.title).toBe("PageViz の図解");
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
     expect(frame.referrerPolicy).toBe("no-referrer");
     expect(frame.getAttribute("src")).toBe(src);
