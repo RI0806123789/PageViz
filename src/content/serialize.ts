@@ -11,8 +11,10 @@ const INLINE_TAGS = new Set([
   "ruby", "rb", "output", "big", "tt", "acronym", "nobr", "picture",
 ]);
 
-function isInline(tag: string): boolean {
-  return INLINE_TAGS.has(tag) || tag.includes("-");
+function isInline(el: Element, tag: string): boolean {
+  if (!tag.includes("-")) return INLINE_TAGS.has(tag);
+  const display = el instanceof HTMLElement ? el.style.display : "";
+  return !display || display === "contents" || display.startsWith("inline");
 }
 
 export function normalize(text: string): string {
@@ -39,7 +41,7 @@ function extractInline(node: Node): string {
   for (const child of Array.from(el.childNodes)) {
     if (child.nodeType === Node.ELEMENT_NODE) {
       const childTag = (child as Element).tagName.toLowerCase();
-      if (childTag !== "br" && !isInline(childTag)) {
+      if (childTag !== "br" && !isInline(child as Element, childTag)) {
         out += ` ${extractInline(child)} `;
         continue;
       }
@@ -69,7 +71,7 @@ function walkChildren(parent: Element, out: string[], depth: number): void {
     const tag = el.tagName.toLowerCase();
     if (tag === "br" || tag === "img" || tag === "wbr") {
       buffer += extractInline(el);
-    } else if (isInline(tag)) {
+    } else if (isInline(el, tag)) {
       el.childNodes.forEach(visit);
     } else {
       flush();
@@ -141,6 +143,8 @@ function tableRows(table: HTMLTableElement): string {
       if (column * 3 > MAX_PAGE_CHARS) break;
     }
     if (!cells.some(Boolean)) continue;
+    // 行の区切りは次の行があるときだけ数え、上限ちょうどの後に続く行を検出する。
+    if (lines.length) remaining -= 1;
     // 長い文字を結合幅の分だけ複製する前に、切り詰めの判定に必要な長さで止める。
     let line = "|";
     for (const value of cells) {
@@ -148,7 +152,7 @@ function tableRows(table: HTMLTableElement): string {
       if (line.length >= remaining) break;
     }
     lines.push(line.slice(0, remaining));
-    remaining -= line.length + 1;
+    remaining -= line.length;
     if (remaining <= 0) break;
   }
   return lines.join("\n");

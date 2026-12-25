@@ -8,6 +8,27 @@ function parse(html: string): Document {
 }
 
 describe("extractPage", () => {
+  it("表の行末が本文上限ちょうどのとき、後続行の有無で省略を判定する", () => {
+    const row = `<tr><td>${"字".repeat(59996)}</td></tr>`;
+    expect(extractPage(parse(`<table>${row}</table>`)).truncated).toBe(false);
+    expect(extractPage(parse(`<table>${row}<tr><td>続き</td></tr></table>`)).truncated).toBe(true);
+  });
+
+  it("本文を囲む form の先頭見出しを後続の見出しより優先する", () => {
+    const doc = parse(`<form><h1>最初</h1><p>${"本文".repeat(120)}</p></form><h1>次</h1>`);
+    expect(extractPage(doc).title).toBe("最初");
+  });
+
+  it("ブロック表示のカスタム要素は別の段落にする", () => {
+    const doc = parse('<my-card style="display:block">一</my-card><my-card style="display:block">二</my-card>');
+    expect(extractPage(doc).text).toBe("一\n\n二");
+  });
+
+  it("短い記事より長い Cookie 通知も本文から除く", () => {
+    const doc = parse(`<p>短い記事</p><div class="cookie-notice">${"利用条件".repeat(60)}</div>`);
+    expect(extractPage(doc).text).toBe("短い記事");
+  });
+
   it("ルビは親文字だけを残し、カスタム要素や output で文を切らない", () => {
     const doc = parse(`<p>これは<ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp></ruby><ruby>字<rt>じ</rt></ruby>の<my-term>例</my-term><output>です</output>。</p>`);
     expect(extractPage(doc).text).toBe("これは漢字の例です。");
