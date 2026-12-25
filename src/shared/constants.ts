@@ -39,7 +39,7 @@ export const MIN_PAGE_CHARS = 100;
 export const TRUNCATED_NOTICE_TEXT = "ここで打ち切られました（応答が長すぎるか、生成に時間がかかりすぎたため、続きは表示できません）。";
 
 // 同意文面を変更したときに上げる。上げると再同意が必要になる。
-export const CONSENT_VERSION = 1;
+export const CONSENT_VERSION = 2;
 
 // AI が生成する図解の配色。基本はグレースケールで、色は、役割を固定した限定パレットの 4 色だけを使う。
 //   primary（青）: 主役・基本の強調 / accent（赤）: 最重要・警告・最大値 /
