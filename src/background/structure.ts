@@ -26,11 +26,16 @@ const MAX_HEADING_CHARS = 80;
 // 「<」と名前の間、スラッシュの前後には、空白・タブ・改行を挟める（`< /page_content>` など。モデルは、そう書かれていても、
 // 区画の終わりと読みうる）ので、挟まれた空白は、そのまま残して、同じように無力化する。
 // 空白の量指定子を隣り合わせない（`\s*\/?\s*` は、長い空白で 2 乗の時間がかかる。#87）。
-const SECTION_TAG = /<(\s*(?:\/\s*)?)(page_content|page_outline|page_meta)/gi;
+// 目印の内部だけで不可視文字を許容し、本文中の絵文字や異体字は変えない。
+const gap = String.raw`[\s\p{Default_Ignorable_Code_Point}]*`;
+const sectionNames = ["page_content", "page_outline", "page_meta"]
+  .map((name) => name.split("").join(String.raw`\p{Default_Ignorable_Code_Point}*`))
+  .join("|");
+const SECTION_TAG = new RegExp(`<${gap}(?:/${gap})?(?:${sectionNames})`, "giu");
 
 /** ページ由来の文字列が、データ区画の終わりを偽装できないようにする。 */
 export function neutralizeSectionTags(text: string): string {
-  return text.replace(SECTION_TAG, "＜$1$2");
+  return text.replace(SECTION_TAG, (tag) => "＜" + tag.slice(1).replace(/\p{Default_Ignorable_Code_Point}/gu, ""));
 }
 
 export function analyzeStructure(text: string): PageStructure {
