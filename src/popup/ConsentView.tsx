@@ -20,14 +20,17 @@ export function ConsentView({ disabled = false, onAccept, onCancel }: Props) {
           </li>
           <li>送信にはご自身の API キーを使います。キーはこのブラウザ内にだけ保存されます。</li>
           <li>
+            <strong>無料枠では、送った内容と結果が Google の製品改善に使われ、人が確認することがあります。</strong>
+          </li>
+          <li>
             個人情報や機密情報を含むページ（メール、ネットバンキング、社内ページなど）では使用しないでください。
           </li>
           <li>
-            生成結果の公開・再配布はしないでください。対象サイトの規約と法令は、ご自身で守ってください。
+            生成結果は公開・再配布せず、対象サイトの規約と法令を守ってください。
           </li>
         </ul>
         <p className="muted">
-          API の利用プランによって、Google による送信内容の扱いが異なります。詳細は Google の規約を確認してください。
+          有料サービスでは改善に使われません。詳細は Gemini API の利用規約を確認してください。
         </p>
       </div>
       <div className="row">
