@@ -8,6 +8,11 @@ function parse(html: string): Document {
 }
 
 describe("extractPage", () => {
+  it("短い記事より長い Cookie 通知も本文から除く", () => {
+    const doc = parse(`<p>短い記事</p><div class="cookie-notice">${"利用条件".repeat(60)}</div>`);
+    expect(extractPage(doc).text).toBe("短い記事");
+  });
+
   it("ルビは親文字だけを残し、カスタム要素や output で文を切らない", () => {
     const doc = parse(`<p>これは<ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp></ruby><ruby>字<rt>じ</rt></ruby>の<my-term>例</my-term><output>です</output>。</p>`);
     expect(extractPage(doc).text).toBe("これは漢字の例です。");
