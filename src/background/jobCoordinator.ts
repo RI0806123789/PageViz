@@ -196,6 +196,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
    * 通信中でない段階（本文の抽出など）は打ち切れないので、実行中の処理が次の段階に進む前に止まる。
    */
   async function cancelJob(tabId: number): Promise<JobState> {
+    if (store.isRemoved(tabId)) return idleState();
     // このサービスワーカーが実行中の処理を持たないのに、状態が「処理中」なら、止まった旧サービスワーカーの孤立状態。
     // 逐次の表示の途中で止まっていると、書きかけの表示がページに残っているので、取り除く。
     const hadRunning = store.running(tabId) !== undefined;
@@ -210,6 +211,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       if (store.revision(tabId) !== rev && (!active || active.enteredStage)) return;
       if (!hadRunning) {
         const stored = await deps.getJobState(tabId);
+        if (store.isRemoved(tabId)) return;
         // 処理が done まで終わった後に「中止」が届いた（ポップアップの表示が、まだ「生成中」だった）。
         // 中止するものはないので、状態も表示もそのまま残し、done を返す（ポップアップは「元の表示に戻す」を出す）。
         // 以前は、待機だけを書き、図解がページに残ったまま「元のページは変更されていません」と出ていた（#91）。
@@ -418,6 +420,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
   }
 
   async function restoreJob(tabId: number): Promise<JobState> {
+    if (store.isRemoved(tabId)) return idleState();
     const rev = interruptJob(tabId);
     // コンテンツスクリプトがいない（ページが移動した等）場合も、状態は元に戻す。
     await deps.sendToTab(tabId, { type: "RESTORE" }).catch(() => undefined);
@@ -427,6 +430,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
 
   /** ページ上の「元の表示に戻す」ボタンから通知されたとき。新しい処理の状態は壊さない。 */
   async function handleOverlayClosed(tabId: number, streamId?: string): Promise<void> {
+    if (store.isRemoved(tabId)) return;
     const running = store.running(tabId);
     if (running && !running.cancelled) {
       const matchesRunning = streamId !== undefined ? running.streamId === streamId : running.render !== "none";
@@ -436,7 +440,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       const revision = store.revision(tabId);
       const state = await enqueue(tabId, () => deps.getJobState(tabId));
       // 読み込み中に別の処理・解除が始まったなら、その状態には触れない。
-      if (store.revision(tabId) !== revision) return;
+      if (!store.isUnchanged(tabId, revision)) return;
       // 待機に戻すのは、閉じた表示に対応しうる状態だけ: 完了（識別子が一致。識別子のない旧版の状態を含む）か、
       // 書きかけの表示がありうる段階の孤立した「処理中」。エラーなどは、遅れて届いた通知で消さない（#112）。
       const closable =

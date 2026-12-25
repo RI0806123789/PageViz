@@ -428,8 +428,9 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
       `丸=${await pixel(page, stepBox.badgeX, stepBox.badgeY)} 文=${await pixel(page, stepBox.textX, stepBox.textY)}`);
 
     // 合図を送って描画を開始し、1 つ目の要素（rect）の途中・3 つ目のインライン破線の開始遅延待ち中（t = 50ms）で止める
+    await holdDrawOnStart(viewer);
     await wipe.resume();
-    await viewer.waitForFunction(() => document.querySelector(".pv-on") !== null, null, { timeout: 5000 }).catch(() => {});
+    await viewer.waitForFunction(() => document.querySelector(".pv-on") !== null, null, { timeout: 5000 });
     const arcKind = await viewer.evaluate(() => {
       const all = document.getAnimations();
       all.forEach((a) => {

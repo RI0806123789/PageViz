@@ -620,3 +620,12 @@ describe("generateArtifact（逐次）の待ち時間", () => {
     expect(constants.API_TOTAL_TIMEOUT_MS).toBe(180_000);
   });
 });
+
+it("大文字混じりの Content-Type でも逐次表示する", async () => {
+  const response = sseResponse([event(DOC, "STOP")]);
+  response.headers.set("Content-Type", "Text/Event-Stream; charset=utf-8");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+  const { units, onUnit } = collect();
+  await generateArtifact({ ...options, onUnit });
+  expect(units).toEqual([FIRST, SECOND]);
+});

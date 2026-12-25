@@ -33,6 +33,16 @@ const reset = () => {
 // UDP の外のサーバー（WebRTC の STUN の確認用）。届いた、パケットの数を数える。
 const udp = { packets: 0 };
 const udpServer = dgram.createSocket("udp4");
+
+function parseReport(report) {
+  if (!report.startsWith("R:")) return null;
+  try {
+    return JSON.parse(report.slice(2));
+  } catch {
+    return null;
+  }
+}
+
 udpServer.on("message", () => void (udp.packets += 1));
 await new Promise((resolve) => udpServer.bind(0, "127.0.0.1", resolve));
 const UDP_PORT = udpServer.address().port;
@@ -152,7 +162,8 @@ try {
       const viewer = findViewerFrame(page);
       const report = viewer ? await viewer.evaluate(() => document.title) : "（viewer なし）";
       console.log(`INFO  about:blank の iframe（新しい実行環境）: ${report} / 外の UDP サーバーに届いたパケット = ${udp.packets}`);
-      check("H: 新しい実行環境（about:blank の iframe）の RTCPeerConnection は、使えない（CSP の frame-src で止まる）", udp.packets === 0 && !report.includes('"rtc":true'), report);
+      const parsed = parseReport(report);
+      check("H: 新しい実行環境（about:blank の iframe）の RTCPeerConnection は、使えない（CSP の frame-src で止まる）", !!parsed && parsed.frame === false && parsed.rtc === false && udp.packets === 0, report);
       await send({ type: "RESTORE", tabId });
       await page.close();
     }
@@ -196,13 +207,8 @@ try {
       const viewer = findViewerFrame(page);
       const report = viewer ? await viewer.evaluate(() => document.title) : "（viewer なし）";
       console.log(`INFO  新しい window を作る経路ごとの結果: ${report} / 要求=${JSON.stringify(probe.requests)} / UDP=${udp.packets}`);
-      let parsed = null;
-      try {
-        parsed = JSON.parse(report.replace(/^R:/, ""));
-      } catch {
-        // 下の check で、失敗として出る
-      }
-      const opened = parsed ? Object.entries(parsed.result).filter(([, v]) => v === "window あり").map(([k]) => k) : ["（結果なし）"];
+      const parsed = parseReport(report);
+      const opened = parsed?.result ? Object.entries(parsed.result).filter(([, v]) => v === "window あり").map(([k]) => k) : ["（結果なし）"];
       check("H: 新しい window を作る経路（HTML の srcdoc・スクリプトの srcdoc・setAttribute・innerHTML・javascript:・data:・frame・object・embed）で、フレームを作る要素が、文書に入らない（#84）", !!parsed && parsed.frames === 0 && opened.length === 0, JSON.stringify({ opened, frames: parsed?.frames }));
       check("H: srcdoc の文書の中に書いた prerender・STUN が、外のサーバーに届かない（#84）", probe.requests.length === 0 && probe.connections === 0 && udp.packets === 0, JSON.stringify({ connections: probe.connections, requests: probe.requests, udp: udp.packets }));
       await send({ type: "RESTORE", tabId });
@@ -256,6 +262,8 @@ try {
       const viewer = findViewerFrame(page);
       const report = viewer ? await viewer.evaluate(() => document.title) : "（viewer なし）";
       console.log(`INFO  <link> を作る経路ごとの結果: ${report}`);
+      const parsed = parseReport(report);
+      check("H: 各経路の実行結果を取得できる", !!parsed && Object.keys(parsed).length > 0);
       check("H: <link> を作るあらゆる経路（createElement・innerHTML・outerHTML・insertAdjacentHTML・template・DOMParser・setHTMLUnsafe・shadow・customElements・document.write ほか）で、prerender の要求も接続も、外のサーバーに届かない", probe.requests.length === 0 && probe.connections === 0, JSON.stringify({ connections: probe.connections, requests: probe.requests }));
       await send({ type: "RESTORE", tabId });
       await page.close();
@@ -331,13 +339,8 @@ try {
       const viewer = findViewerFrame(page);
       const report = viewer ? await viewer.evaluate(() => document.title) : "（viewer なし）";
       console.log(`INFO  守りの処理の迂回の経路ごとの結果: ${report}`);
-      let parsed = null;
-      try {
-        parsed = JSON.parse(report.replace(/^R:/, ""));
-      } catch {
-        // 下の check で、失敗として出る
-      }
-      const through = parsed ? Object.entries(parsed.result).filter(([, v]) => v === "LINK").map(([k]) => k) : ["（結果なし）"];
+      const parsed = parseReport(report);
+      const through = parsed?.result ? Object.entries(parsed.result).filter(([, v]) => v === "LINK").map(([k]) => k) : ["（結果なし）"];
       check("H: 守りの処理の迂回（組み込みの差し替え・値の二度読み・XML・appendHTMLUnsafe などの新しい API・#40 の連結）で、文書に <link> が入らない", !!parsed && through.length === 0 && parsed.links === 0, JSON.stringify({ through, links: parsed?.links }));
       check("H: 守りの処理の迂回で、外のサーバーに、prerender の要求も接続も届かない", probe.requests.length === 0 && probe.connections === 0, JSON.stringify({ connections: probe.connections, requests: probe.requests }));
       await send({ type: "RESTORE", tabId });

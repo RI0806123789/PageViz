@@ -50,9 +50,9 @@ const LIST_NESTED_SELECTOR = "ul,ol,svg,table,img,canvas,video,picture,iframe";
 
 const ZERO_BOX: Box = { x: 0, y: 0, width: 0, height: 0 };
 
-function insideNonRender(el: Element, svg: Element): boolean {
-  for (let node = parentElementOf(el); node && node !== svg; node = parentElementOf(node)) {
-    if (SVG_NON_RENDER.has(localNameOf(node))) return true;
+function hiddenWithin(el: Element, root: Element, ctx: CollectContext): boolean {
+  for (let node: Element | null = el; node && node !== root; node = parentElementOf(node)) {
+    if (SVG_NON_RENDER.has(localNameOf(node)) || ctx.computed(node).display === "none") return true;
   }
   return false;
 }
@@ -76,7 +76,7 @@ function boxOf(el: Element): Box {
 }
 
 function svgSteps(svg: Element, ctx: CollectContext): Step[] {
-  const shapes = queryAllOf(svg, SVG_SHAPES).filter((el) => !insideNonRender(el, svg));
+  const shapes = queryAllOf(svg, SVG_SHAPES).filter((el) => !hiddenWithin(el, svg, ctx));
   const rects = shapes.filter((el) => localNameOf(el) === "rect");
   const bars = new Map<Element, BarDirection | null>();
   findBars(rects.map(boxOf)).forEach((direction, i) => bars.set(rects[i] as Element, direction));
@@ -208,7 +208,8 @@ export function collect(el: Element, ctx: CollectContext): void {
   if (tag === "table") {
     const table = el as HTMLTableElement;
     const rows: Element[] = [...(table.caption ? [table.caption] : []), ...Array.from(table.rows)];
-    ctx.addUnit(el, [{ el, kind: "frame" }, ...rows.map((row): Step => ({ el: row, kind: "sweep" }))]);
+    const visible = rows.filter((row) => !hiddenWithin(row, table, ctx));
+    ctx.addUnit(el, [{ el, kind: "frame" }, ...visible.map((row): Step => ({ el: row, kind: "sweep" }))]);
     return;
   }
   if (MEDIA_TAGS.has(tag)) {

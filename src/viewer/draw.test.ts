@@ -143,6 +143,13 @@ describe("startDrawing（一括）", () => {
     expect(hasDrawStyle()).toBe(false);
   });
 
+  it("非表示の SVG グループや表の行は描画待ちにしない", () => {
+    setup('<svg><g style="display:none"><rect/></g></svg><table><tr style="display:none"><td>A</td></tr></table>');
+    startDrawing(doc);
+    expect(pvClasses(doc.querySelector("rect")!)).toEqual([]);
+    expect(pvClasses(doc.querySelector("tr")!)).toEqual([]);
+  });
+
   it("display:none のメディア要素（img・canvas）があっても観測対象にせず、他の可視要素の完了で pv-armed が外れる（#115）", () => {
     const [p] = setup(
       '<img id="hidden-img" style="display:none" alt="非表示"><canvas id="hidden-canvas" style="display:none"></canvas><p>本文</p>',

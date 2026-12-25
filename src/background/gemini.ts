@@ -192,7 +192,7 @@ async function forEachChunk(
   limits: ResponseLimits,
 ): Promise<void> {
   const contentType = response.headers.get("content-type") ?? "";
-  if (!contentType.includes("text/event-stream")) {
+  if (!contentType.toLowerCase().includes("text/event-stream")) {
     // SSE ではない応答。全体を JSON として読む（配列なら、チャンクの並び）。読み終わるまでは、途切れの待ちで見張る。
     // 通信中断・タイムアウトの例外は握りつぶさずそのまま呼び出し元へ伝え、不正 JSON は API_ERROR に分類する。
     // 申告された大きさが、上限を超えるときは、読み込まない。Content-Length は UTF-8 のバイト数で、

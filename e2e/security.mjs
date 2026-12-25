@@ -139,10 +139,12 @@ setTimeout(() => { for (const attempt of attempts) { try { attempt(); } catch (e
 setTimeout(() => document.getElementById("ok").click(), 500);
 </script></body></html>`);
     const { page, tabId } = await open();
+    const pagesBefore = context.pages().length;
     await send({ type: "START", tabId });
     const viewer = await viewerOf(page);
+    check("C: viewer フレームが存在する", !!viewer);
     await sleep(1200); // スクリプトのクリック（500ms 後）が起きる・伝わらないことを見届ける
-    check("C: スクリプトが起こしたクリックでは、リンク先が開かれない", linked.length === 0 && context.pages().length === 3, `linked=${linked.length} pages=${context.pages().length}`);
+    check("C: スクリプトが起こしたクリックでは、リンク先が開かれない", linked.length === 0 && context.pages().length === pagesBefore, `linked=${linked.length} pages=${context.pages().length}`);
 
     if (viewer) {
       const popup =context.waitForEvent("page", { timeout: 4000 }).then((p) => p, () => null);

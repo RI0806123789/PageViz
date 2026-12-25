@@ -180,6 +180,12 @@ describe("collectArtifactInPage（viewer の中の集計）", () => {
     document.head.innerHTML = "";
   });
 
+  it.each([[2, 0], [0, -2]])("回転した SVG の文字倍率 c=%i d=%i", (c, d) => {
+    document.body.innerHTML = '<svg><text style="font-size:12px">題</text></svg>';
+    document.querySelector("text").getScreenCTM = () => ({ c, d });
+    expect(collectArtifactInPage().svgTextPx).toEqual([24]);
+  });
+
   it("部品集の使い方・SVG・表・描画の後に残った印を数える", () => {
     document.head.innerHTML = `<style id="viz-kit"></style>`;
     document.body.innerHTML = `
@@ -212,4 +218,8 @@ describe("collectArtifactInPage（viewer の中の集計）", () => {
   it("部品集が入っていなければ、injected: false", () => {
     expect(collectArtifactInPage().kit.injected).toBe(false);
   });
+});
+
+it("大文字混じりの SSE も読む", () => {
+  expect(parseResponse(sse(chunk("本文")), "Text/Event-Stream; charset=utf-8", flushSseEvents).text).toBe("本文");
 });

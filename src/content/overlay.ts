@@ -34,7 +34,7 @@ import { connectViewer, createToken, postToViewer } from "./viewerChannel";
 
 // loading: 結果の到着待ち（隠れている） / revealing: 表示アニメーション中
 // shown: 表示中 / closing: 解除アニメーション中
-type Phase = "loading" | "revealing" | "shown" | "closing";
+type Phase = "loading" | "revealing" | "shown" | "closing" | "removed";
 
 interface OverlayState {
   host: HTMLElement;
@@ -48,6 +48,7 @@ interface OverlayState {
   /** Top Layer に載っているときだけ（載せ直しの窓口）。popover に対応していなければ、ない。 */
   topLayer?: TopLayerHandle;
   /** 元のページの overflow-x・overflow-y（片軸だけの指定でも、失われないよう、軸ごとに持つ。#50） */
+  root: Element;
   previousOverflow: PreviousOverflow;
   phase: Phase;
   animations: Animation[];
@@ -77,6 +78,8 @@ function canAnimate(): boolean {
 
 // オーバーレイを即座に取り除き、タイマー・リスナー・ページのスクロール固定を元に戻す。何度呼んでも安全。
 function removeOverlay(state: OverlayState): void {
+  if (state.phase === "removed") return;
+  state.phase = "removed";
   state.abortViewer.abort();
   state.port.onmessage = null;
   state.port.close();
@@ -89,9 +92,8 @@ function removeOverlay(state: OverlayState): void {
   state.host.remove();
   // 後から作られた別のオーバーレイの状態を壊さないよう、現在のものと一致するときだけ戻す。
   if (overlay === state) {
-    const root = docRoot(document);
-    if (root) restoreDocumentOverflow(root, state.previousOverflow);
     overlay = null;
+    restoreDocumentOverflow(state.root, state.previousOverflow);
   }
 }
 
@@ -142,14 +144,14 @@ function playReveal(state: OverlayState, animate: boolean): void {
   state.animations = [wipe, brush];
   // アニメーションの開始通知を妨げないよう、animate() 登録の後に閉じるボタンを見える状態にする。
   window.requestAnimationFrame(() => {
-    if (state.phase === "revealing" || state.phase === "shown") {
+    if (overlay === state && (state.phase === "revealing" || state.phase === "shown")) {
       delete state.closeButton.dataset.loading;
     }
   });
 
   // 途中で解除（逆再生）された場合は、phase が変わっているので何もしない（描画の合図も送らない）。
   const finish = (): void => {
-    if (state.phase !== "revealing") return;
+    if (overlay !== state || state.phase !== "revealing") return;
     settle(state);
     postToViewer(state.port, { type: VIEWER_PLAY });
   };
@@ -223,7 +225,7 @@ async function mountOverlay(
   preparePopover(layer);
   // ホストが持つべき属性（id・style）。ページが書き換えたら、これに戻す。ページに触れられる前（追加の前）に採る（#106）。
   const hostAttributes = new Map(host.getAttributeNames().map((name) => [name, host.getAttribute(name) ?? ""]));
-  root.append(host);
+  Element.prototype.append.call(root, host);
   const previousOverflow = lockDocumentScroll(root);
   const inTopLayer = enterTopLayer(layer);
 
@@ -234,6 +236,7 @@ async function mountOverlay(
     brush,
     closeButton,
     notice,
+    root,
     previousOverflow,
     phase: "loading",
     animations: [],

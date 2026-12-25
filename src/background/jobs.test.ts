@@ -404,7 +404,8 @@ describe("ジョブ制御の非同期競合", () => {
   it("サービスワーカーの再起動後（メモリの URL が失われた後）も、同一ページ内の #hash 移動では、図解の表示と done を維持する", async () => {
     const { sessionData, sentMessages } = setupChromeMock();
     vi.stubGlobal("fetch", okFetch());
-    expect(await startJob(61)).toMatchObject({ status: "done" });
+    const done = await startJob(61);
+    expect(done).toMatchObject({ status: "done", streamId: expect.any(String) });
     expect(sessionData["jobUrl:61"]).toBe("https://example.com/page");
 
     // サービスワーカーの再起動を、モジュールの読み直し（メモリの状態の消失）で真似る。storage.session は残る。
@@ -425,7 +426,11 @@ describe("ジョブ制御の非同期競合", () => {
     const restartedThird = await import("./jobs");
     await restartedThird.handleTabUpdated(61, { status: "loading", url: "https://example.com/other#x" });
     expect(sessionData["job:61"]).toBeUndefined();
-    expect(typesOf(sentMessages)).toContain("RESTORE");
+    expect(sentMessages).toContainEqual(expect.objectContaining({
+      msg: { type: "RESTORE", streamId: done.status === "done" ? done.streamId : undefined, immediate: true },
+    }));
+    await restartedThird.handleTabUpdated(61, { url: "https://example.com/third" });
+    expect(typesOf(sentMessages).filter((type) => type === "RESTORE")).toHaveLength(1);
   });
 
   it("タブを閉じたら、表示したページの URL の記録も消す", async () => {

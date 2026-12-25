@@ -1072,20 +1072,16 @@ describe("handleTabUpdated（ページの移動・読み込み）", () => {
     expect(h.sent.slice(sentBefore).map((message) => message.request.type)).not.toContain("RESTORE");
   });
 
-  it("前回 URL 不明時の changeInfo.url の 2 回目の状態読み取り中に新しい処理が始まっても、打ち切らず RESTORE も送らない（#111）", async () => {
+  it("前回 URL 不明時の changeInfo.url の状態読み取り中に新しい処理が始まっても、打ち切らず RESTORE も送らない（#111）", async () => {
     const read = gate();
     const entered = gate();
     const h = makeHarness();
     h.states.set(TAB, { status: "error", code: "UNKNOWN", message: "前回の失敗" });
     const original = h.deps.getJobState;
-    let calls = 0;
     h.deps.getJobState = async (tabId) => {
-      calls += 1;
-      if (calls === 2) {
-        h.deps.getJobState = original;
-        entered.open();
-        await read.promise;
-      }
+      h.deps.getJobState = original;
+      entered.open();
+      await read.promise;
       return original(tabId);
     };
 
@@ -1206,4 +1202,43 @@ describe("handleTabUpdated（ページの移動・読み込み）", () => {
     expect(h.pageUrls.get(TAB)).toBe(page3Url);
     expect(h.sent.slice(sentBefore).map((message) => message.request.type)).not.toContain("RESTORE");
   });
+});
+
+it("待機タブの連続遷移では解除せず、再起動後の完了タブは保存した識別子で解除する", async () => {
+  const h = makeHarness();
+  for (const url of [PAGE_URL, PAGE_URL + "2", PAGE_URL + "3"]) {
+    await h.coordinator.handleTabUpdated(TAB, { url });
+  }
+  expect(h.sent).toEqual([]);
+  h.states.set(TAB, { status: "done", streamId: "saved" });
+  h.pageUrls.set(TAB, PAGE_URL);
+  await h.restart().handleTabUpdated(TAB, { url: PAGE_URL + "2" });
+  expect(h.sent[0]?.request).toMatchObject({ type: "RESTORE", streamId: "saved" });
+});
+
+it("PING が失敗応答なら完了状態を消す", async () => {
+  const h = makeHarness({ sendToTab: async () => ({ ok: false, message: "closed" }) });
+  h.states.set(TAB, { status: "done" });
+  await h.coordinator.handleTabUpdated(TAB, { status: "complete" });
+  expect(h.states.has(TAB)).toBe(false);
+});
+
+it("通知の処理中にタブを閉じると、遅い通知・中止・解除は無視する", async () => {
+  const wait = gate();
+  const h = makeHarness({
+    getJobState: async () => {
+      await wait.promise;
+      return { status: "done", streamId: "saved" };
+    },
+  });
+  const close = h.coordinator.handleOverlayClosed(TAB, "saved");
+  await tick();
+  const removed = h.coordinator.handleTabRemoved(TAB);
+  wait.open();
+  await Promise.all([close, removed]);
+  expect(await h.coordinator.cancelJob(TAB)).toEqual({ status: "idle" });
+  expect(await h.coordinator.restoreJob(TAB)).toEqual({ status: "idle" });
+  await h.coordinator.handleOverlayClosed(TAB, "saved");
+  expect(h.sent).toEqual([]);
+  expect(h.stages()).toEqual(["idle"]);
 });
