@@ -54,7 +54,6 @@ export function analyzeStructure(text: string): PageStructure {
       if (openFence) {
         fenceLen = openFence[1]!.length;
         inTable = false;
-        inList = false;
         continue;
       }
     } else {
@@ -79,15 +78,14 @@ export function analyzeStructure(text: string): PageStructure {
     if (line.startsWith("|")) {
       if (!inTable) tableCount += 1;
       inTable = true;
-      inList = false;
-    } else if (/^(- |-?\d+\. )/.test(line)) {
+    } else if (/^(?:-|-?\d+\.)(?: |$)/.test(line)) {
       if (!inList) listCount += 1;
       inList = true;
       inTable = false;
     } else {
-      // 空行や段落は、表・箇条書きのまとまりを区切る。
+      // リスト項目内のコード・表・引用をまたいでも、次の項目は同じリストに数える。
       inTable = false;
-      inList = false;
+      if (!line.startsWith(">")) inList = false;
     }
   }
 
