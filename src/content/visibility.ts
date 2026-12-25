@@ -148,6 +148,7 @@ function computedStyleOf(el: Element): CSSStyleDeclaration | null {
 function opacityOf(style: CSSStyleDeclaration): number {
   const value = style.opacity === "" ? 1 : Number(style.opacity);
   let opacity = Number.isFinite(value) ? value : 1;
+  if (style.display === "contents") return 1;
   const filter = style.filter;
   if (filter && filter !== "none") {
     for (const match of filter.matchAll(/(?:^|\s)opacity\(([^()]*)\)/gi)) {
@@ -238,8 +239,13 @@ function clipsBackgroundToText(style: CSSStyleDeclaration): boolean {
 
 // 要素と、その子孫のすべてが、描かれない: 箱がない（display:none）・描画の省略（content-visibility:hidden。
 // hidden="until-found" もこれになる）・透明（opacity。子孫は上書きできない。祖先の opacity との積で判断する）。
-function hidesSubtree(style: CSSStyleDeclaration, opacity: number): boolean {
-  return style.display === "none" || style.contentVisibility === "hidden" || opacity < MIN_VISIBLE_ALPHA || collapsed(style);
+const INLINE_REPLACED = new Set(["img", "video", "canvas", "iframe", "embed", "object", "input"]);
+function hidesSubtree(el: Element, style: CSSStyleDeclaration, opacity: number): boolean {
+  if (style.display === "none" || style.contentVisibility === "hidden" || opacity < MIN_VISIBLE_ALPHA) return true;
+  // ボックスのない要素と、置換要素以外の HTML インラインには変形が適用されない。
+  if (style.display === "contents") return false;
+  if (style.display === "inline" && el instanceof HTMLElement && !INLINE_REPLACED.has(tagOf(el))) return false;
+  return collapsed(style);
 }
 
 // 要素の「直接の文字」が、描かれない: 見えない（visibility は継承するが、子孫が上書きできる）・文字が極小・透明な文字色
@@ -284,7 +290,7 @@ function inspectAncestry(el: Element): Ancestry {
     const style = computedStyleOf(node);
     if (!style) continue;
     opacity *= opacityOf(style);
-    if (hidesSubtree(style, opacity)) return { hidden: true, opacity, clipsText };
+    if (hidesSubtree(node, style, opacity)) return { hidden: true, opacity, clipsText };
     if (node !== el && clipsBackgroundToText(style)) clipsText = true;
   }
   return { hidden: false, opacity, clipsText };
@@ -325,7 +331,7 @@ function pruneHidden(live: Element, clone: Element, opacity = 1, textBackground 
       cloneNode.style.display = style.display;
     }
     const childOpacity = style ? opacity * opacityOf(style) : opacity;
-    if (style && hidesSubtree(style, childOpacity)) {
+    if (style && hidesSubtree(el, style, childOpacity)) {
       removeChildOf(clone, cloneNode);
       return;
     }
