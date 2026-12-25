@@ -1,13 +1,19 @@
 // 取り除き済みの複製 → 簡易 Markdown（#98。extract.ts から分けた）。
 // 受け取るのは、visibility.ts の cleanClone が作った複製（PrunedClone）だけ。複製は文書に属さず、フォームも
 // 取り除き済みなので、ふつうのプロパティ（tagName・getAttribute・childNodes など）を使ってよい。
+import { MAX_PAGE_CHARS } from "../shared/constants";
 import type { PrunedClone } from "./visibility";
 
 const INLINE_TAGS = new Set([
   "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "font",
   "i", "img", "ins", "del", "kbd", "label", "mark", "q", "s", "samp", "small",
   "span", "strong", "sub", "sup", "time", "u", "var", "wbr",
+  "ruby", "rb", "output", "big", "tt", "acronym", "nobr", "picture",
 ]);
+
+function isInline(tag: string): boolean {
+  return INLINE_TAGS.has(tag) || tag.includes("-");
+}
 
 export function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
@@ -33,7 +39,7 @@ function extractInline(node: Node): string {
   for (const child of Array.from(el.childNodes)) {
     if (child.nodeType === Node.ELEMENT_NODE) {
       const childTag = (child as Element).tagName.toLowerCase();
-      if (childTag !== "br" && childTag !== "wbr" && !INLINE_TAGS.has(childTag)) {
+      if (childTag !== "br" && !isInline(childTag)) {
         out += ` ${extractInline(child)} `;
         continue;
       }
@@ -51,25 +57,101 @@ function walkChildren(parent: Element, out: string[], depth: number): void {
     buffer = "";
   };
 
-  for (const child of Array.from(parent.childNodes)) {
+  // インラインの入れ子は同じバッファに書き、実際にブロックに出会った所でだけ区切る。
+  function visit(child: Node): void {
     if (child.nodeType === Node.TEXT_NODE) {
       buffer += child.textContent ?? "";
-      continue;
+      return;
     }
-    if (child.nodeType !== Node.ELEMENT_NODE) continue;
+    if (child.nodeType !== Node.ELEMENT_NODE) return;
 
     const el = child as Element;
     const tag = el.tagName.toLowerCase();
-    if (tag === "br") {
-      buffer += " ";
-    } else if (INLINE_TAGS.has(tag)) {
+    if (tag === "br" || tag === "img" || tag === "wbr") {
       buffer += extractInline(el);
+    } else if (isInline(tag)) {
+      el.childNodes.forEach(visit);
     } else {
       flush();
       walkBlock(el, tag, out, depth);
     }
   }
+  parent.childNodes.forEach(visit);
   flush();
+}
+
+function preText(el: Element): string {
+  const parts: string[] = [];
+  function boundary(): void {
+    if (parts.length && !parts.at(-1)?.endsWith("\n")) parts.push("\n");
+  }
+  function visit(node: Node): void {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (node.textContent) parts.push(node.textContent);
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = (node as Element).tagName.toLowerCase();
+    if (tag === "br") {
+      parts.push("\n");
+      return;
+    }
+    const line = tag === "div" || tag === "li" || tag === "p";
+    if (line) boundary();
+    node.childNodes.forEach(visit);
+    if (line) boundary();
+  }
+  el.childNodes.forEach(visit);
+  return parts.join("");
+}
+
+function listNumber(value: string | null, fallback: number): number {
+  if (!value || !/^[+-]?\d+$/.test(value.trim())) return fallback;
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? number : fallback;
+}
+
+// 次の行にも続くセルだけを列ごとに保持する。行グループの境界で rowspan="0" も終わる。
+function tableRows(table: HTMLTableElement): string {
+  const spans = new Map<number, { text: string; end: number }>();
+  let group: Element | null = null;
+  const lines: string[] = [];
+  let remaining = MAX_PAGE_CHARS + 1;
+  for (const [index, row] of Array.from(table.rows).entries()) {
+    if (group !== row.parentElement) {
+      group = row.parentElement;
+      spans.clear();
+    }
+    const cells: string[] = [];
+    for (const [column, span] of spans) {
+      cells[column] = span.text;
+      if (index >= span.end) spans.delete(column);
+    }
+    let column = 0;
+    for (const cell of Array.from(row.cells)) {
+      const text = normalize(extractInline(cell)).replace(/\|/g, "\\|");
+      const end = cell.rowSpan === 0 ? Infinity : index + cell.rowSpan - 1;
+      // DOM の colSpan は 1〜1000。1 行で本文上限を超える列数も展開しない。
+      for (let offset = 0; offset < cell.colSpan; offset += 1) {
+        while (cells[column] !== undefined) column += 1;
+        cells[column] = text;
+        if (end > index) spans.set(column, { text, end });
+        column += 1;
+      }
+      if (column * 3 > MAX_PAGE_CHARS) break;
+    }
+    if (!cells.some(Boolean)) continue;
+    // 長い文字を結合幅の分だけ複製する前に、切り詰めの判定に必要な長さで止める。
+    let line = "|";
+    for (const value of cells) {
+      line += ` ${value ?? ""} |`;
+      if (line.length >= remaining) break;
+    }
+    lines.push(line.slice(0, remaining));
+    remaining -= line.length + 1;
+    if (remaining <= 0) break;
+  }
+  return lines.join("\n");
 }
 
 function codeFenceFor(code: string): string {
@@ -95,9 +177,13 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
       // リスト（<ul> のあとの <ol> など）と融合しない。複数の段落を持つ <li> も、1 項目 = 1 行（+ 入れ子のリスト）にする
       // （段落ごとに空行を入れると、項目の数だけ別のリストに数えられた。#50）。
       const block: string[] = [];
-      let index = 1;
-      for (const item of Array.from(el.children)) {
-        if (item.tagName.toLowerCase() !== "li") continue;
+      const items = Array.from(el.children).filter((item) => item.tagName.toLowerCase() === "li");
+      const reversed = el.hasAttribute("reversed");
+      let index = listNumber(el.getAttribute("start"), reversed ? items.length : 1);
+      for (const item of items) {
+        index = listNumber(item.getAttribute("value"), index);
+        const marker = tag === "ol" ? `${index}.` : "-";
+        index += reversed ? -1 : 1;
         const lines: string[] = [];
         walkChildren(item, lines, depth + 1);
         // 先頭の、字下げのない行（段落）は、1 行にまとめる。入れ子のリストなど、そのほかの行は、そのまま続ける。
@@ -113,35 +199,24 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
             continue;
           }
         }
-        const marker = tag === "ol" ? `${index}.` : "-";
         block.push(`${"  ".repeat(depth)}${marker} ${first ?? (rest.shift() as string)}`);
         block.push(...rest);
-        index += 1;
       }
       if (block.length > 0) out.push(block.join("\n"));
       return;
     }
     case "table": {
-      // 入れ子の表の行・セルを二重に拾わないよう、この表に直接属する行・セルだけを対象にする。
-      // 1 つの表は、1 つのブロック（行を改行でつないだもの）にする（続く表と融合しない。#50）。
-      const rowLines: string[] = [];
-      const rows = Array.from(el.querySelectorAll("tr")).filter((row) => row.closest("table") === el);
-      for (const row of rows) {
-        const cells = Array.from(row.children)
-          .filter((child) => {
-            const cellTag = child.tagName.toLowerCase();
-            return cellTag === "th" || cellTag === "td";
-          })
-          .map((cell) => normalize(extractInline(cell)).replace(/\|/g, "\\|"));
-        if (cells.some((cell) => cell !== "")) rowLines.push(`| ${cells.join(" | ")} |`);
-      }
-      if (rowLines.length > 0) out.push(rowLines.join("\n"));
+      const table = el as HTMLTableElement;
+      const caption = table.caption && normalize(extractInline(table.caption));
+      if (caption) out.push(caption);
+      const rows = tableRows(table);
+      if (rows) out.push(rows);
       return;
     }
     case "pre": {
       // 1 行目のインデントは保ったまま、前後の空行だけを除く。内部に ``` があればより長いフェンスで囲む。
       // 末尾の空白は trimEnd で除く（`\s+$` は、途中の長い空白で 2 乗の時間がかかる。#87）。
-      const raw = (el.textContent ?? "").replace(/^\r?\n+/, "").trimEnd();
+      const raw = preText(el).replace(/^\r?\n+/, "").trimEnd();
       if (raw.trim()) {
         const fence = codeFenceFor(raw);
         out.push(`${fence}\n${raw}\n${fence}`);
@@ -164,7 +239,7 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
 
 // 字下げがなく、ほかの構造（リスト・表・引用・コード）でもない行（段落の文章）か。
 function isPlainLine(line: string): boolean {
-  return !/^\s/.test(line) && !/^(- |\d+\. |\| |> |`{3})/.test(line) && !line.includes("\n");
+  return !/^\s/.test(line) && !/^(- |-?\d+\. |\| |> |`{3})/.test(line) && !line.includes("\n");
 }
 
 // 引用の行は詰めて、ほかのブロック（段落・リスト・表。リストと表は、1 つで 1 ブロック）は空行で区切る。

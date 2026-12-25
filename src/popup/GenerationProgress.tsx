@@ -27,7 +27,7 @@ export function GenerationProgress({ job, onCancel }: { job: LoadingJob; onCance
   const currentLabel = STAGES[current]?.label ?? "";
 
   return (
-    <div className="progress" role="status" aria-live="polite">
+    <div className="progress">
       <h2 className="progress-title">生成中…</h2>
 
       <div
@@ -54,13 +54,13 @@ export function GenerationProgress({ job, onCancel }: { job: LoadingJob; onCance
             transform={`rotate(-90 ${RING_SIZE / 2} ${RING_SIZE / 2})`}
           />
         </svg>
-        <div className="ring-center">
+        <div className="ring-center" aria-hidden="true">
           <span className="ring-seconds">{elapsedSeconds}</span>
           <span className="ring-unit">秒</span>
         </div>
       </div>
 
-      <p className="progress-stage">{currentLabel}…</p>
+      <p className="progress-stage" role="status">{currentLabel}…</p>
 
       <ol className="steps">
         {STAGES.map((info, index) => {

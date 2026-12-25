@@ -35,7 +35,7 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
   await popup.getByRole("button", { name: "同意して実行" }).click();
   await popup.getByText("API キーが未設定です").waitFor();
   await popup.screenshot({ path: `${shots}/popup-nokey.png` });
-  ok("同意後、キー未設定なら設定への誘導が出る", true);
+  ok("同意後、キー未設定なら設定への誘導を通知する", await popup.getByRole("status").getByText("API キーが未設定です").isVisible());
   const consent = await sw.evaluate(async () => (await chrome.storage.local.get("consent")).consent);
   ok("同意がストレージに保存される", consent?.version === CONSENT_VERSION);
 
@@ -300,6 +300,10 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
   await setJob({ status: "done" });
   await popup.getByRole("button", { name: "元の表示に戻す" }).waitFor({ timeout: 3000 });
   ok("完了すると、プログレスバーが消える", (await popup.getByRole("progressbar").count()) === 0);
+  ok("完了を通知する", await popup.getByRole("status").getByText("図解を表示しています。").isVisible());
+  await setJob({ status: "error", code: "EMPTY_PAGE", message: "本文がありません。" });
+  await popup.getByText("本文がありません。").waitFor({ timeout: 3000 });
+  ok("エラーは alert で通知する", await popup.getByRole("alert").getByText("本文がありません。").isVisible());
   await popup.evaluate((k) => chrome.storage.session.remove(k), `job:${popupTabId}`);
 
   ok("コンソール/ページエラーがない", errors.length === 0, errors.join(" | "));

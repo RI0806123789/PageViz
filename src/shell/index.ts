@@ -26,6 +26,7 @@ function onInit(event: MessageEvent): void {
   window.removeEventListener("message", onInit);
 
   const child = document.createElement("iframe");
+  child.title = "図解の内容";
   child.setAttribute("sandbox", "allow-scripts");
   child.referrerPolicy = "no-referrer";
   child.style.cssText = "position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent";
