@@ -201,8 +201,11 @@ export type ViewerMessage =
   | { type: typeof VIEWER_STREAM_CHUNK; html: string }
   | { type: typeof VIEWER_STREAM_END; html: string };
 
+// 生成物の実行前に保存し、メッセージ自身のフィールドだけを読む。
+const hasOwn = Object.hasOwn;
+
 export function isViewerReady(data: unknown): data is ViewerReadyMessage {
-  return isRecord(data) && data.type === VIEWER_READY;
+  return isRecord(data) && hasOwn(data, "type") && data.type === VIEWER_READY;
 }
 
 // トークンの長さの範囲。コンテンツスクリプト（viewerChannel.ts の createToken）は、getRandomValues で 32 文字の 16 進数を作る。
@@ -216,7 +219,7 @@ export interface ViewerInitMessage {
 }
 
 export function parseViewerInit(data: unknown): ViewerInitMessage | null {
-  if (!isRecord(data)) return null;
+  if (!isRecord(data) || !hasOwn(data, "type") || !hasOwn(data, "token")) return null;
   const { type, token } = data;
   if (type !== VIEWER_INIT || typeof token !== "string") return null;
   return token.length >= MIN_TOKEN_CHARS && token.length <= MAX_TOKEN_CHARS ? { type, token } : null;
@@ -249,7 +252,7 @@ export interface ViewerOpenLinkMessage {
  * javascript:・data:・chrome-extension:・相対 URL（viewer の中では、拡張機能の URL に解決される）は、null。
  */
 export function parseViewerOpenLink(data: unknown): ViewerOpenLinkMessage | null {
-  if (!isRecord(data)) return null;
+  if (!isRecord(data) || !hasOwn(data, "type") || !hasOwn(data, "url")) return null;
   const { type, url } = data;
   if (type !== VIEWER_OPEN_LINK || typeof url !== "string" || url.length === 0 || url.length > MAX_LINK_CHARS) return null;
   try {
@@ -265,17 +268,19 @@ export function parseViewerOpenLink(data: unknown): ViewerOpenLinkMessage | null
  * animate は、真偽値の true のときだけ true とみなす。
  */
 export function parseViewerMessage(data: unknown): ViewerMessage | null {
-  if (!isRecord(data)) return null;
-  const { type, html, animate } = data;
+  if (!isRecord(data) || !hasOwn(data, "type")) return null;
+  const { type } = data;
+  if (type === VIEWER_PLAY) return { type };
+  if (!hasOwn(data, "html")) return null;
+  const { html } = data;
+  if (typeof html !== "string") return null;
   switch (type) {
-    case VIEWER_PLAY:
-      return { type };
     case VIEWER_RENDER:
     case VIEWER_STREAM_START:
-      return typeof html === "string" ? { type, html, animate: animate === true } : null;
+      return { type, html, animate: hasOwn(data, "animate") && data.animate === true };
     case VIEWER_STREAM_CHUNK:
     case VIEWER_STREAM_END:
-      return typeof html === "string" ? { type, html } : null;
+      return { type, html };
     default:
       return null;
   }

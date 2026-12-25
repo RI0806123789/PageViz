@@ -203,6 +203,22 @@ describe("guardLinkSinks（<link> を作る経路を、足される前に塞ぐ�
     expect(calls["shadow.setHTMLUnsafe"]).toEqual([[`${GAP}<p>t</p>`]]);
   });
 
+  it.each(["CharacterData", "DocumentType", "Text", "Comment", "HTMLDocument", "XMLDocument"])("%s の挿入とパッチも保護する", (name) => {
+    const { view } = fakeView();
+    const proto: Record<string, Fn> = {};
+    const insert = ["beforeHTMLUnsafe", "afterHTMLUnsafe", "replaceWithHTMLUnsafe"];
+    const blocked = ["streamBeforeHTMLUnsafe", "patchSelf", "patchBefore", "patchAfter", "patchAll", "patchBetween"];
+    for (const method of [...insert, ...blocked]) proto[method] = (value) => value;
+    Object.defineProperty(view, name, { value: { prototype: proto } });
+    guardLinkSinks(view);
+    for (const method of insert) {
+      expect(proto[method]!(LINK)).toBe(GAP);
+      expect(proto[method]!("<iframe>")).toBe(GAP);
+      expect(proto[method]!("<p>本文</p>")).toBe("<p>本文</p>");
+    }
+    for (const method of blocked) expect(() => proto[method]!()).toThrow(/使えません/);
+  });
+
   it("名前に HTML を含む、HTML を受け取るメソッド: 文字列から <link> を取り除く（appendHTMLUnsafe など、新しいものも）", () => {
     const { view, calls, elementProto } = fakeView();
     guardLinkSinks(view);

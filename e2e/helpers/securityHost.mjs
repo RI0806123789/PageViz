@@ -98,6 +98,11 @@ export async function runHostChecks(env) {
     //     どれも、表示を終わりにして、状態を「待機」にする（以前は、ポップアップが「図解を表示しています。」のままだった）。
     const DETACHES = {
       "取り外す（host.remove()）": () => document.getElementById("pageviz-root").remove(),
+      "ルートを差し替える": () => {
+        const host = document.getElementById("pageviz-root");
+        document.documentElement.replaceWith(document.createElement("html"));
+        document.documentElement.append(host);
+      },
       "同じ場所に付け直す": () => document.documentElement.append(document.getElementById("pageviz-root")),
       "inert な要素の中へ移す": () => { const box = document.createElement("div"); box.inert = true; document.body.append(box); box.append(document.getElementById("pageviz-root")); },
     };
