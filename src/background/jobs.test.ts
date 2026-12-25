@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CONSENT_VERSION } from "../shared/constants";
 import { seedDevApiKey } from "./dev-key";
 import {
   cancelJob,
@@ -25,7 +26,7 @@ describe("ジョブ制御の非同期競合", () => {
     onSessionRemove?: (key: string) => Promise<void>;
   }) {
     const localData: Record<string, unknown> = {
-      consent: { version: 1, acceptedAt: 1 },
+      consent: { version: CONSENT_VERSION, acceptedAt: 1 },
       apiKey: "valid-key",
       settings: { model: "gemini-flash-latest" },
     };
