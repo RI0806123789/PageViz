@@ -195,15 +195,8 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
         while (plainCount < lines.length && isPlainLine(lines[plainCount] as string)) plainCount += 1;
         const rest = lines.slice(plainCount);
         const first = plainCount > 0 ? lines.slice(0, plainCount).join(" ") : undefined;
-        if (first === undefined) {
-          if (rest.length === 0) continue;
-          // 親 <li> に直接の本文がなく子リストだけがある場合（先頭が子リストのインデントで始まる場合）は二重に記号を付けない。
-          if ((rest[0] as string).startsWith("  ")) {
-            block.push(...rest);
-            continue;
-          }
-        }
-        block.push(`${"  ".repeat(depth)}${marker} ${first ?? (rest.shift() as string)}`);
+        // コードフェンス・表・子リストの先頭にリスト記号を付けると、構造の判定が崩れる。
+        if (first !== undefined) block.push(`${"  ".repeat(depth)}${marker} ${first}`);
         block.push(...rest);
       }
       if (block.length > 0) out.push(block.join("\n"));
@@ -220,7 +213,7 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
     case "pre": {
       // 1 行目のインデントは保ったまま、前後の空行だけを除く。内部に ``` があればより長いフェンスで囲む。
       // 末尾の空白は trimEnd で除く（`\s+$` は、途中の長い空白で 2 乗の時間がかかる。#87）。
-      const raw = preText(el).replace(/^\r?\n+/, "").trimEnd();
+      const raw = preText(el).replace(/^(?:\r?\n)+/, "").trimEnd();
       if (raw.trim()) {
         const fence = codeFenceFor(raw);
         out.push(`${fence}\n${raw}\n${fence}`);

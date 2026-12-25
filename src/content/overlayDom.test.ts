@@ -206,3 +206,12 @@ describe("ページのスクロール固定", () => {
     expect(root.style.getPropertyValue("overflow-y")).toBe("");
   });
 });
+
+it("XML でも HTML のホストと iframe を作り、style がないルートを扱える", () => {
+  const xml = new DOMParser().parseFromString("<root/>", "application/xml");
+  const { host, frame } = buildOverlayElements(xml, "about:blank");
+  expect(host).toBeInstanceOf(HTMLDivElement);
+  expect(frame).toBeInstanceOf(HTMLIFrameElement);
+  const root = xml.documentElement;
+  restoreDocumentOverflow(root, lockDocumentScroll(root));
+});

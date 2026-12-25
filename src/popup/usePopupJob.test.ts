@@ -147,3 +147,15 @@ describe("usePopupJob", () => {
     expect(hook.current().job).toMatchObject({ status: "error", code: "UNKNOWN" });
   });
 });
+
+it("GET_STATE 送信時の完了通知を取りこぼさず古い応答を無視する", async () => {
+  const h = makeDeps(async () => {
+    h.emit({ status: "done" });
+    return loading;
+  });
+  const hook = renderHookForTest(() => usePopupJob(h.deps));
+  unmount = hook.unmount;
+  await flush();
+  expect(h.deps.subscribeJobState).toHaveBeenCalledBefore(vi.mocked(h.deps.sendMessage));
+  expect(hook.current().job.status).toBe("done");
+});

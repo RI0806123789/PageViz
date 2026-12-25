@@ -242,16 +242,27 @@ function readDocumentOverflow(docStyle: CSSStyleDeclaration): PreviousOverflow {
   };
 }
 
+// form の名前付き要素による style の上書きを避ける。XML の汎用要素には style がない。
+function rootStyle(root: Element): CSSStyleDeclaration | undefined {
+  if (root instanceof HTMLElement) {
+    return Object.getOwnPropertyDescriptor(HTMLElement.prototype, "style")?.get?.call(root);
+  }
+  return root instanceof SVGElement ? root.style : undefined;
+}
+
 /** 結果の裏でページが動かないよう、<html> のスクロールを止める。元の指定（軸ごと）を返す。 */
-export function lockDocumentScroll(root: HTMLElement): PreviousOverflow {
-  const previous = readDocumentOverflow(root.style);
-  root.style.setProperty("overflow", "hidden", "important");
+export function lockDocumentScroll(root: Element): PreviousOverflow {
+  const style = rootStyle(root);
+  if (!style) return { x: { value: "", priority: "" }, y: { value: "", priority: "" } };
+  const previous = readDocumentOverflow(style);
+  style.setProperty("overflow", "hidden", "important");
   return previous;
 }
 
 /** lockDocumentScroll で止めたスクロールを、元の指定（軸ごと）に戻す。 */
-export function restoreDocumentOverflow(root: HTMLElement, previous: PreviousOverflow): void {
-  const docStyle = root.style;
+export function restoreDocumentOverflow(root: Element, previous: PreviousOverflow): void {
+  const docStyle = rootStyle(root);
+  if (!docStyle) return;
   docStyle.removeProperty("overflow");
   if (previous.x.value) docStyle.setProperty("overflow-x", previous.x.value, previous.x.priority);
   if (previous.y.value) docStyle.setProperty("overflow-y", previous.y.value, previous.y.priority);
