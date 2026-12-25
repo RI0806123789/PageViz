@@ -8,6 +8,11 @@ function parse(html: string): Document {
 }
 
 describe("extractPage", () => {
+  it("本文を囲む form の先頭見出しを後続の見出しより優先する", () => {
+    const doc = parse(`<form><h1>最初</h1><p>${"本文".repeat(120)}</p></form><h1>次</h1>`);
+    expect(extractPage(doc).title).toBe("最初");
+  });
+
   it("ブロック表示のカスタム要素は別の段落にする", () => {
     const doc = parse('<my-card style="display:block">一</my-card><my-card style="display:block">二</my-card>');
     expect(extractPage(doc).text).toBe("一\n\n二");

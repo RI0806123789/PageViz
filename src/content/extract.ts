@@ -62,15 +62,16 @@ function truncate(text: string, maxChars: number): { text: string; truncated: bo
 // 生きた DOM の <h1> は読まず、不要要素・非表示の要素を取り除いた複製から作る（DOM Clobbering と、非表示の文字の混入を避ける。#92）。
 // 不要要素の中・非表示の <h1> と、取り除いた後に文字が残らない <h1> は飛ばして、次の <h1> を使う。
 function headingTitle(doc: Document, root: PrunedClone | null): string {
+  // 本文に残った見出しは、フォームの内外を問わず文書順で扱う。
+  for (const heading of root?.querySelectorAll<PrunedClone>("h1") ?? []) {
+    const text = inlineText(heading);
+    if (text) return text;
+  }
+  // main の外にだけ見出しがある場合も拾う。
   for (const heading of queryAllIn(doc, "h1")) {
     if (elClosest(heading, HEADING_NOISE_SELECTOR)) continue;
     const cleaned = cleanClone(heading);
     const text = cleaned ? inlineText(cleaned) : "";
-    if (text) return text;
-  }
-  // form などに囲まれていても、本文と判定した複製に残った見出しは使える。
-  for (const heading of root?.querySelectorAll<PrunedClone>("h1") ?? []) {
-    const text = inlineText(heading);
     if (text) return text;
   }
   return "";
