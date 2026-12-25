@@ -27,16 +27,18 @@ declare const prunedBrand: unique symbol;
 export type PrunedClone = Element & { readonly [prunedBrand]: true };
 
 // 本文として不要な要素。複製した DOM から取り除く。
-export const NOISE_SELECTOR = [
+const NOISE_SELECTOR = [
   "script",
   "style",
   "noscript",
   "template",
+  "rt",
+  "rp",
+  "rtc",
   "svg",
   "canvas",
   "iframe",
-  "form",
-  "button",
+  "button:not(:is(h1,h2,h3,h4,h5,h6,[role='heading']) button)",
   "select",
   "input",
   "textarea",
@@ -53,6 +55,11 @@ export const NOISE_SELECTOR = [
   ".ad",
   ".ads",
   ".adsbygoogle",
+].join(",");
+
+// 本文全体のラッパーにも使われるため、非表示の文字と入力部品を除いた後で判断する。
+const POSSIBLE_NOISE = [
+  "form",
   "[class*='advert']",
   "[id*='advert']",
   "[class*='sponsor']",
@@ -60,6 +67,45 @@ export const NOISE_SELECTOR = [
   "[id*='cookie']",
   "[class*='breadcrumb']",
 ].join(",");
+
+export const HEADING_NOISE_SELECTOR = `${NOISE_SELECTOR},${POSSIBLE_NOISE}`;
+
+function pruneWrappers(root: Element): void {
+  const candidates = queryAllUnder(root, POSSIBLE_NOISE);
+  if (!candidates.length) return;
+
+  // 入れ子の候補ごとに textContent を読み直さず、下から一度だけ集計する。
+  const sizes = new Map<Element, number>();
+  const articleRoots = new Set<Element>();
+  function measure(el: Element): number {
+    let size = 0;
+    if (elMatches(el, "main,article,[role='main']")) articleRoots.add(el);
+    for (const node of childNodesOf(el)) {
+      const type = nodeTypeOf(node);
+      if (type === Node.TEXT_NODE) size += node.textContent?.trim().length ?? 0;
+      if (type === Node.ELEMENT_NODE) {
+        const child = node as Element;
+        size += measure(child);
+        if (articleRoots.has(child)) articleRoots.add(el);
+      }
+    }
+    sizes.set(el, size);
+    return size;
+  }
+  const total = measure(root);
+  for (const el of candidates) {
+    const size = sizes.get(el) ?? 0;
+    // 小さな検索フォームや Cookie 通知は残さない。短い記事も、本文を丸ごと囲む場合は救う。
+    if (!articleRoots.has(el) && (size * 2 < total || (size < 100 && size !== total))) {
+      elRemove(el);
+    } else if (tagOf(el) === "form") {
+      // 名前つきの子が組み込みを覆い隠せる form を serialize に渡さない。
+      const wrapper = createElementIn(root.ownerDocument, "div");
+      for (const child of childNodesOf(el)) wrapper.appendChild(child);
+      Element.prototype.replaceWith.call(el, wrapper);
+    }
+  }
+}
 
 // インラインの style が、要素と子孫のすべてを隠す指定（子孫が上書きできない）。
 const SUBTREE_HIDDEN_STYLE_PATTERN = /(?:^|;)\s*(?:display\s*:\s*none|content-visibility\s*:\s*hidden)\b/i;
@@ -279,11 +325,16 @@ export function cleanClone(root: Element, insideArticle = false): PrunedClone | 
   queryAllUnder(clone, "[style]").forEach((el) => {
     if (isHiddenByInlineStyle(el)) elRemove(el);
   });
+  for (const button of queryAllUnder(clone, "button")) {
+    for (const child of childNodesOf(button)) button.before(child);
+    button.remove();
+  }
   // header は記事の見出しを含むことがあるため、記事の外にあるものだけ除く。
   const rootIsArticle = insideArticle || tagOf(clone) === "article";
   clone.querySelectorAll("header").forEach((el) => {
     if (!rootIsArticle && !el.closest("article")) el.remove();
   });
+  pruneWrappers(clone);
   return clone as PrunedClone;
 }
 

@@ -8,6 +8,69 @@ function parse(html: string): Document {
 }
 
 describe("extractPage", () => {
+  it("ルビは親文字だけを残し、カスタム要素や output で文を切らない", () => {
+    const doc = parse(`<p>これは<ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp></ruby><ruby>字<rt>じ</rt></ruby>の<my-term>例</my-term><output>です</output>。</p>`);
+    expect(extractPage(doc).text).toBe("これは漢字の例です。");
+  });
+
+  it.each([
+    "// a<br>  b",
+    "<div>// a</div><div>  b</div>",
+    "<ol><li>// a</li><li>  b</li></ol>",
+    "<span>// </span><span>a</span>\n<span>  b</span>",
+  ])("pre の改行と字下げを保つ %s", (html) => {
+    expect(extractPage(parse(`<pre>${html}</pre>`)).text).toBe("```\n// a\n  b\n```");
+  });
+
+  it("リンクの中のブロック構造、開始番号と項目の番号を保つ", () => {
+    const doc = parse(`<a href="x"><span><h2>概要</h2><p>説明</p></span>
+      <ol start="4"><li>A</li><li value="9">B</li><li value="1x">C</li></ol>
+      <table><tr><td>値</td></tr></table></a>`);
+    const { text } = extractPage(doc);
+    expect(text).toBe("## 概要\n\n説明\n\n4. A\n9. B\n10. C\n\n| 値 |");
+    expect(analyzeStructure(text)).toMatchObject({ headingTotal: 1, listCount: 1, tableCount: 1 });
+  });
+
+  it("逆順の番号は項目数から始め、負の番号も数える", () => {
+    const doc = parse('<ol reversed><li>A</li><li value="-2">B</li><li>C</li></ol>');
+    const { text } = extractPage(doc);
+    expect(text).toBe("3. A\n-2. B\n-3. C");
+    expect(analyzeStructure("-2. B\n-3. C").listCount).toBe(1);
+  });
+
+  it.each(["2", "0", "100000"])("表題と縦横の結合を保ち、行グループをまたがない rowspan=%s", (span) => {
+    const doc = parse(`<table><caption>売上</caption>
+      <thead><tr><th colspan="2">区分</th><th>値</th></tr></thead>
+      <tbody><tr><td rowspan="${span}">A</td><td>x</td><td>1</td></tr>
+      <tr><td>y</td><td>2</td></tr></tbody>
+      <tbody><tr><td colspan="2" rowspan="2">B</td><td>3</td></tr><tr><td>4</td></tr></tbody></table>`);
+    const { text } = extractPage(doc);
+    expect(text).toBe("売上\n\n| 区分 | 区分 | 値 |\n| A | x | 1 |\n| A | y | 2 |\n| B | B | 3 |\n| B | B | 4 |");
+    expect(analyzeStructure(text).tableCount).toBe(1);
+  });
+
+  it.each([
+    "<main>@</main>",
+    "<form><main>@</main></form>",
+    "<form>@</form>",
+    "<main><form>@</form></main>",
+    '<div class="has-cookie-banner">@</div>',
+    '<div id="advert-wrapper"><form>@</form></div>',
+  ])("本文を囲む要素でも本文を残す %s", (wrapper) => {
+    const body = "記事の本文".repeat(50);
+    const html = wrapper.replace("@", `<p>${body}</p><textarea>入力中</textarea><span hidden>非表示</span>`);
+    expect(extractPage(parse(html)).text).toBe(body);
+  });
+
+  it("短い main と見出しのボタンは残し、通常の操作ボタンは除く", () => {
+    const doc = parse(`<form><main><h1><button>FAQ</button></h1>
+      <h3><button><span>送料は？</span></button></h3><p>500円</p>
+      <div role="heading"><button>返品</button></div><button>共有</button></main></form>`);
+    const page = extractPage(doc);
+    expect(page.title).toBe("FAQ");
+    expect(page.text).toBe("# FAQ\n\n### 送料は？\n\n500円\n\n返品");
+  });
+
   it("ナビ・フッター・スクリプト・フォームを除き、本文を残す", () => {
     const doc = parse(`
       <html><head><title>テスト記事</title></head><body>

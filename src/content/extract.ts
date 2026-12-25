@@ -8,7 +8,7 @@ import { sanitizeTitle, sanitizeUrlForPrompt } from "../shared/pageMeta";
 import { sliceSafe } from "../shared/text";
 import { docBody, docRoot, docTitle, elClosest, parentElementOf, queryAllIn } from "./dom";
 import { inlineText, normalize, serializeBlocks } from "./serialize";
-import { NOISE_SELECTOR, type PrunedClone, cleanClone, combinePruned } from "./visibility";
+import { HEADING_NOISE_SELECTOR, type PrunedClone, cleanClone, combinePruned } from "./visibility";
 
 // ホストページは、名前つきの要素で、文書とフォームの組み込みのプロパティを覆い隠せる（DOM Clobbering。#46）。
 // 文書と、フォームでありうる要素（生きた DOM の要素・祖先・ルートの候補）には、./dom の関数を使うこと
@@ -61,11 +61,16 @@ function truncate(text: string, maxChars: number): { text: string; truncated: bo
 // <title> が空のときの、タイトルの代わり: 最初の見える <h1> の文字（#50）。
 // 生きた DOM の <h1> は読まず、不要要素・非表示の要素を取り除いた複製から作る（DOM Clobbering と、非表示の文字の混入を避ける。#92）。
 // 不要要素の中・非表示の <h1> と、取り除いた後に文字が残らない <h1> は飛ばして、次の <h1> を使う。
-function headingTitle(doc: Document): string {
+function headingTitle(doc: Document, root: PrunedClone | null): string {
   for (const heading of queryAllIn(doc, "h1")) {
-    if (elClosest(heading, NOISE_SELECTOR)) continue;
+    if (elClosest(heading, HEADING_NOISE_SELECTOR)) continue;
     const cleaned = cleanClone(heading);
     const text = cleaned ? inlineText(cleaned) : "";
+    if (text) return text;
+  }
+  // form などに囲まれていても、本文と判定した複製に残った見出しは使える。
+  for (const heading of root?.querySelectorAll<PrunedClone>("h1") ?? []) {
+    const text = inlineText(heading);
     if (text) return text;
   }
   return "";
@@ -77,7 +82,7 @@ export function extractPage(doc: Document, maxChars: number = MAX_PAGE_CHARS): E
 
   return {
     // タイトルと URL は、そのまま Gemini へ送られる。ここで整形する（URL のユーザー情報・クエリ・フラグメントを除く。長さの上限）。
-    title: sanitizeTitle(normalize(docTitle(doc)) || headingTitle(doc)),
+    title: sanitizeTitle(normalize(docTitle(doc)) || headingTitle(doc, root)),
     url: sanitizeUrlForPrompt(doc.location?.href ?? ""),
     text,
     truncated,

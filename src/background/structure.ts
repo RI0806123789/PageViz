@@ -80,7 +80,7 @@ export function analyzeStructure(text: string): PageStructure {
       if (!inTable) tableCount += 1;
       inTable = true;
       inList = false;
-    } else if (/^(- |\d+\. )/.test(line)) {
+    } else if (/^(- |-?\d+\. )/.test(line)) {
       if (!inList) listCount += 1;
       inList = true;
       inTable = false;
