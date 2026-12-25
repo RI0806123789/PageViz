@@ -39,7 +39,7 @@ describe("ユーザー名つきのパス", () => {
   });
 
   it("プレースホルダは、個人情報ではないので検出しない", () => {
-    for (const name of ["<USER>", "%USERNAME%", "$USER", "{user}", "USER", "username", "Public", "Default"]) {
+    for (const name of ["<USER>", "%USERNAME%", "$USER", "$1", "${10}", "${env:USERNAME}", "{user}", "USER", "username", "Public", "Default"]) {
       expect(cats(win(name))).toEqual([]);
     }
   });
@@ -458,6 +458,11 @@ describe("redact（場所の表示の中の、検出対象を伏せる）", () =
     expect(out).not.toContain(fakeToken());
     expect(out.startsWith("[ファイル] docs/")).toBe(true);
     expect(redact("[ファイル] src/a.ts")).toBe("[ファイル] src/a.ts");
+  });
+
+  it("同じ場所の通常表記と空白違いを両方伏せる", () => {
+    const where = "[ステージ] 山田花子/山田 花子.txt";
+    expect(redact(where, ["山田花子"])).toBe("***");
   });
 
   it("長い一致から伏せる（個人の語を含むユーザー名のパスで、語だけ伏せて、残りを出さない）", () => {

@@ -353,6 +353,16 @@ describe("extractPage（CSS で見えない文字）", () => {
     expect(extractPage(doc).text).toBe("本文");
   });
 
+  it("通常のインラインの変形と contents のフィルターは本文を隠さない", () => {
+    const doc = load("", `<span style="display:inline;transform:scale(0)">表示中</span>
+      <div style="display:contents;filter:opacity(0)"><p>見える段落</p></div>
+      <img style="display:inline;transform:scale(0)" alt="非表示">`);
+    const { text } = extractPage(doc);
+    expect(text).toContain("表示中");
+    expect(text).toContain("見える段落");
+    expect(text).not.toContain("非表示");
+  });
+
   it("スタイルシートの opacity:0 の要素は、子孫ごと除く（子孫は、透明を上書きできない）", () => {
     const doc = load(".clear { opacity: 0 }", `<div class="clear"><p>透明な指示</p><p style="opacity: 1">子の上書き</p></div><p>見える本文</p>`);
     expect(extractPage(doc).text).toBe("見える本文");

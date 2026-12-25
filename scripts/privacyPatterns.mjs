@@ -9,7 +9,7 @@
 // 記号を使った変数（<…>・%…%・$…・{…}）は、後ろに文章が続いていても、プレースホルダとみなす（名前の取り出しは、
 // 空白を含めて、区切り記号の手前まで取るため）。語のもの（user・public など）は、名前の全体が、その語のときだけ。
 // 「User Foo」「Default Account」のような、空白を含む名前は、プレースホルダではない。
-const PLACEHOLDER_SYMBOLIC = /^(?:%[A-Za-z_]\w*%|\$[A-Za-z_]\w*|\$?\{[A-Za-z_]\w*\})(?=\s|$)/;
+const PLACEHOLDER_SYMBOLIC = /^(?:%[A-Za-z_]\w*%|\$(?:[A-Za-z_]\w*|\d)|\$?\{(?:env:)?[A-Za-z_]\w*\}|\$\{\d+\})(?=\s|$)/i;
 const PLACEHOLDER_WORD = /^(?:user|username|your[-_ ]?name|you|name|me|public|default|all users|shared)$/i;
 // メールアドレスのうち、個人を特定しないもの。
 const HARMLESS_EMAIL = /^(?:[^@]+@(?:example\.(?:com|org|net)|users\.noreply\.github\.com)|noreply@(?:anthropic|github)\.com)$/i;
@@ -29,7 +29,7 @@ const PATH_SEGMENT = String.raw`[^\\/"'\x60<>:*?|\r\n]+`;
 const USER_PATH = new RegExp(
   String.raw`(?<![\w.-])(?:[A-Za-z]:[\\/]+|(?<![\\/]{2})[\\/]+)` +
     String.raw`(?:(?:mnt|cygdrive)[\\/]+[A-Za-z][\\/]+|(?:Volumes|wsl\$|wsl\.localhost)[\\/]+${PATH_SEGMENT}[\\/]+|[A-Za-z][\\/]+)?` +
-    String.raw`(?:Users|home)[\\/]+([^\\/"'\x60<>:*?|)\]\r\n]+)`,
+    String.raw`(?:Users|home)[\\/]+(\$\{env:[A-Za-z_]\w*\}(?=[\\/\s]|$)|[^\\/"'\x60<>:*?|)\]\r\n]+)`,
   "gi",
 );
 // 「@」以降を省略できる形にして、「@」のない連続も、1 回の一致として読み進める（省略した一致は、findIssues が捨てる）。
@@ -93,15 +93,15 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * @param {string[]} terms
  */
 export function redact(text, terms = []) {
-  // 場所に空白違いの個人の語がある場合も、元の文字列を出さない。
-  const compact = text.replace(/\s+/g, "").toLowerCase();
-  for (const term of terms) {
-    const key = term.replace(/\s+/g, "").toLowerCase();
-    if (key && compact.includes(key) && !text.toLowerCase().includes(term.toLowerCase())) return "***";
-  }
   const matches = [...new Set(findIssues(text, terms).map((issue) => issue.match))].sort((a, b) => b.length - a.length);
   let out = text;
   for (const match of matches) out = out.replace(new RegExp(escapeRegExp(match), "gi"), () => mask(match));
+  // 場所に空白違いの個人の語がある場合も、元の文字列を出さない。
+  const compact = out.replace(/\s+/g, "").toLowerCase();
+  for (const term of terms) {
+    const key = term.replace(/\s+/g, "").toLowerCase();
+    if (key && compact.includes(key)) return "***";
+  }
   return out;
 }
 
