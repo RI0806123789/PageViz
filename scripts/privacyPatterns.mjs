@@ -93,15 +93,15 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * @param {string[]} terms
  */
 export function redact(text, terms = []) {
-  // 場所に空白違いの個人の語がある場合も、元の文字列を出さない。
-  const compact = text.replace(/\s+/g, "").toLowerCase();
-  for (const term of terms) {
-    const key = term.replace(/\s+/g, "").toLowerCase();
-    if (key && compact.includes(key) && !text.toLowerCase().includes(term.toLowerCase())) return "***";
-  }
   const matches = [...new Set(findIssues(text, terms).map((issue) => issue.match))].sort((a, b) => b.length - a.length);
   let out = text;
   for (const match of matches) out = out.replace(new RegExp(escapeRegExp(match), "gi"), () => mask(match));
+  // 場所に空白違いの個人の語がある場合も、元の文字列を出さない。
+  const compact = out.replace(/\s+/g, "").toLowerCase();
+  for (const term of terms) {
+    const key = term.replace(/\s+/g, "").toLowerCase();
+    if (key && compact.includes(key)) return "***";
+  }
   return out;
 }
 
