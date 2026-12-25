@@ -190,7 +190,6 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
             ++requestIdRef.current;
             cancelPendingRequest();
             setLoading(!!nextKey);
-            manualSelection.current = false;
             setModels(null);
             setNotice(null);
             setApiKeyState(nextKey);
@@ -204,6 +203,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
                 return;
               }
               if (!mountedRef.current || revision !== requestIdRef.current || nextKey !== knownApiKeyRef.current) return;
+              manualSelection.current = false;
               await fetchModelsForKey(nextKey, saved, false);
             }
           }
@@ -273,7 +273,6 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     try {
       await writeWithRollback(knownApiKeyRef, null, deps.clearApiKey);
       if (!mountedRef.current) return;
-      manualSelection.current = false;
       setApiKeyState(null);
       setModels(null);
       setNotice({ kind: "ok", text: "API キーを削除しました。" });

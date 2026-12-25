@@ -173,3 +173,24 @@ it("モデル未保存でキーを変更すると新しい一覧から既定値�
   await hook.current().save();
   expect(deps.saveSettings).toHaveBeenCalledWith({ model: "gemini-b" });
 });
+
+it.each(["local", "external"])("キー削除後も画面に残る手動選択を保存する (%s)", async (source) => {
+  const { deps, store, emit } = makeDeps({ apiKey: KEY, model: "gemini-a" });
+  vi.mocked(deps.listModels).mockResolvedValue([...MODELS, { id: "gemini-b", label: "B" }]);
+  const hook = render(deps);
+  await flush();
+  hook.current().setSelectedModel("gemini-b");
+  await flush();
+  if (source === "local") {
+    await hook.current().removeKey();
+  } else {
+    store.apiKey = null;
+    emit("apiKey");
+  }
+  await flush();
+  expect(hook.current()).toMatchObject({ apiKey: null, selectedModel: "gemini-b" });
+  hook.current().setKeyInput(NEW_KEY);
+  await flush();
+  await hook.current().save();
+  expect(deps.saveSettings).toHaveBeenCalledWith({ model: "gemini-b" });
+});
