@@ -196,7 +196,9 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
         const rest = lines.slice(plainCount);
         const first = plainCount > 0 ? lines.slice(0, plainCount).join(" ") : undefined;
         // コードフェンス・表・子リストの先頭にリスト記号を付けると、構造の判定が崩れる。
-        if (first !== undefined) block.push(`${"  ".repeat(depth)}${marker} ${first}`);
+        const prefix = "  ".repeat(depth) + marker;
+        if (first !== undefined) block.push(`${prefix} ${first}`);
+        else if (rest[0] && !rest[0].startsWith("  ")) block.push(prefix);
         block.push(...rest);
       }
       if (block.length > 0) out.push(block.join("\n"));

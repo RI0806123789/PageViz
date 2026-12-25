@@ -12,8 +12,15 @@ describe("extractPage", () => {
     const doc = parse("<ul><li><pre></pre></li><li><table><tr><td>A</td></tr></table></li></ul><h2>後続</h2>");
     doc.querySelector("pre")!.textContent = "\r\n\r\n  code";
     const { text } = extractPage(doc);
-    expect(text).toContain("```\n  code\n```\n| A |");
+    expect(text).toContain("-\n```\n  code\n```\n-\n| A |");
     expect(analyzeStructure(text)).toMatchObject({ headingTotal: 1, tableCount: 1 });
+  });
+
+  it("コード・表・引用だけの手順にも番号を残す", () => {
+    const doc = parse('<ol start="3"><li><pre>x</pre></li><li><table><tr><td>A</td></tr></table></li><li><blockquote>引用</blockquote></li></ol>');
+    const { text } = extractPage(doc);
+    expect(text).toContain("3.\n```\nx\n```\n4.\n| A |\n5.\n> 引用");
+    expect(analyzeStructure(text)).toMatchObject({ listCount: 1, tableCount: 1 });
   });
 
   it("表の行末が本文上限ちょうどのとき、後続行の有無で省略を判定する", () => {
