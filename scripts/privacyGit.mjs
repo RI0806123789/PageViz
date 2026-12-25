@@ -58,8 +58,13 @@ export function parseHistoryLog(log) {
     } else if (line.startsWith("diff ")) {
       inHunk = false;
       blobs = null;
-      const m = /^diff --git "?a\/(.*?)"? "?b\/(.*?)"?$/.exec(line);
-      filePath = m ? m[2] : "";
+      // --no-renames では両側が同じパス。パス自体に「 b/」があっても中央で分ける。
+      const pair = line.slice("diff --git ".length);
+      const middle = (pair.length - 1) / 2;
+      const destination = pair.slice(middle + 1);
+      filePath = pair[middle] === " " && /^"?b\//.test(destination)
+        ? destination.replace(/^"?b\//, "").replace(/"$/, "")
+        : "";
     } else if (line.startsWith("@@")) {
       inHunk = true;
     } else if (!inHunk && line.startsWith("index ")) {
