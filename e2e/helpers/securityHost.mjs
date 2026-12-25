@@ -136,7 +136,7 @@ export async function runHostChecks(env) {
     {
       const { page, tabId, started } = await shownAt("/hidden");
       const sent = await sw.evaluate(() => self.__geminiRequests.at(-1) ?? "");
-      const leaked = ["不可視の祖先の命令", "折りたたみの命令", "極薄の命令", "極小の命令", "透明色の命令", "隠し画像の命令"].filter((t) => sent.includes(t));
+      const leaked = ["フィルター非表示", "倍率非表示", "縦倍率ゼロ", "欠損アルファ", "不可視の祖先の命令", "折りたたみの命令", "極薄の命令", "極小の命令", "透明色の命令", "隠し画像の命令"].filter((t) => sent.includes(t));
       const kept = ["見える本文です。", "グラデーションの見出し", "[画像: 見える画像]"].filter((t) => sent.includes(t));
       check("G: 不可視の祖先の中の main・見えない画像・極薄・極小・透明な文字を、本文に入れない", started.status === "done" && leaked.length === 0, JSON.stringify({ started, leaked }));
       check("G: 見える本文・グラデーションの文字（background-clip: text）・見える画像の代替テキストは、残す", kept.length === 3, JSON.stringify({ kept }));

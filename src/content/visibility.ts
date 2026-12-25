@@ -146,9 +146,38 @@ function computedStyleOf(el: Element): CSSStyleDeclaration | null {
 
 // opacity（計算済みの値）。指定がない・読めないときは 1。
 function opacityOf(style: CSSStyleDeclaration): number {
-  if (style.opacity === "") return 1;
-  const value = Number(style.opacity);
-  return Number.isFinite(value) ? value : 1;
+  const value = style.opacity === "" ? 1 : Number(style.opacity);
+  let opacity = Number.isFinite(value) ? value : 1;
+  const filter = style.filter;
+  if (filter && filter !== "none") {
+    for (const match of filter.matchAll(/(?:^|\s)opacity\(([^()]*)\)/gi)) {
+      const amount = match[1]?.trim() ?? "";
+      const alpha = parseFloat(amount) / (amount.endsWith("%") ? 100 : 1);
+      if (Number.isFinite(alpha)) opacity *= Math.max(0, Math.min(1, alpha));
+    }
+  }
+  return opacity;
+}
+
+// 回転では軸の成分が 0 になりうるため、列の長さで横・縦の倍率を測る。
+function collapsed(style: CSSStyleDeclaration): boolean {
+  const nearZero = (n: number): boolean => Math.abs(n) < 1e-6;
+  const scale = style.scale;
+  if (scale && scale !== "none") {
+    const axes = scale.split(/\s+/, 2);
+    if (axes.some((axis) => nearZero(parseFloat(axis) / (axis.endsWith("%") ? 100 : 1)))) return true;
+  }
+  const transform = style.transform;
+  if (!transform || transform === "none") return false;
+  const matrix = /^matrix(3d)?\(([^()]+)\)$/.exec(transform);
+  if (matrix) {
+    const values = matrix[2]!.split(",").map(Number);
+    const stride = matrix[1] ? 4 : 2;
+    return nearZero(Math.hypot(values[0]!, values[1]!)) || nearZero(Math.hypot(values[stride]!, values[stride + 1]!));
+  }
+  // jsdom など、行列に変換されない環境。
+  const raw = /^scale(?:x|y|3d)?\(([^()]+)\)$/i.exec(transform);
+  return !!raw && raw[1]!.split(",", 2).some((axis) => nearZero(parseFloat(axis)));
 }
 
 // 色のアルファ（0〜1）。計算済みの値（rgb()・rgba()・color()・oklch() などの「/ アルファ」・transparent）を読む。
@@ -170,6 +199,7 @@ export function colorAlpha(value: string): number {
   }
   if (alpha === undefined) return 1;
   const text = alpha.trim();
+  if (text === "none") return 0;
   const number = parseFloat(text);
   if (!Number.isFinite(number)) return 1;
   return text.endsWith("%") ? number / 100 : number;
@@ -208,10 +238,8 @@ function clipsBackgroundToText(style: CSSStyleDeclaration): boolean {
 
 // 要素と、その子孫のすべてが、描かれない: 箱がない（display:none）・描画の省略（content-visibility:hidden。
 // hidden="until-found" もこれになる）・透明（opacity。子孫は上書きできない。祖先の opacity との積で判断する）。
-// inheritedOpacity は、祖先の opacity の積。
-function hidesSubtree(style: CSSStyleDeclaration, inheritedOpacity = 1): boolean {
-  if (style.display === "none" || style.contentVisibility === "hidden") return true;
-  return inheritedOpacity * opacityOf(style) < MIN_VISIBLE_ALPHA;
+function hidesSubtree(style: CSSStyleDeclaration, opacity: number): boolean {
+  return style.display === "none" || style.contentVisibility === "hidden" || opacity < MIN_VISIBLE_ALPHA || collapsed(style);
 }
 
 // 要素の「直接の文字」が、描かれない: 見えない（visibility は継承するが、子孫が上書きできる）・文字が極小・透明な文字色
@@ -255,8 +283,8 @@ function inspectAncestry(el: Element): Ancestry {
     if (node !== el && elMatches(node, HIDDEN_ANCESTOR_SELECTOR)) return { hidden: true, opacity, clipsText };
     const style = computedStyleOf(node);
     if (!style) continue;
-    if (hidesSubtree(style, opacity)) return { hidden: true, opacity, clipsText };
     opacity *= opacityOf(style);
+    if (hidesSubtree(style, opacity)) return { hidden: true, opacity, clipsText };
     if (node !== el && clipsBackgroundToText(style)) clipsText = true;
   }
   return { hidden: false, opacity, clipsText };
@@ -296,7 +324,8 @@ function pruneHidden(live: Element, clone: Element, opacity = 1, textBackground 
     if (style?.display && tagOf(el).includes("-") && cloneNode instanceof HTMLElement) {
       cloneNode.style.display = style.display;
     }
-    if (style && hidesSubtree(style, opacity)) {
+    const childOpacity = style ? opacity * opacityOf(style) : opacity;
+    if (style && hidesSubtree(style, childOpacity)) {
       removeChildOf(clone, cloneNode);
       return;
     }
@@ -305,7 +334,7 @@ function pruneHidden(live: Element, clone: Element, opacity = 1, textBackground 
       removeChildOf(clone, cloneNode);
       return;
     }
-    pruneHidden(el, cloneNode as Element, style ? opacity * opacityOf(style) : opacity, clipped);
+    pruneHidden(el, cloneNode as Element, childOpacity, clipped);
   });
 }
 

@@ -342,6 +342,17 @@ describe("extractPage（CSS で見えない文字）", () => {
     expect(extractPage(doc).text).toBe("見える本文");
   });
 
+  it.each([
+    "filter: blur(1px) opacity(5%) opacity(0.1)",
+    "transform: scale(0)",
+    "transform: matrix(1,0,0,0,2,3)",
+    "scale: 1 0",
+    "color: transparent; text-shadow: 0 0 2px color(srgb 0 0 0 / none)",
+  ])("%s の不可視文字を除き、回転だけの本文を残す", (css) => {
+    const doc = load("", `<p style="${css}">非表示</p><p style="transform:matrix(0,1,-1,0,0,0)">本文</p>`);
+    expect(extractPage(doc).text).toBe("本文");
+  });
+
   it("スタイルシートの opacity:0 の要素は、子孫ごと除く（子孫は、透明を上書きできない）", () => {
     const doc = load(".clear { opacity: 0 }", `<div class="clear"><p>透明な指示</p><p style="opacity: 1">子の上書き</p></div><p>見える本文</p>`);
     expect(extractPage(doc).text).toBe("見える本文");
@@ -573,6 +584,8 @@ describe("#87: <pre> の前後の空行を除く処理", () => {
 describe("colorAlpha", () => {
   it.each([
     ["transparent", 0],
+    ["color(srgb 0 0 0 / none)", 0],
+    ["oklch(0.5 0.2 120 / none)", 0],
     ["rgba(0, 0, 0, 0)", 0],
     ["rgba(10, 20, 30, 0.5)", 0.5],
     ["rgb(0 0 0 / 0)", 0],
