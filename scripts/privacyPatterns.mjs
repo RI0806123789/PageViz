@@ -6,10 +6,10 @@
 // ---- 汎用の検出 ----
 
 // プレースホルダや、公開の共通ディレクトリは、個人情報ではない。
-// 記号で始まるもの（<…>・%…%・$…・{…}）は、後ろに文章が続いていても、プレースホルダとみなす（名前の取り出しは、
+// 記号を使った変数（<…>・%…%・$…・{…}）は、後ろに文章が続いていても、プレースホルダとみなす（名前の取り出しは、
 // 空白を含めて、区切り記号の手前まで取るため）。語のもの（user・public など）は、名前の全体が、その語のときだけ。
 // 「User Foo」「Default Account」のような、空白を含む名前は、プレースホルダではない。
-const PLACEHOLDER_SYMBOLIC = /^(?:<|%|\$|\{)/;
+const PLACEHOLDER_SYMBOLIC = /^(?:%[A-Za-z_]\w*%|\$[A-Za-z_]\w*|\$?\{[A-Za-z_]\w*\})(?=\s|$)/;
 const PLACEHOLDER_WORD = /^(?:user|username|your[-_ ]?name|you|name|me|public|default|all users|shared)$/i;
 // メールアドレスのうち、個人を特定しないもの。
 const HARMLESS_EMAIL = /^(?:[^@]+@(?:example\.(?:com|org|net)|users\.noreply\.github\.com)|noreply@(?:anthropic|github)\.com)$/i;
@@ -29,14 +29,14 @@ const PATH_SEGMENT = String.raw`[^\\/"'\x60<>:*?|\r\n]+`;
 const USER_PATH = new RegExp(
   String.raw`(?<![\w.-])(?:[A-Za-z]:[\\/]+|(?<![\\/]{2})[\\/]+)` +
     String.raw`(?:(?:mnt|cygdrive)[\\/]+[A-Za-z][\\/]+|(?:Volumes|wsl\$|wsl\.localhost)[\\/]+${PATH_SEGMENT}[\\/]+|[A-Za-z][\\/]+)?` +
-    String.raw`(?:Users|home)[\\/]+([^\\/"'\x60<>:*?|)\]}\r\n]+)`,
+    String.raw`(?:Users|home)[\\/]+([^\\/"'\x60<>:*?|)\]\r\n]+)`,
   "gi",
 );
 // 「@」以降を省略できる形にして、「@」のない連続も、1 回の一致として読み進める（省略した一致は、findIssues が捨てる）。
 // 省略できないと、英数字の長い連続（base64・圧縮済みのコードなど）で、どの位置からも末尾まで試して、二乗の時間になる（#107）。
 const EMAIL = /[A-Za-z0-9._%+-]+(@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})?/g;
 const JP_PHONE = /(?<![\d-])0\d{1,4}-\d{1,4}-\d{3,4}(?![\d-])/g;
-const GOOGLE_API_KEY = /AIza[0-9A-Za-z_-]{35}/g;
+const GOOGLE_API_KEY = /AIza[0-9A-Za-z_-]{35}|(?<![A-Za-z0-9])AQ\.[A-Za-z0-9_-]{20,}/g;
 // GitHub のトークン（ghp_・gho_・ghu_・ghs_・ghr_・github_pat_）・Slack・OpenAI 系（sk-proj-…・sk-ant-… のように、
 // ハイフン・アンダースコアを含む形も）・AWS のアクセスキー ID。
 const TOKENS = /\b(?:ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{10,}|\bsk-[A-Za-z0-9_-]{20,}|\bAKIA[0-9A-Z]{16}\b/g;
@@ -93,9 +93,15 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * @param {string[]} terms
  */
 export function redact(text, terms = []) {
+  // 場所に空白違いの個人の語がある場合も、元の文字列を出さない。
+  const compact = text.replace(/\s+/g, "").toLowerCase();
+  for (const term of terms) {
+    const key = term.replace(/\s+/g, "").toLowerCase();
+    if (key && compact.includes(key) && !text.toLowerCase().includes(term.toLowerCase())) return "***";
+  }
   const matches = [...new Set(findIssues(text, terms).map((issue) => issue.match))].sort((a, b) => b.length - a.length);
   let out = text;
-  for (const match of matches) out = out.replace(new RegExp(escapeRegExp(match), "gi"), mask(match));
+  for (const match of matches) out = out.replace(new RegExp(escapeRegExp(match), "gi"), () => mask(match));
   return out;
 }
 
@@ -160,12 +166,12 @@ export function scanText(text, where, terms = []) {
       findings.push({ where: `${where}:${i + 1}`, category: issue.category, value: mask(issue.match) });
     }
   });
-  if (normalized.includes("\n")) {
+  if (terms.length > 0) {
     const squashed = normalized.replace(/\s+/g, "").toLowerCase();
     for (const term of terms) {
       const key = term.replace(/\s+/g, "").toLowerCase();
       if (key && !foundTerms.has(term) && squashed.includes(key)) {
-        findings.push({ where: `${where}:複数行`, category: "登録した個人の語", value: mask(term) });
+        findings.push({ where: `${where}:${normalized.includes("\n") ? "複数行" : "1"}`, category: "登録した個人の語", value: mask(term) });
       }
     }
   }

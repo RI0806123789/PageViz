@@ -99,6 +99,7 @@ if (dev) {
   // 画像・フォントなどのバイナリ以外は、拡張子によらず読む（scripts/leakCheck.mjs）。
   const leaks = scanBuildOutput(join(root, "dist"), keysToKeepOut);
   if (leaks.length > 0) {
+    rmSync(join(root, "dist"), { recursive: true, force: true });
     const list = leaks.map((leak) => `${leak.file}（${leak.kinds.join("・")}）`).join(", ");
     throw new Error(`配布用ビルドに、秘密情報が含まれています: ${list}`);
   }
