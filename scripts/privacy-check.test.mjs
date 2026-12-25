@@ -39,7 +39,7 @@ describe("ユーザー名つきのパス", () => {
   });
 
   it("プレースホルダは、個人情報ではないので検出しない", () => {
-    for (const name of ["<USER>", "%USERNAME%", "$USER", "{user}", "USER", "username", "Public", "Default"]) {
+    for (const name of ["<USER>", "%USERNAME%", "$USER", "$1", "${10}", "${env:USERNAME}", "{user}", "USER", "username", "Public", "Default"]) {
       expect(cats(win(name))).toEqual([]);
     }
   });
