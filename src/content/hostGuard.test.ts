@@ -113,6 +113,20 @@ describe("guardHost", () => {
     expect(onAttributesRestored).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["同じ親", "新しいルート"])("初回読み込み前に%sへ付け直されたら終了する", async (target) => {
+    const root = document.documentElement;
+    start();
+    try {
+      if (target === "新しいルート") root.replaceWith(document.createElement("html"));
+      document.documentElement.append(host);
+      await flush();
+      expect(onLost).toHaveBeenCalledTimes(1);
+    } finally {
+      controller.abort();
+      if (root !== document.documentElement) document.documentElement.replaceWith(root);
+    }
+  });
+
   it("文書から取り外されたら、結果を失ったと知らせる", async () => {
     start();
     host.remove();

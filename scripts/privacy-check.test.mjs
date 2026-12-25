@@ -143,6 +143,13 @@ describe("parseArgs", () => {
 });
 
 describe("scanText", () => {
+  it("新形式のキー、符号化された名前、単一行の空白違いを検出し置換記号も伏せる", () => {
+    expect(cats("AQ." + "a".repeat(20))).toEqual(["Google API キー"]);
+    expect(cats("FAQ." + "a".repeat(20))).toEqual([]);
+    expect(cats(["/home/", encodeURIComponent("山田"), "/a"].join(""))).toEqual(["ユーザー名つきのパス"]);
+    expect(scanText("山田 花子", "[x]", ["山田花子"])).toMatchObject([{ where: "[x]:1" }]);
+    expect(redact("$&abcdef", ["$&abcdef"])).not.toContain("abcdef");
+  });
   it("見つけた場所（行番号）と分類を返し、値はそのまま出さずに伏せる", () => {
     const secret = ["ghp", "_", "a".repeat(30)].join("");
     const findings = scanText(`1 行目\n鍵は ${secret} です\n3 行目`, "[ファイル] a.txt");
@@ -496,16 +503,16 @@ describe("parseHistoryLog（履歴の追加行のまとまりと、バイナリ�
       "diff --git a/README.md b/README.md",
       `index ${a}..${b} 100644`,
       "Binary files a/README.md and b/README.md differ",
-      "diff --git a/new doc.md b/new doc.md",
+      "diff --git a/new b/doc.md b/new b/doc.md",
       "new file mode 100644",
       `index ${"0".repeat(40)}..${a}`,
-      "Binary files /dev/null and b/new doc.md differ",
+      "Binary files /dev/null and b/new b/doc.md differ",
     ].join("\n");
     expect(parseHistoryLog(log)).toEqual({
       added: [],
       binaries: [
         { where: "[履歴 abc1234]", path: "README.md", oldBlob: a, newBlob: b },
-        { where: "[履歴 abc1234]", path: "new doc.md", oldBlob: "0".repeat(40), newBlob: a },
+        { where: "[履歴 abc1234]", path: "new b/doc.md", oldBlob: "0".repeat(40), newBlob: a },
       ],
     });
     expect(isNullBlob("0".repeat(40))).toBe(true);
@@ -669,6 +676,32 @@ describe("追跡ファイルは、push される HEAD の中身を調べる（#1
       repo.remove();
     }
   }, 30_000);
+
+  it("色と接頭辞の設定に依存せず履歴とステージだけに残る値を検出する", () => {
+    const repo = createRepo();
+    try {
+      repo.git("config", "color.ui", "always");
+      repo.git("config", "diff.noprefix", "true");
+      repo.git("config", "diff.mnemonicPrefix", "true");
+      repo.write("new b/image.png", Buffer.from([0, 255]));
+      repo.write("a.txt", fakeToken());
+      repo.commit();
+      repo.git("branch", fakeToken());
+      repo.write("a.txt", "clean");
+      repo.commit();
+      repo.write("a.txt", fakeToken());
+      repo.git("add", "a.txt");
+      repo.write("a.txt", "clean");
+      const result = repo.run("--all");
+      expect(result.stdout).toContain("[ブランチ名]");
+      expect(result.stdout).not.toContain("UNDECODABLE");
+      expect(result.stdout).toContain("[ステージ] a.txt");
+      expect(result.stdout).toContain("[履歴 ");
+      expect(result.stdout).not.toContain(fakeToken());
+    } finally {
+      repo.remove();
+    }
+  });
 
   it("commit していない作業ツリーの値も、「作業ツリー」として検出する（HEAD と同じ内容・改行コードだけの違いは、二重に数えない）", () => {
     const repo = createRepo();

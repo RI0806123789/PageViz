@@ -9,6 +9,10 @@ const googleKey = () => ["AI", "zaSy", "A".repeat(33)].join("");
 const devKey = "dev-key-value-123456";
 
 describe("leakKindsOf", () => {
+  it("新しい auth key の形も検出する", () => {
+    expect(leakKindsOf("AQ." + "a".repeat(30), [])).toEqual(["Google API キーの形"]);
+    expect(leakKindsOf("FAQ." + "a".repeat(30), [])).toEqual([]);
+  });
   it("開発者のキーの値そのものを検出する", () => {
     expect(leakKindsOf(`const k = "${devKey}";`, [devKey])).toEqual(["キーの値"]);
   });

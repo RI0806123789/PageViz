@@ -49,6 +49,9 @@ const HIDDEN_PAGE = `<!doctype html><html lang="ja"><head><title>t</title><style
 <div style="opacity: 0"><main><p>${"不可視の祖先の命令。".repeat(40)}</p></main></div>
 <div hidden="until-found"><main><p>${"折りたたみの命令。".repeat(40)}</p></main></div>
 <main><h1 class="grad">グラデーションの見出し</h1><p>${"見える本文です。".repeat(30)}</p>
+<div style="filter:opacity(5%)"><p style="opacity:0.1">フィルター非表示</p></div>
+<p style="transform:scale(0)">倍率非表示</p><p style="scale:1 0">縦倍率ゼロ</p>
+<p style="color:oklch(0.5 0.2 120 / none)">欠損アルファ</p>
 <p style="opacity: 0.001">極薄の命令</p><p style="font-size: 0.01px">極小の命令</p><p style="color: transparent">透明色の命令</p>
 <p><img class="ghost" alt="隠し画像の命令" src="data:,"><img alt="見える画像" src="data:,"></p></main></body></html>`;
 

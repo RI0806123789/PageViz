@@ -44,7 +44,7 @@ export function Options() {
               autoComplete="off"
               disabled={busy}
               value={keyInput}
-              placeholder={apiKey ? "設定済み（新しく入力すると上書きします）" : "AIza..."}
+              placeholder={apiKey ? "設定済み（新しく入力すると上書きします）" : "Gemini API キーを入力"}
               onChange={(event) => setKeyInput(event.target.value)}
             />
             <span className="hint">

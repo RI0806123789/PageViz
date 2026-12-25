@@ -133,7 +133,9 @@ function main() {
   // git の失敗は、黙らせず、標準エラーの内容を添えて、投げる（以前は、捨てていて、原因が見えなかった）。
   const run = (encoding, gitArgs, input) => {
     try {
-      return execFileSync("git", ["-C", repo, "-c", "core.quotePath=false", ...gitArgs], {
+      const settings = ["core.quotePath=false", "color.ui=false", "color.branch=false", "diff.noprefix=false", "diff.mnemonicPrefix=false"];
+      const options = settings.flatMap((setting) => ["-c", setting]);
+      return execFileSync("git", ["-C", repo, ...options, ...gitArgs], {
         encoding,
         input,
         maxBuffer: 256 * 1024 * 1024,
@@ -187,7 +189,12 @@ function main() {
 
   // 1. 追跡ファイル（パス名と、中身。文字コードは BOM で判断する）
   const headEntries = parseTree(git("ls-tree", "-r", "-z", "HEAD"));
-  const indexFiles = git("ls-files", "-z").split("\0").filter(Boolean);
+  const indexEntries = git("ls-files", "--stage", "-z").split("\0").filter(Boolean).map((record) => {
+    const tab = record.indexOf("\t");
+    const [mode, oid] = record.slice(0, tab).split(" ");
+    return { path: record.slice(tab + 1), mode, oid };
+  });
+  const indexFiles = [...new Set(indexEntries.map((entry) => entry.path))];
   const files = [...new Set([...headEntries.map((entry) => entry.path), ...indexFiles])];
   scanNames(files, "[ファイル名]");
   const sameLineEndings = (text) => text.replace(/\r\n?/g, "\n");
@@ -208,6 +215,7 @@ function main() {
     }
   }
   // 1-b. 作業ツリーの中身（HEAD と同じもの・改行コードだけが違うものは、二重に調べない）
+  const working = new Map();
   for (const file of indexFiles) {
     if (isSkippedFile(file)) continue;
     try {
@@ -215,15 +223,32 @@ function main() {
       if (committed.get(file)?.bytes?.equals(bytes)) continue;
       const text = decodeText(bytes);
       if (sameLineEndings(text) === committed.get(file)?.text) continue;
+      working.set(file, sameLineEndings(text));
       scan(text, `[作業ツリー] ${file}`);
     } catch (error) {
       if (error.code === "ENOENT") continue; // 作業ツリーで削除しただけ（HEAD の中身は、上で調べた）
       unreadable.push(`[作業ツリー] ${file}（${error.code ?? error.message}）`);
     }
   }
+  // 1-c. add 後に作業ツリーだけ直した場合も、次の commit に入る内容を調べる。
+  const headIds = new Map(targets.map((entry) => [entry.path, entry.oid]));
+  const staged = indexEntries.filter(({ path, mode, oid }) =>
+    mode !== "160000" && !isSkippedFile(path) && oid !== headIds.get(path));
+  const requests = staged.map(({ oid }) => oid + "\n").join("");
+  const stagedBlobs = parseCatFileBatch(run("buffer", ["cat-file", "--batch"], Buffer.from(requests)));
+  for (const { path: file, oid } of staged) {
+    try {
+      const bytes = stagedBlobs.get(oid);
+      if (!bytes) throw new Error("ステージの中身を取得できません");
+      const text = sameLineEndings(decodeText(bytes));
+      if (text !== committed.get(file)?.text && text !== working.get(file)) scan(text, `[ステージ] ${file}`);
+    } catch (error) {
+      unreadable.push(`[ステージ] ${file}（${error.code ?? error.message}）`);
+    }
+  }
   // 2. 履歴の、追加された行（マージ commit の、親ごとの差分を含む。ロックファイルは除く）と、現れたファイル名
   const history = parseHistoryLog(
-    git("log", "-p", "-m", "--no-color", "--full-index", "--format=@@COMMIT %h", ...range, "--", ".", ...LOCKFILE_NAMES.map((name) => `:(exclude,glob)**/${name}`)),
+    git("log", "-p", "-m", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--full-index", "--format=@@COMMIT %h", ...range, "--", ".", ...LOCKFILE_NAMES.map((name) => `:(exclude,glob)**/${name}`)),
   );
   for (const { where, text } of history.added) scan(text, where);
   // git がバイナリとみなした変更（UTF-16 のファイルなど）は、変更後の blob を読み、変更前の blob にない行を調べる。

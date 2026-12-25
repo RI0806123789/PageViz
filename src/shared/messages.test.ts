@@ -98,6 +98,25 @@ describe("parseViewerMessage（viewer が受け付けるメッセージ）", () 
     expect(parseViewerMessage(undefined)).toBeNull();
   });
 
+  it("継承した値やメッセージの種類に不要なフィールドを読まない", () => {
+    const proto = {};
+    const unexpected = () => { throw new Error("unexpected read"); };
+    for (const name of ["type", "token", "html", "url", "animate"]) {
+      Object.defineProperty(proto, name, { get: unexpected });
+    }
+    const data = Object.create(proto) as Record<string, unknown>;
+    expect(isViewerReady(data)).toBe(false);
+    expect(parseViewerInit(data)).toBeNull();
+    expect(parseViewerOpenLink(data)).toBeNull();
+    expect(parseViewerMessage(data)).toBeNull();
+    Object.defineProperty(data, "type", { value: VIEWER_PLAY, configurable: true });
+    expect(parseViewerMessage(data)).toEqual({ type: VIEWER_PLAY });
+    Object.defineProperty(data, "type", { value: VIEWER_STREAM_END });
+    Object.defineProperty(data, "html", { value: "" });
+    Object.defineProperty(data, "animate", { get: unexpected });
+    expect(parseViewerMessage(data)).toEqual({ type: VIEWER_STREAM_END, html: "" });
+  });
+
   it("viewer → 親の準備完了だけを、isViewerReady が見分ける", () => {
     expect(isViewerReady({ type: VIEWER_READY })).toBe(true);
     expect(isViewerReady({ type: VIEWER_PLAY })).toBe(false);

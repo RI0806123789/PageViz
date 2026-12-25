@@ -32,13 +32,13 @@ jobs:
       # 履歴をすべて取る（fetch-depth: 0）。既定の 1 では、privacy が PR の途中の commit
       # （追加して、後の commit で消したもの）を調べられない。認証情報は、後の手順で使わないので、残さない。
       - name: チェックアウト
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Node.js の準備
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -97,7 +97,7 @@ jobs:
       # 画面の画像は、検証用の固定の HTML だけを写す（個人情報・API キーを含まない）。
       - name: 失敗時の画面の画像と計測の結果を保存
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-screenshots
           path: ${{ runner.temp }}/pageviz-out/
