@@ -181,8 +181,7 @@ export function scanText(text, where, terms = []) {
 // 中身を調べない追跡ファイル: ロックファイル（どの階層でも）と、バイナリ（画像・フォント・文書・圧縮・wasm など）。
 // ロックファイルの名前。中身の検査（isSkippedFile）と、履歴の git log の除外（privacy-check.mjs）の、両方がこれを使う（#119）。
 export const LOCKFILE_NAMES = Object.freeze(["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap.json"]);
-const escapeName = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const LOCKFILE = new RegExp(`(?:^|[\\\\/])(?:${LOCKFILE_NAMES.map(escapeName).join("|")})$`, "i");
+const LOCKFILE = new RegExp(`(?:^|[\\\\/])(?:${LOCKFILE_NAMES.map(escapeRegExp).join("|")})$`, "i");
 const BINARY = /\.(?:png|jpe?g|gif|webp|ico|bmp|woff2?|ttf|otf|eot|pdf|wasm|zip|gz|tgz|7z|mp3|mp4|mov|webm)$/i;
 
 /** 拡張子から、バイナリ（画像・フォント・文書・圧縮・wasm など）と分かるファイルか。 */
