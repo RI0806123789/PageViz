@@ -24,7 +24,7 @@ import {
 // 生成物が差し替えても、迂回されない）。
 //  - link: リソースヒント（#4）
 //  - iframe・frame・object・embed・fencedframe・portal: 新しい文書（別の実行環境）を作る（#84）
-const BLOCKED_TAG_NAMES: readonly string[] = Object.freeze(["link", "iframe", "frame", "object", "embed", "fencedframe", "portal"]);
+export const BLOCKED_TAG_NAMES: readonly string[] = Object.freeze(["link", "iframe", "frame", "object", "embed", "fencedframe", "portal"]);
 
 // text の [from, to) が、塞ぐ要素の名前か。
 function isBlockedLocalName(text: string, from: number, to: number): boolean {

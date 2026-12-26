@@ -36,6 +36,7 @@ import {
   docBody,
   docHead,
   docRoot,
+  eventTargetOf,
   hasClass,
   isElement,
   removeClasses,
@@ -181,7 +182,7 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
       ) {
         return;
       }
-      const target = event.target;
+      const target = eventTargetOf(event);
       if (isElement(target) && hasClass(target, "pv-on")) release(target);
     });
   }

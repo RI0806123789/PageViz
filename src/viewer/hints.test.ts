@@ -5,6 +5,7 @@
 // lint の例外: unbound-method。生成物の手口を再現するため、組み込みのメソッドを、退避して差し替え、元に戻す（それが目的）。
 /* oxlint-disable typescript/unbound-method */
 import { describe, expect, it } from "vitest";
+import { BLOCKED_TAG_NAMES } from "./linkFilter";
 import { disableWebRtc, filterWrite, guardLinkSinks, resetWrites, setDocumentWritable } from "./hints";
 
 // 取り除いた場所には、空白を 1 つ置く（< の直後が空白なら、タグにならない）。
@@ -529,11 +530,11 @@ describe("#84: フレームを作る要素と srcdoc", () => {
     const { view, calls, documentProto } = fakeView();
     guardLinkSinks(view);
     const proto = documentProto as { createElement: Fn; createElementNS: Fn };
-    for (const name of ["iframe", "IFRAME", "frame", "object", "embed", "fencedframe", "portal"]) proto.createElement(name);
+    for (const name of [...BLOCKED_TAG_NAMES, "IFRAME"]) proto.createElement(name);
     proto.createElementNS(NS_HTML, "h:iframe");
     proto.createElementNS(NS_SVG, "iframe"); // 別の名前空間は、対象にしない
     (view.DOMImplementation.prototype as unknown as { createDocument: Fn }).createDocument(NS_HTML, "iframe");
-    expect(calls.createElement).toEqual(Array.from({ length: 7 }, () => ["span"]));
+    expect(calls.createElement).toEqual(Array.from({ length: BLOCKED_TAG_NAMES.length + 1 }, () => ["span"]));
     expect(calls.createElementNS).toEqual([[NS_HTML, "span"], [NS_SVG, "iframe"]]);
     expect(calls.createDocument).toEqual([[NS_HTML, "span"]]);
   });

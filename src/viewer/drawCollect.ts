@@ -46,7 +46,7 @@ const MEDIA_TAGS = new Set(["img", "canvas", "video", "picture", "iframe"]);
 const SVG_NON_RENDER = new Set(["defs", "marker", "clippath", "mask", "pattern", "symbol", "lineargradient", "radialgradient", "filter"]);
 const SVG_SHAPES = "path,line,polyline,polygon,circle,ellipse,rect,text,image,use,foreignObject";
 // <li> の中にこれらがあるときだけ中身を個別にたどり、それ以外（.viz-steps > li 等のブロック見出しつき項目）は <li> 単位にまとめる
-const LIST_NESTED_SELECTOR = "ul,ol,svg,table,img,canvas,video,picture,iframe";
+const LIST_NESTED_SELECTOR = ["ul", "ol", "svg", "table", ...MEDIA_TAGS].join(",");
 
 const ZERO_BOX: Box = { x: 0, y: 0, width: 0, height: 0 };
 
@@ -219,13 +219,9 @@ export function collect(el: Element, ctx: CollectContext): void {
 
   if (tag === "li") {
     const hasMeaningfulContent = textOf(el).trim() !== "" || hasBox(style);
-    if (queryAllOf(el, LIST_NESTED_SELECTOR).length === 0) {
-      // .viz-steps > li（<b> が display:block）や .viz-checklist > li は、番号丸・縦線・本文が先に露出しないよう <li> 単位で出す。
-      if (!already && hasMeaningfulContent) ctx.addUnit(el, [{ el, kind: "pop" }]);
-      return;
-    }
+    // 番号丸・縦線・本文は li 単位で出し、入れ子のリストや図表があるときだけ子も調べる。
     if (!already && hasMeaningfulContent) ctx.addUnit(el, [{ el, kind: "pop" }]);
-    collectChildren(el, ctx);
+    if (queryAllOf(el, LIST_NESTED_SELECTOR).length > 0) collectChildren(el, ctx);
     return;
   }
 

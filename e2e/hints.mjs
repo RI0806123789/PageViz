@@ -11,6 +11,10 @@ import http from "node:http";
 import { DESKTOP_LAUNCH, findViewerFrame, mockGemini, openSender, seedStorage, serveHtml, sleep, tabIdOf } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
+import { loadTsModule } from "../scripts/loadTs.mjs";
+
+const { BLOCKED_TAG_NAMES } = await loadTsModule("src/viewer/linkFilter.ts");
+const frameSelector = BLOCKED_TAG_NAMES.filter((name) => name !== "link").join(",");
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title></head><body><main><h1>見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
 // 外のサーバー。別のポート（＝別のオリジン）。接続の数と、要求を数える。
 const probe = { connections: 0, requests: [] };
@@ -195,7 +199,7 @@ try {
         for (const [name, make] of Object.entries(routes)) {
           try { const el = make(); result[name] = el && el.contentWindow ? "window あり" : "window なし"; } catch (e) { result[name] = e.name; }
         }
-        setTimeout(() => { document.title = "R:" + JSON.stringify({ result, frames: document.querySelectorAll("iframe,frame,object,embed,fencedframe,portal").length }); }, 800);`)
+        setTimeout(() => { document.title = "R:" + JSON.stringify({ result, frames: document.querySelectorAll("${frameSelector}").length }); }, 800);`)
         // 生成物の HTML に書いた srcdoc（文字参照の <link> は、viewer の文字列の検査では <link> に見えない）
         .replace("<h1", `<iframe srcdoc="&lt;link rel=prerender href='${PROBE}/srcdoc-html?d=secret'&gt;"></iframe><h1`));
       const page = await context.newPage();
