@@ -87,7 +87,7 @@ describe("PageViz-flow.drawio の構造", () => {
       "MAX_TOKENS", // 打ち切り
       "page_outline", // 見出し・表の機械的な集計
       "部品集", // viewer が注入する CSS
-      "abortRunningJob", // タブの移動・閉鎖でも打ち切る
+      "store.abortRunningJob", // タブの移動・閉鎖でも打ち切る
       "shell.html", // viewer を、CSP を決められる殻の子フレームにする（生成物の外部への移動を防ぐ）
       "MessageChannel", // viewer との接続（トークン + ポート）
       "messageGuard", // メッセージの送信元・形の検証

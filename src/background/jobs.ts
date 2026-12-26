@@ -48,7 +48,6 @@ const chromeDeps: JobDeps = {
 const coordinator = createJobCoordinator(chromeDeps);
 
 export const startJob = coordinator.startJob;
-export const abortRunningJob = coordinator.abortRunningJob;
 export const cancelJob = coordinator.cancelJob;
 export const getJobStateForPopup = coordinator.getState;
 export const restoreJob = coordinator.restoreJob;

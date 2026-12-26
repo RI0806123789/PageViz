@@ -8,9 +8,13 @@
 //   H. 生成物の <link>（HTML に書かれたもの）と、スクリプトが作った <link>
 import dgram from "node:dgram";
 import http from "node:http";
-import { DESKTOP_LAUNCH, findViewerFrame, mockGemini, openSender, seedStorage, serveHtml, sleep, tabIdOf } from "./helpers/shared.mjs";
+import { DESKTOP_LAUNCH, findViewerFrame, mockGemini, openSender, seedStorage, serveHtml, sleep, openArticlePage } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
+import { loadTsModule } from "../scripts/loadTs.mjs";
+
+const { BLOCKED_TAG_NAMES } = await loadTsModule("src/viewer/linkFilter.ts");
+const frameSelector = BLOCKED_TAG_NAMES.filter((name) => name !== "link").join(",");
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title></head><body><main><h1>見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
 // 外のサーバー。別のポート（＝別のオリジン）。接続の数と、要求を数える。
 const probe = { connections: 0, requests: [] };
@@ -52,7 +56,7 @@ const artifact = (head, script = "") =>
   `<!doctype html><html><head><title>t</title>${head}</head><body><main><section><h1 id="real">結果</h1></section></main>${script ? `<script>${script}</script>` : ""}</body></html>`;
 
 try {
-  await runSuite("hints", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url, origin }) => {
+  await runSuite("hints", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url }) => {
     await seedStorage(sw);
     const { send } = await openSender(context, id);
 
@@ -60,10 +64,7 @@ try {
     const trial = async (html, wait = 2500) => {
       reset();
       await mockGemini(sw, html);
-      const page = await context.newPage();
-      await page.goto(url("/"));
-      await page.bringToFront();
-      const tabId = await tabIdOf(sw, `${origin}/*`);
+      const { page, tabId } = await openArticlePage(context, sw, url("/"));
       const started = await send({ type: "START", tabId });
       await sleep(wait);
       const shown = !!findViewerFrame(page);
@@ -153,10 +154,7 @@ try {
           }
         } catch (e) { report.error = e.name; }
         document.title = "R:" + JSON.stringify(report);`));
-      const page = await context.newPage();
-      await page.goto(url("/"));
-      await page.bringToFront();
-      const tabId = await tabIdOf(sw, `${origin}/*`);
+      const { page, tabId } = await openArticlePage(context, sw, url("/"));
       await send({ type: "START", tabId });
       await sleep(3500);
       const viewer = findViewerFrame(page);
@@ -195,13 +193,10 @@ try {
         for (const [name, make] of Object.entries(routes)) {
           try { const el = make(); result[name] = el && el.contentWindow ? "window あり" : "window なし"; } catch (e) { result[name] = e.name; }
         }
-        setTimeout(() => { document.title = "R:" + JSON.stringify({ result, frames: document.querySelectorAll("iframe,frame,object,embed,fencedframe,portal").length }); }, 800);`)
+        setTimeout(() => { document.title = "R:" + JSON.stringify({ result, frames: document.querySelectorAll("${frameSelector}").length }); }, 800);`)
         // 生成物の HTML に書いた srcdoc（文字参照の <link> は、viewer の文字列の検査では <link> に見えない）
         .replace("<h1", `<iframe srcdoc="&lt;link rel=prerender href='${PROBE}/srcdoc-html?d=secret'&gt;"></iframe><h1`));
-      const page = await context.newPage();
-      await page.goto(url("/"));
-      await page.bringToFront();
-      const tabId = await tabIdOf(sw, `${origin}/*`);
+      const { page, tabId } = await openArticlePage(context, sw, url("/"));
       await send({ type: "START", tabId });
       await sleep(4000);
       const viewer = findViewerFrame(page);
@@ -253,10 +248,7 @@ try {
         document.title = "R:" + JSON.stringify(result);`;
       reset();
       await mockGemini(sw, artifact("", ROUTES));
-      const page = await context.newPage();
-      await page.goto(url("/"));
-      await page.bringToFront();
-      const tabId = await tabIdOf(sw, `${origin}/*`);
+      const { page, tabId } = await openArticlePage(context, sw, url("/"));
       await send({ type: "START", tabId });
       await sleep(3500);
       const viewer = findViewerFrame(page);
@@ -330,10 +322,7 @@ try {
         setTimeout(() => { document.title = "R:" + JSON.stringify({ result, links: count() }); }, 800);`;
       reset();
       await mockGemini(sw, artifact("", BYPASS));
-      const page = await context.newPage();
-      await page.goto(url("/"));
-      await page.bringToFront();
-      const tabId = await tabIdOf(sw, `${origin}/*`);
+      const { page, tabId } = await openArticlePage(context, sw, url("/"));
       await send({ type: "START", tabId });
       await sleep(4000);
       const viewer = findViewerFrame(page);

@@ -73,8 +73,8 @@ export function equalsAsciiIgnoreCase(text: string, from: number, to: number, wo
 // URL のコンストラクターと、アクセサの getter は、読み込み時に、取り出したものを使う。
 
 const URLNative = URL;
-const getUrlHref = getterOf(URL.prototype, "href");
-const getUrlProtocol = getterOf(URL.prototype, "protocol");
+const getUrlHref = accessorOf<string>(URL.prototype, "href");
+const getUrlProtocol = accessorOf<string>(URL.prototype, "protocol");
 
 export interface ParsedUrl {
   href: string;
@@ -86,8 +86,8 @@ export function parseUrl(input: string, base?: string): ParsedUrl | null {
   try {
     const url = new URLNative(input, base);
     return {
-      href: toText(getUrlHref ? getUrlHref(url) : url.href),
-      protocol: toText(getUrlProtocol ? getUrlProtocol(url) : url.protocol),
+      href: toText(getUrlHref(url)),
+      protocol: toText(getUrlProtocol(url)),
     };
   } catch {
     return null;

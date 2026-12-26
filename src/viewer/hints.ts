@@ -220,12 +220,7 @@ function removeGlobals(view: Window, names: readonly string[]): void {
   }
 }
 
-/**
- * スクリプトが、<link> を作る・文字列から作る経路を、塞ぐ。
- * 作る経路（createElement など）は、<link> の代わりに、何もしない要素（span）を返す。
- * 文字列から作る経路（innerHTML など）は、文字列から <link> を取り除いて、渡す。
- */
-export function guardLinkSinks(view: Window & typeof globalThis): void {
+function guardElementCreation(view: Window & typeof globalThis): void {
   // ---- 作る経路 ----
   replaceMethod(view.Document?.prototype, "createElement", (original) =>
     function (this: unknown, ...args: unknown[]) {
@@ -272,7 +267,9 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
       }
       return reflectApply(original, this, args);
     });
+}
 
+function guardHtmlParsingSinks(view: Window & typeof globalThis): void {
   // ---- 文字列から作る経路 ----
   // 名前に HTML を含むもの（innerHTML・outerHTML・insertAdjacentHTML・setHTMLUnsafe・appendHTMLUnsafe・
   // Document.parseHTMLUnsafe など。知らないもの・stream で始まるものは、使えなくする）
@@ -319,6 +316,9 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
       }
       return reflectApply(original, this, args);
     });
+}
+
+function guardDocumentStreams(view: Window & typeof globalThis): void {
   // 文書を開き直す操作（上の 4）。open() は、引数なしでも、3 引数（window.open と同じ）でも、使えなくする。
   // viewer 自身は、読み込み時に保持した関数（natives.ts）を使う。
   for (const name of ["open", "close"]) {
@@ -344,6 +344,9 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
   });
   replaceMethod(view.Document?.prototype, "writeln", () =>
     nativeWrite ? makeWriteWrapper("writeln", nativeWrite, "\n") : disabled("document.writeln"));
+}
+
+function guardSrcdocAttributes(view: Window & typeof globalThis): void {
   // srcdoc（#84）。フレームを作る要素は、上の経路で、すべて塞いでいるので、srcdoc を持つ要素は、生成物には作れない
   // はずだが、取りこぼし（新しい API など）に備えて、srcdoc の書き込みも、使えなくする（二重の備え）。
   // 属性のノード（createAttribute・setAttributeNode・Attr の value）の経路は、塞いでいない（要素を作れないことに頼る）。
@@ -375,6 +378,18 @@ export function guardLinkSinks(view: Window & typeof globalThis): void {
       }
       return reflectApply(original, this, args);
     });
+}
+
+/**
+ * スクリプトが、<link> を作る・文字列から作る経路を、塞ぐ。
+ * 作る経路（createElement など）は、<link> の代わりに、何もしない要素（span）を返す。
+ * 文字列から作る経路（innerHTML など）は、文字列から <link> を取り除いて、渡す。
+ */
+export function guardLinkSinks(view: Window & typeof globalThis): void {
+  guardElementCreation(view);
+  guardHtmlParsingSinks(view);
+  guardDocumentStreams(view);
+  guardSrcdocAttributes(view);
   // XSLT（変換の結果として、任意の要素を作れる）。この Chromium には、ない（あれば、使えなくする）
   removeGlobals(view, ["XSLTProcessor"]);
 }

@@ -33,3 +33,21 @@ export const scrollThroughDrawing = (viewer) => viewer.evaluate(async () => {
   }
   window.scrollTo(0, start);
 });
+
+export const isArmed = (viewer) => viewer.evaluate(() => document.documentElement.classList.contains("pv-armed"));
+
+export const waitDrawSettled = (viewer, timeout = 15_000) =>
+  viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout });
+
+// 描画アニメーションが始まった瞬間に、すべて止める（animationstart は、始まった直後の更新で届く）。
+// これがないと、塗り替えを再開して（VIEWER_PLAY が届いて）から、別プロセスの viewer を調べるまでの間に、
+// 700ms の pv-draw（遅延 0）だけが先に終わり、全スイート実行時の負荷で、A が間欠的に失敗した（#50 の真因）。
+export const holdDrawOnStart = (viewer) =>
+  viewer.evaluate(() => {
+    document.addEventListener(
+      "animationstart",
+      () => document.getAnimations().forEach((a) => a.pause()),
+      true,
+    );
+  });
+export const finishDraw = (viewer) => viewer.evaluate(() => document.getAnimations().forEach((a) => a.finish()));

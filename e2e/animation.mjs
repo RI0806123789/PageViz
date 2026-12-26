@@ -3,7 +3,7 @@
 // 実時間に頼らず、CDP の Animation ドメインで時刻を固定してから、画面のピクセルの色を調べる。
 //   元のページ = 橙（#ffe4b5）、AI の結果 = 濃い青（#0b3d91）
 import path from "node:path";
-import { CONCEAL_MS, DESKTOP_LAUNCH, REVEAL_MS, hasOverlay, mockGemini, openSender, overlayGone, seedStorage, serveHtml, tabIdOf, tallArticle } from "./helpers/shared.mjs";
+import { CONCEAL_MS, DESKTOP_LAUNCH, REVEAL_MS, hasOverlay, mockGemini, openSender, overlayGone, seedStorage, serveHtml, openArticlePage, tallArticle } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
@@ -13,7 +13,7 @@ const ARTIFACT = [11, 61, 145];
 const ARTICLE = tallArticle();
 const MOCK_HTML = `<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#0b3d91;color:#fff}</style></head><body><h1>結果</h1></body></html>`;
 
-await runSuite("anim", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url, origin, shots }) => {
+await runSuite("anim", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url, shots }) => {
   await seedStorage(sw);
   await mockGemini(sw, MOCK_HTML);
 
@@ -22,14 +22,7 @@ await runSuite("anim", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
   // 指定位置の画素の色を取り出す（スクリーンショットを別ページの canvas で読む）
   const { pixel } = await createPixelReader(context);
 
-  const openArticle = async (reducedMotion) => {
-    const page = await context.newPage();
-    await page.emulateMedia({ reducedMotion });
-    await page.goto(url("/"));
-    const tabId = await tabIdOf(sw, `${origin}/*`);
-    await page.bringToFront();
-    return { page, tabId };
-  };
+  const openArticle = (reducedMotion) => openArticlePage(context, sw, url("/"), { reducedMotion });
 
   // ---------- A. アニメーションあり ----------
   {

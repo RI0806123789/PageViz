@@ -113,12 +113,21 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
     errors.push(m.text());
   });
   await options.goto(`chrome-extension://${id}/options.html`);
-  const keyInput = options.getByLabel("Gemini API キー");
-  const modelSelect = options.getByLabel("モデル");
+  const keyInput = options.getByLabel("Gemini API キー", { exact: true });
+  const modelSelect = options.getByLabel("モデル", { exact: true });
   const optionTexts = () => modelSelect.locator("option").allInnerTexts();
   const stored = () => sw.evaluate(() => chrome.storage.local.get(["apiKey", "settings"]));
 
   ok("認証前: モデルの選択は無効で、「未確認」と分かる", (await modelSelect.isDisabled()) && (await optionTexts()).join().includes("未確認"));
+
+  // 補足説明はラベルから分け、入力欄の説明として関連付ける（#193）。
+  async function checkLabel(control, name, hintText) {
+    await options.getByText(name, { exact: true }).click();
+    ok(`${name}のラベルをクリックするとフォーカスが移る`, await control.evaluate((el) => el === document.activeElement));
+    const hint = await control.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent);
+    ok(`${name}の補足説明を参照できる`, hint?.includes(hintText));
+  }
+  await checkLabel(keyInput, "Gemini API キー", "Google AI Studio");
 
   // 無効なキー: 理由つきのエラーになり、キーは保存されない
   await keyInput.fill("bad-key");
@@ -141,6 +150,8 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
   ok("認証後: 認証できたキーが保存される", (await stored()).apiKey === "good-key");
   ok("認証後: 入力欄が空になり、キーが画面に残らない", (await keyInput.inputValue()) === "");
   ok("API キーは URL に載らない（ヘッダーで送る）", !keyLeakedInUrl);
+
+  await checkLabel(modelSelect, "モデル", "この API キーで使えるモデルです");
 
   // 選んで保存
   await modelSelect.selectOption("gemini-3.1-flash-lite");

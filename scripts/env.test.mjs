@@ -2,7 +2,31 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { envFileArgOf, readEnvFile, readGeminiKey, resolveEnvPath } from "./env.mjs";
+import { envFileArgOf, parseBuildArgs, readEnvFile, readGeminiKey, resolveEnvPath } from "./env.mjs";
+
+describe("parseBuildArgs", () => {
+  it("引数なしは配布用、--dev と --watch は開発用。監視は --watch のときだけ", () => {
+    expect(parseBuildArgs([])).toEqual({ dev: false, watch: false, envFileArg: undefined });
+    expect(parseBuildArgs(["--dev"])).toEqual({ dev: true, watch: false, envFileArg: undefined });
+    expect(parseBuildArgs(["--watch"])).toEqual({ dev: true, watch: true, envFileArg: undefined });
+    expect(parseBuildArgs(["--watch", "--env-file=a=b.env", "--dev"])).toEqual({
+      dev: true, watch: true, envFileArg: "a=b.env",
+    });
+  });
+
+  it.each([
+    [["--devv"], /指定できる引数/],
+    [["--watchh"], /指定できる引数/],
+    [["file.env"], /指定できる引数/],
+    [["--dev", "--dev"], /重複/],
+    [["--watch", "--watch"], /重複/],
+    [["--env-file=a", "--dev", "--env-file=b"], /重複/],
+    [["--env-file", "file.env"], /--env-file=<パス>/],
+    [["--env-file="], /空/],
+  ])("正しくない指定は、エラーにする: %j", (argv, message) => {
+    expect(() => parseBuildArgs(argv)).toThrow(message);
+  });
+});
 
 describe("env.mjs", () => {
   let dir;
@@ -16,6 +40,7 @@ describe("env.mjs", () => {
   it("--env-file=<パス> を引数から探す。なければ undefined", () => {
     expect(envFileArgOf(["--dev", "--env-file=/x/.env"])).toBe("/x/.env");
     expect(envFileArgOf(["--dev"])).toBeUndefined();
+    expect(() => envFileArgOf(["--env-file=a", "--env-file=a"])).toThrow(/重複/);
   });
 
   it("書き方が正しくない指定（空白区切り・値なし・空のパス）は、エラー（キーなしとして、混入検査を素通りさせない）", () => {

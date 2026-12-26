@@ -60,8 +60,6 @@ export interface JobDeps {
 
 export interface JobCoordinator {
   readonly startJob: (tabId: number) => Promise<JobState>;
-  /** 実行中の処理があれば、通信を打ち切り、次の段階に進まないようにする（状態は書かない）。 */
-  readonly abortRunningJob: (tabId: number) => void;
   readonly cancelJob: (tabId: number) => Promise<JobState>;
   /** ポップアップの GET_STATE。止まった旧サービスワーカーが残した「処理中」は、待機に戻して返す（#90）。 */
   readonly getState: (tabId: number) => Promise<JobState>;
@@ -84,7 +82,7 @@ function mayHaveOverlay(state: JobState): boolean {
 export function createJobCoordinator(deps: JobDeps): JobCoordinator {
   const store = createTabStateStore(deps.setJobState);
   const lifecycle = createTabLifecycle(store, deps);
-  const { enqueue, interruptJob, resetIfCurrent, abortRunningJob } = store;
+  const { enqueue, interruptJob, resetIfCurrent } = store;
 
   /**
    * 止まった旧サービスワーカーが残した、書きかけの表示を取り除く（RESTORE の immediate）。
@@ -454,7 +452,6 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
 
   return {
     startJob,
-    abortRunningJob,
     cancelJob,
     getState,
     restoreJob,

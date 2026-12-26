@@ -10,7 +10,6 @@ describe("restoreHostAttributes", () => {
   const expected = new Map([
     ["id", "pageviz-root"],
     ["style", "position: fixed;"],
-    ["popover", "manual"],
   ]);
 
   function makeHost(): HTMLElement {
@@ -31,20 +30,21 @@ describe("restoreHostAttributes", () => {
     expect(host.getAttribute("style")).toBe("position: fixed;");
   });
 
-  it("外された属性（popover）を、付け直す", () => {
+  it("外された属性（id）を、付け直す", () => {
     const host = makeHost();
-    host.removeAttribute("popover");
+    host.removeAttribute("id");
     expect(restoreHostAttributes(host, expected)).toBe(true);
-    expect(host.getAttribute("popover")).toBe("manual");
+    expect(host.id).toBe("pageviz-root");
   });
 
   it("足された属性（hidden・inert・class など）を、取り除く", () => {
     const host = makeHost();
     host.setAttribute("hidden", "");
     host.setAttribute("inert", "");
+    host.setAttribute("popover", "manual");
     host.className = "x";
     expect(restoreHostAttributes(host, expected)).toBe(true);
-    expect(host.getAttributeNames().sort()).toEqual(["id", "popover", "style"]);
+    expect(host.getAttributeNames().sort()).toEqual(["id", "style"]);
   });
 });
 
@@ -72,7 +72,7 @@ describe("guardHost", () => {
   beforeEach(() => {
     host = document.createElement("div");
     host.id = "pageviz-root";
-    host.setAttribute("popover", "manual");
+    host.setAttribute("style", "position: fixed;");
     frame = document.createElement("iframe");
     host.append(frame);
     document.documentElement.append(host);
@@ -94,12 +94,12 @@ describe("guardHost", () => {
     expect(onAttributesRestored).not.toHaveBeenCalled();
   });
 
-  it("属性を書き換えられたら、戻して、知らせる（popover を外されたときの載せ直しのため）", async () => {
+  it("ホストに追加された popover と hidden を取り除き、知らせる（#106）", async () => {
     start();
-    host.removeAttribute("popover");
+    host.setAttribute("popover", "manual");
     host.setAttribute("hidden", "");
     await flush();
-    expect(host.getAttribute("popover")).toBe("manual");
+    expect(host.hasAttribute("popover")).toBe(false);
     expect(host.hasAttribute("hidden")).toBe(false);
     expect(onAttributesRestored).toHaveBeenCalled();
     expect(onLost).not.toHaveBeenCalled();
@@ -155,7 +155,7 @@ describe("guardHost", () => {
   it("見張る状態でなければ（引き戻し中・別の表示に置き換わった）、何も呼ばない", async () => {
     active = false;
     start();
-    host.removeAttribute("popover");
+    host.setAttribute("popover", "manual");
     frame.dispatchEvent(new Event("load"));
     frame.dispatchEvent(new Event("load"));
     host.remove();

@@ -5,12 +5,12 @@
 // 事前に: npm run build && npx playwright install chromium
 import fs from "node:fs";
 import path from "node:path";
-import { ARTIFACT_PALETTE, clearAllStorage, consentValue, findViewerFrame, mockGemini, overlayGone, sendMessage, serveHtml, tabIdOf } from "./helpers/shared.mjs";
+import { ARTIFACT_PALETTE, clearAllStorage, consentValue, findViewerFrame, mockGemini, overlayGone, sendMessage, serveHtml, openArticlePage } from "./helpers/shared.mjs";
 import { createPixelReader, hexToRgb, near } from "./helpers/pixels.mjs";
 import { overlayElement } from "./helpers/shadow.mjs";
 import { DIST, runSuite } from "./helpers/suite.mjs";
 import { verifyKitReadability } from "./helpers/kitReadability.mjs";
-import { scrollThroughDrawing } from "./helpers/drawing.mjs";
+import { isArmed, waitDrawSettled, scrollThroughDrawing } from "./helpers/drawing.mjs";
 
 // スクリーンショットの出力先。runSuite の shots（PAGEVIZ_OUT_DIR を指定したときだけ残る。#23）。
 let OUT = "";
@@ -31,7 +31,7 @@ ${BANDS.map((name) => `.${name}{height:80px;background:var(--${name})}`).join(""
 </style></head><body>${BANDS.map((name) => `<div class="${name}"></div>`).join("")}</body></html>`;
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title><style>html,body{margin:0;background:#fff}</style></head><body><main><h1>見出し</h1><p>${"検証用の本文です。".repeat(30)}</p></main></body></html>`;
 // ライト・ダークのそれぞれで、別の Chromium を起動する（colorScheme は、起動の設定）。
-await runSuite("theme", { serve: serveHtml(ARTICLE), launch: false }, async ({ launch, check, url, origin, shots }) => {
+await runSuite("theme", { serve: serveHtml(ARTICLE), launch: false }, async ({ launch, check, url, shots }) => {
 OUT = shots;
 for (const scheme of ["light", "dark"]) {
   const { context, sw, id } = await launch({
@@ -126,11 +126,9 @@ for (const scheme of ["light", "dark"]) {
     // ---- AI が生成する図解が、ブラウザのライト/ダークに追従するか（サンドボックスの iframe の中）----
     await sw.evaluate((value) => chrome.storage.local.set({ consent: value }), consentValue());
     await mockGemini(sw, MOCK_ARTIFACT);
-    const article = await context.newPage();
-    await article.setViewportSize({ width: 1280, height: 800 });
-    await article.goto(url("/"));
-    await article.bringToFront();
-    const articleTab = await tabIdOf(sw, `${origin}/*`);
+    const { page: article, tabId: articleTab } = await openArticlePage(context, sw, url("/"), {
+      viewport: { width: 1280, height: 800 },
+    });
     // 送信専用の拡張機能ページから START を送る（画面の検査に使ったページとは分ける）
     const sender = await context.newPage();
     await sender.goto(`chrome-extension://${id}/options.html`);
@@ -141,11 +139,9 @@ for (const scheme of ["light", "dark"]) {
     await article.waitForTimeout(1600);
     const viewerFrame = findViewerFrame(article);
     if (viewerFrame) await scrollThroughDrawing(viewerFrame); // 画面の外の図表は、画面に入るまで描かない
-    await viewerFrame
-      ?.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 15_000 })
-      .catch(() => {});
+    if (viewerFrame) await waitDrawSettled(viewerFrame).catch(() => {});
     check(`[${scheme}] 図解: 描画が完了している（隠れた状態が残らない）`, !!viewerFrame
-      && (await viewerFrame.evaluate(() => !document.documentElement.classList.contains("pv-armed"))));
+      && (!(await isArmed(viewerFrame))));
 
     const shotBuf = await article.screenshot({ path: path.join(OUT, `${scheme}-図解（ページ上）.png`) });
     // 部品集の色の値は、厳しく比べる（許容の差 2。pixels.mjs の near の既定は 14）
@@ -166,15 +162,8 @@ for (const scheme of ["light", "dark"]) {
     await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
     await overlayGone(article, 5000);
     // 途中で打ち切られた応答（finishReason: MAX_TOKENS）。届いた <section> までを表示し、画面の下に通知を出す。
-    const truncatedBody = JSON.stringify({
-      candidates: [{
-        content: { parts: [{ text: `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:var(--bg);color:var(--text)}</style></head><body><main><section><h1>見出し</h1><p>本文です。</p></section></main></body></html>` }] },
-        finishReason: "MAX_TOKENS",
-      }],
-    });
-    await sw.evaluate((body) => {
-      self.fetch = async () => new Response(body);
-    }, truncatedBody);
+    const truncatedHtml = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:var(--bg);color:var(--text)}</style></head><body><main><section><h1>見出し</h1><p>本文です。</p></section></main></body></html>`;
+    await mockGemini(sw, truncatedHtml, { finishReason: "MAX_TOKENS" });
     const truncatedStart = await sendMessage(sender, { type: "START", tabId: articleTab });
     check(`[${scheme}] 通知: 打ち切られても START は done を返す`, truncatedStart.status === "done", JSON.stringify(truncatedStart));
     // 裏のタブでは、アニメーションが進まない。前面に出して、塗り替え（1.4 秒）と描画の完了を待つ。
@@ -182,9 +171,7 @@ for (const scheme of ["light", "dark"]) {
     await article.waitForTimeout(1800);
     const noticeViewer = findViewerFrame(article);
     if (noticeViewer) await scrollThroughDrawing(noticeViewer);
-    await noticeViewer
-      ?.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 15_000 })
-      .catch(() => {});
+    if (noticeViewer) await waitDrawSettled(noticeViewer).catch(() => {});
     const notice = await overlayElement(article, "notice");
     check(`[${scheme}] 通知: 打ち切りの通知が、オーバーレイに表示される`, notice.found && !notice.hidden && /ここで打ち切られました/.test(notice.text ?? ""), JSON.stringify(notice));
     const noticeShot = await article.screenshot({ path: path.join(OUT, `${scheme}-打ち切りの通知.png`) });

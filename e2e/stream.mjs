@@ -2,11 +2,11 @@
 // 途中の表示・失敗・中止・利用者による解除・打ち切り（MAX_TOKENS）・「視覚効果を減らす」を検証する。
 // 事前に: npm run build && npx playwright install chromium
 //   元のページ = 橙（#ffe4b5）、結果の単位 = 青（#0b3d91）・赤（#b00020）・緑（#1b7f3b）の 200px の帯
-import { DESKTOP_LAUNCH, findViewerFrame, hasOverlay, openSender, overlayGone, overlayShown, seedStorage, serveHtml, sleep, sseEvent as event, tabIdOf, tallArticle, waitForStage as waitForStageOf, waitForViewerFrame } from "./helpers/shared.mjs";
+import { clickOverlayClose, DESKTOP_LAUNCH, findViewerFrame, hasOverlay, openSender, overlayGone, overlayShown, seedStorage, serveHtml, sleep, sseEvent as event, openArticlePage, tallArticle, waitForStage as waitForStageOf, waitForViewerFrame } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
 import { overlayElement } from "./helpers/shadow.mjs";
 import { runSuite } from "./helpers/suite.mjs";
-import { cursorTips, scrollThroughDrawing, seekDrawStep } from "./helpers/drawing.mjs";
+import { holdDrawOnStart, isArmed, waitDrawSettled, cursorTips, scrollThroughDrawing, seekDrawStep } from "./helpers/drawing.mjs";
 
 const ORIGINAL = [255, 228, 181];
 const BLUE = [11, 61, 145];
@@ -36,7 +36,7 @@ const FIGURE = `<section id="sa" class="a"><svg width="180" height="70" viewBox=
 const TABLE = `<section id="sb" class="b"><table><tr><td>一</td></tr><tr><td>二</td></tr></table></section>`;
 const CURSOR_STREAM = [event(HEAD + FIGURE), event(TABLE), event(SEC.c), event(SCRIPT, "STOP")];
 
-await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url, origin }) => {
+await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url }) => {
   await seedStorage(sw);
 
   // Gemini の SSE 応答を、サービスワーカー内で差し替える。
@@ -79,20 +79,12 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
 
   const { pixel } = await createPixelReader(context);
 
-  const open = async (reducedMotion = "no-preference") => {
-    const page = await context.newPage();
-    await page.emulateMedia({ reducedMotion });
-    await page.goto(url("/"));
-    await page.bringToFront();
-    const tabId = await tabIdOf(sw, `${origin}/*`);
-    return { page, tabId };
-  };
+  const open = (reducedMotion = "no-preference") => openArticlePage(context, sw, url("/"), { reducedMotion });
   const waitForStage = (tabId, stage, timeoutMs) => waitForStageOf(send, tabId, stage, timeoutMs);
   const viewerOf = (page) => waitForViewerFrame(page);
   const sections = (viewer) => viewer.evaluate(() => document.querySelectorAll("section").length);
   const waitSections = (viewer, n, timeout = 4000) =>
     viewer.waitForFunction((count) => document.querySelectorAll("section").length === count, n, { timeout }).then(() => true, () => false);
-  const armed = (viewer) => viewer.evaluate(() => document.documentElement.classList.contains("pv-armed"));
   const cleanup = async (page, tabId) => {
     await send({ type: "RESTORE", tabId });
     await overlayGone(page);
@@ -120,7 +112,7 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
       const shape = document.querySelector("#sa svg rect");
       return shape && !shape.classList.contains("pv-sweep");
     }, null, { timeout: 6000 }).catch(() => {});
-    check("A: 最初の単位を描き終えても、生成の途中は、隠れた状態を片付けない（続きを描くため）", await armed(viewer));
+    check("A: 最初の単位を描き終えても、生成の途中は、隠れた状態を片付けない（続きを描くため）", await isArmed(viewer));
     check("A: 続きの到着を待っている間は、描き終えた図のカーソルが消える", (await viewer.locator(".pv-cursor").count()) === 0);
     check("A: 最初の画面は、最初の単位（青）", near(await pixel(page, 640, 100), BLUE), `${await pixel(page, 640, 100)}`);
 
@@ -146,8 +138,8 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     check("A: 文書が閉じられる（読み込みが完了する）", ran.ready === "complete", JSON.stringify(ran));
 
     await scrollThroughDrawing(viewer); // 画面の外の図表は、画面に入るまで描かない
-    await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 8000 }).catch(() => {});
-    check("A: すべて描き終えたら、隠れた状態が残らない", !(await armed(viewer)));
+    await waitDrawSettled(viewer, 8000).catch(() => {});
+    check("A: すべて描き終えたら、隠れた状態が残らない", !(await isArmed(viewer)));
     check("A: 追記した図表の描画後も、すべてのカーソルが取り除かれる", (await viewer.locator(".pv-cursor").count()) === 0);
     const done = [await pixel(page, 640, 100), await pixel(page, 640, 300), await pixel(page, 640, 500)];
     check("A: 完成形: 3 つの単位（青・赤・緑）が、上から順に並ぶ",
@@ -185,9 +177,7 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     check("C: 途中まで表示される", await overlayShown(page));
     const viewer = await viewerOf(page);
     // 次の単位が届くまで、最初の描画の途中で止める。
-    await viewer.evaluate(() => {
-      document.addEventListener("animationstart", () => document.getAnimations().forEach((a) => a.pause()), true);
-    });
+    await holdDrawOnStart(viewer);
     await viewer.waitForFunction(() => document.querySelector("#arrow.pv-on"), null, { timeout: 5000 }).catch(() => {});
     await seekDrawStep(viewer, "#arrow", 0.5);
     const firstTips = await cursorTips(viewer);
@@ -235,7 +225,7 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     await overlayShown(page);
     await sleep(1700); // 塗り替えが終わり、ボタンが押せる
 
-    await page.mouse.click(1210, 30); // 右上の「元の表示に戻す」（Shadow DOM は閉じているので、座標で押す）
+    await clickOverlayClose(page);
     check("D: 押すと、表示が取り除かれる", await overlayGone(page, 5000));
     const result = await Promise.race([started, sleep(4000).then(() => "timeout")]);
     check("D: 生成も打ち切られ、START は idle で終わる（取り除いた後に、表示が戻らない）",
@@ -263,8 +253,8 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     check("E: 通知は、生成物の文書の中には、出ない", await viewer.evaluate(() => !document.querySelector(".viz-notice") && !(document.body?.textContent ?? "").includes("打ち切られました")));
     check("E: 文書が閉じられる", (await viewer.evaluate(() => document.readyState)) === "complete");
     await scrollThroughDrawing(viewer); // 画面の外の図表は、画面に入るまで描かない
-    await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"), null, { timeout: 8000 }).catch(() => {});
-    check("E: 描画の後に、隠れた状態が残らない", !(await armed(viewer)));
+    await waitDrawSettled(viewer, 8000).catch(() => {});
+    check("E: 描画の後に、隠れた状態が残らない", !(await isArmed(viewer)));
     check("E: 3 つ目の位置（緑）には、何も出ない", !near(await pixel(page, 640, 760), GREEN));
     await cleanup(page, tabId);
   }
@@ -277,7 +267,7 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     check("F: 視覚効果を減らす設定でも done になる", result.status === "done", JSON.stringify(result));
     await sleep(400);
     const viewer = await viewerOf(page);
-    check("F: 隠れた状態を作らない", !!viewer && !(await armed(viewer)));
+    check("F: 隠れた状態を作らない", !!viewer && !(await isArmed(viewer)));
     check("F: 図と表が揃い、カーソルを作らない", !!viewer && (await viewer.locator("#arrow, table tr").count()) === 3 &&
       (await viewer.locator(".pv-cursor").count()) === 0);
     const done = [await pixel(page, 640, 100), await pixel(page, 640, 300), await pixel(page, 640, 500)];

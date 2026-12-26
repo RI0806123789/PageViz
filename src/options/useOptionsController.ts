@@ -67,10 +67,11 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
   const [loading, setLoading] = useState(false);
   // 保存済みの設定の読み込みが終わった（終わる前の操作は、空の状態で認証・保存してしまうので、受け付けない。#50）
   const [ready, setReady] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [operating, setOperating] = useState(false);
   const [consented, setConsented] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const busy = !ready || loading || saving;
+  const busy = !ready || loading || operating;
+  const busyRef = useRef(false);
 
   const mountedRef = useMountedRef();
   const manualSelection = useRef(false);
@@ -214,8 +215,21 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     });
   }, [deps, cancelPendingRequest, fetchModelsForKey, mountedRef]);
 
+  // 描画前の連続操作も防ぐ。保存時の認証と書き込みは、まとめて 1 回の操作とする。
+  async function runExclusive<T>(operation: () => Promise<T>, skipped: T): Promise<T> {
+    if (busy || busyRef.current) return skipped;
+    busyRef.current = true;
+    setOperating(true);
+    try {
+      return await operation();
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setOperating(false);
+    }
+  }
+
   /** 入力したキー（なければ保存済みのキー）で認証し、使えるモデルを取得する。失敗したら null。 */
-  const authenticate = async (): Promise<ModelListResult | null> => {
+  const authenticateKey = async (): Promise<ModelListResult | null> => {
     const typed = keyInput.trim();
     const key = typed || apiKey;
     if (!key) {
@@ -227,8 +241,6 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
   };
 
   const save = async (): Promise<void> => {
-    if (busy) return;
-
     // 判断に使う一覧と選択。新しいキーが入力されていれば、まず認証し（失敗したら、何も保存しない）、
     // その結果を使う。状態（models・selectedModel）は、押した時点の描画の値のままで、認証で取り直した
     // 一覧を反映していない（新規インストールなら、一覧なし・既定のモデル）。以前は、それで判断して、
@@ -236,7 +248,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     let list = models;
     let selected = selectedModel;
     if (keyInput.trim()) {
-      const result = await authenticate();
+      const result = await authenticateKey();
       if (!result) return;
       ({ list, selected } = result);
     }
@@ -248,7 +260,6 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     }
     const { model } = decision;
 
-    setSaving(true);
     try {
       await writeWithRollback(knownSavedModelRef, model, () => deps.saveSettings({ model }));
       if (!mountedRef.current) return;
@@ -259,17 +270,13 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     } catch (error) {
       if (!mountedRef.current) return;
       setNotice(failureNotice("設定の保存に失敗しました", error));
-    } finally {
-      if (mountedRef.current) setSaving(false);
     }
   };
 
   const removeKey = async () => {
-    if (busy) return;
     ++requestIdRef.current;
     cancelPendingRequest();
     setLoading(false);
-    setSaving(true);
     try {
       await writeWithRollback(knownApiKeyRef, null, deps.clearApiKey);
       if (!mountedRef.current) return;
@@ -279,14 +286,10 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     } catch (error) {
       if (!mountedRef.current) return;
       setNotice(failureNotice("API キーの削除に失敗しました", error));
-    } finally {
-      if (mountedRef.current) setSaving(false);
     }
   };
 
   const withdrawConsent = async () => {
-    if (busy) return;
-    setSaving(true);
     try {
       await deps.revokeConsent();
       if (!mountedRef.current) return;
@@ -295,8 +298,6 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     } catch (error) {
       if (!mountedRef.current) return;
       setNotice(failureNotice("同意の取り消しに失敗しました", error));
-    } finally {
-      if (mountedRef.current) setSaving(false);
     }
   };
 
@@ -315,9 +316,9 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     consented,
     notice,
     busy,
-    authenticate,
-    save,
-    removeKey,
-    withdrawConsent,
+    authenticate: () => runExclusive(authenticateKey, null),
+    save: () => runExclusive(save, undefined),
+    removeKey: () => runExclusive(removeKey, undefined),
+    withdrawConsent: () => runExclusive(withdrawConsent, undefined),
   };
 }

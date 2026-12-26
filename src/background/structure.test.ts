@@ -138,8 +138,8 @@ describe("formatOutline", () => {
     expect(out).toContain("箇条書き: 1 個");
   });
 
-  it("見出しがなければ、内容のまとまりごとに作るよう添える", () => {
-    expect(formatOutline(analyzeStructure("段落だけ"))).toContain("見出し: なし");
+  it("見出しがなければ、指示を添えずに集計だけを返す", () => {
+    expect(formatOutline(analyzeStructure("段落だけ"))).toBe("見出し: なし\n表: 0 個\n箇条書き: 0 個");
   });
 
   it("見出しを省略したときは、その旨と総数を示す", () => {
