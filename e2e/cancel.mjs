@@ -1,14 +1,14 @@
 // E2E: 生成中の「中止」。Gemini への通信の打ち切り、元のページが無変更であること、
 // そして、中止の後に止まっていた処理が、状態や表示を壊さない（競合しない）ことを検証する。
 // 事前に: npm run build && npx playwright install chromium
-import { DESKTOP_LAUNCH, hasOverlay, openSender, overlayGone, seedStorage, serveHtml, sleep, tabIdOf, waitForStage as waitForStageOf } from "./helpers/shared.mjs";
+import { DESKTOP_LAUNCH, hasOverlay, openSender, overlayGone, seedStorage, serveHtml, sleep, openArticlePage, waitForStage as waitForStageOf } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title><style>html,body{margin:0;background:#ffe4b5}</style></head><body>
 <main><h1 id="h">見出し</h1><p>${"これは検証用の本文です。".repeat(30)}</p></main></body></html>`;
 const MOCK_HTML = `<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#0b3d91}</style></head><body><h1>結果</h1></body></html>`;
 
-await runSuite("cancel", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url, origin }) => {
+await runSuite("cancel", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url }) => {
   await seedStorage(sw);
 
   // Gemini API の呼び出しを、サービスワーカー内で差し替える。
@@ -39,13 +39,7 @@ await runSuite("cancel", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
 
   const { send } = await openSender(context, id);
 
-  const open = async () => {
-    const page = await context.newPage();
-    await page.goto(url("/"));
-    await page.bringToFront();
-    const tabId = await tabIdOf(sw, `${origin}/*`);
-    return { page, tabId };
-  };
+  const open = () => openArticlePage(context, sw, url("/"));
   const waitForStage = (tabId, stage, timeoutMs) => waitForStageOf(send, tabId, stage, timeoutMs);
   const waitUntil = async (fn, timeoutMs) => {
     const end = Date.now() + timeoutMs;

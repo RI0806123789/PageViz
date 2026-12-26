@@ -2,7 +2,7 @@
 // ホストページが、オーバーレイのホストを改変する・コンテンツスクリプトの組み込みを覆い隠す・storage を読む（#46）。
 import { GREEN, showPopoverCover } from "./securityShared.mjs";
 import { overlayLayerState } from "./shadow.mjs";
-import { hasOverlay, overlayGone, sleep, tabIdOf } from "./shared.mjs";
+import { clickOverlayClose, hasOverlay, overlayGone, sleep, tabIdOf } from "./shared.mjs";
 import { near } from "./pixels.mjs";
 
 /**
@@ -87,7 +87,7 @@ export async function runHostChecks(env) {
       const { page, tabId } = await shownAt();
       await page.evaluate(() => { document.getElementById("pageviz-root").inert = true; });
       await sleep(200);
-      await page.mouse.click(1280 - 14 - 40, 14 + 12); // 右上の「元の表示に戻す」
+      await clickOverlayClose(page);
       const gone = await overlayGone(page);
       const state = await waitIdle(tabId);
       check("G: inert にされた後も、閉じるボタンで解除でき、状態が「待機」になる", gone && state.status === "idle", JSON.stringify({ gone, state }));
@@ -130,7 +130,7 @@ export async function runHostChecks(env) {
       check("G: ホストは、本物の <html> の直下に付く（inert の中の <form name=documentElement> ではない）", placement.exists && placement.parentIsHtml && placement.inert === false, JSON.stringify(placement));
       const shown = await settleOn(page, GREEN);
       check("G: 結果が表示される", near(shown, GREEN), JSON.stringify(shown));
-      await page.mouse.click(1280 - 14 - 40, 14 + 12);
+      await clickOverlayClose(page);
       const gone = await overlayGone(page);
       const state = await waitIdle(tabId);
       check("G: 閉じるボタンで解除でき、状態が「待機」になる", gone && state.status === "idle", JSON.stringify({ gone, state }));
