@@ -7,6 +7,7 @@ import {
   SCREEN_HEIGHT,
   SCREEN_WIDTH,
 } from "../shared/constants";
+import { contrast, hexToRgb, luminance, type Rgb } from "../shared/contrastForTest";
 import { ICON_NAMES } from "../shared/icons";
 // プロンプトの例が、部品集にあるクラスだけを使うことを確かめる整合テスト（テストだけが両方を読む）。
 import { KIT_CSS } from "../viewer/kit";
@@ -19,10 +20,6 @@ function sectionOf(heading: string, next: string): string {
   if (start < 0 || end < 0) throw new Error(`指示の節が見つからない: # ${heading} → # ${next}`);
   return SYSTEM_INSTRUCTION.slice(start, end);
 }
-
-type Rgb = [number, number, number];
-
-const hexToRgb = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
 
 // HSL の色相（0〜360 度）と彩度（0〜1）
 function hueAndSaturation(hex: string): { hue: number; saturation: number } {
@@ -48,19 +45,6 @@ const HUE_RANGES: Record<(typeof ARTIFACT_COLOR_ROLES)[number], [number, number]
   caution: [[20, 50]], // 琥珀
   positive: [[160, 185]], // 青緑
 };
-
-// WCAG の相対輝度とコントラスト比
-function luminance([r, g, b]: Rgb): number {
-  const [R, G, B] = [r, g, b].map((v) => {
-    const s = v / 255;
-    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  }) as Rgb;
-  return 0.2126 * R + 0.7152 * G + 0.0722 * B;
-}
-function contrast(a: string, b: string): number {
-  const [hi, lo] = [luminance(hexToRgb(a)), luminance(hexToRgb(b))].sort((x, y) => y - x) as [number, number];
-  return (hi + 0.05) / (lo + 0.05);
-}
 
 const MODES = ["light", "dark"] as const;
 
@@ -141,8 +125,8 @@ describe("システム指示", () => {
     expect(SYSTEM_INSTRUCTION).toMatch(/JavaScript でモードを判定・切り替えしない/);
   });
 
-  it("グレースケールが基本で、限定パレットの 4 色以外の色を禁じている", () => {
-    expect(SYSTEM_INSTRUCTION).toContain("グレースケール");
+  it("地は、地の色の変数だけで作らせ（色味は表示する側が決める）、限定パレットの 4 色以外の色を禁じている", () => {
+    expect(sectionOf("配色", "安全")).toContain("地の色の変数");
     expect(SYSTEM_INSTRUCTION).toMatch(/限定パレットの 4 色以外の色.*一切使わない/);
   });
 
@@ -174,6 +158,12 @@ describe("システム指示", () => {
 
   it("色で塗った図形の上の文字は var(--bg)（viz-on-color）にするよう指示している", () => {
     expect(SYSTEM_INSTRUCTION).toContain("色で塗った図形の上の文字は var(--bg)（viz-on-color）にする");
+  });
+
+  it("凡例は、色の名前ではなく、図と同じクラスの見本と文字で書かせる（表示する場所で色が変わるため。#202）", () => {
+    const section = sectionOf("配色", "安全");
+    expect(section).toMatch(/凡例は、色の名前（青・赤など）で書かない/);
+    expect(section).toMatch(/図の中と同じクラスを付けた小さな図形/);
   });
 
   it("色だけで意味を伝えないよう指示している", () => {
@@ -224,9 +214,14 @@ describe("1 画面に収める（#80）", () => {
   });
 
   it("2 つ目以降の section の数と、1 つにつき図表 1 つを示している", () => {
-    expect(SCREEN_SECTIONS).toEqual({ min: 3, max: 6 });
+    expect(SCREEN_SECTIONS).toEqual({ min: 3, max: 4 });
     expect(screen).toContain(`${SCREEN_SECTIONS.min}〜${SCREEN_SECTIONS.max} 個`);
     expect(screen).toContain("図か表を 1 つだけ置く");
+  });
+
+  it("2 つ目の section が主図として大きく表示されることを伝え、最も重要な図表を置かせる（#202）", () => {
+    expect(screen).toMatch(/2 つ目の <section> は「主図」/);
+    expect(screen).toContain("最も重要な図か表");
   });
 
   it("表の大きさの上限と、収まらないときに減らす順番を示している", () => {

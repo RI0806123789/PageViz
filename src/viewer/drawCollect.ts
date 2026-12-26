@@ -230,7 +230,8 @@ export function collect(el: Element, ctx: CollectContext): void {
     if (!already && (textOf(el).trim() !== "" || hasBox(style))) ctx.addUnit(el, [{ el, kind: "pop" }]);
     return;
   }
-  // 背景・罫線のある入れ物（カードなど）は、先に現れ、その中身が続く。
-  if (!already && hasBox(style)) ctx.addUnit(el, [{ el, kind: "pop" }]);
+  // 背景・罫線のある入れ物（カードなど）は、先に現れ、その中身が続く。数値タイルは、1 画面の図解では枠も背景も
+  // 持たない（#202）が、同じ扱いにする（数値の下の説明だけが、描画の前から見えないように）。
+  if (!already && (hasBox(style) || hasClass(el, "viz-tile"))) ctx.addUnit(el, [{ el, kind: "pop" }]);
   collectChildren(el, ctx);
 }

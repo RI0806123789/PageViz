@@ -76,6 +76,85 @@ export const ARTIFACT_PALETTE = {
 // 限定パレットの色（グレースケール以外）の名前。順は、プロンプトでの説明の順。
 export const ARTIFACT_COLOR_ROLES = ["primary", "accent", "caution", "positive"] as const;
 
+// 1 画面の図解（<main class="viz-screen">）の「ひと続きの舞台」の配色（#202）。上の行（題名と主図）は、画面の端まで
+// 続く青い色面に載せ、下の行のカードと地は、色面の色を薄く混ぜた色にする。ARTIFACT_PALETTE と同じ名前の変数を差し替える。
+// - page: 地（bg）・カード（surface）など、色面の外の値。viz-stage は色面の色。
+// - stage: 色面の上（1 つ目と 2 つ目の <section>）の値。文字は白、役割の色は明るくする。bg は、塗った図形の上の文字の色。
+// - viz-node は灰色（tone なし）の箱の地、viz-tint-* は tone を重ねた箱の地。
+// 混色した値は、コントラスト比を計算して検査できるように（kit.test.ts）、CSS の color-mix ではなく、計算済みの値で持つ。
+export const SCREEN_PALETTE = {
+  light: {
+    page: {
+      bg: "#e9edfb",
+      surface: "#ffffff",
+      border: "#c5cff4",
+      text: "#0b153b",
+      muted: "#364474",
+      primary: "#1b3fbc",
+      accent: "#a80f1a",
+      caution: "#8f4300",
+      positive: "#0b655e",
+      "viz-stage": "#1f48d6",
+      "viz-node": "#e2e7fa",
+      "viz-tint-primary": "#d1d9f2",
+      "viz-tint-accent": "#eecfd1",
+      "viz-tint-caution": "#e9d9cc",
+      "viz-tint-positive": "#cee0df",
+    },
+    stage: {
+      bg: "#1f48d6",
+      surface: "#1838a7",
+      border: "#6d88e4",
+      text: "#ffffff",
+      muted: "#dfe6ff",
+      primary: "#ffffff",
+      accent: "#ffd0d0",
+      caution: "#ffe08a",
+      positive: "#a5f5e6",
+      "viz-node": "#1838a7",
+      "viz-tint-primary": "#10256f",
+      "viz-tint-accent": "#10256f",
+      "viz-tint-caution": "#10256f",
+      "viz-tint-positive": "#10256f",
+    },
+  },
+  dark: {
+    page: {
+      bg: "#0c132d",
+      surface: "#142049",
+      border: "#304484",
+      text: "#eef2ff",
+      muted: "#b4bfe2",
+      primary: "#889ee3",
+      accent: "#ff9a9a",
+      caution: "#fbbf24",
+      positive: "#5fe0cd",
+      "viz-stage": "#2647b8",
+      "viz-node": "#213472",
+      "viz-tint-primary": "#2b3968",
+      "viz-tint-accent": "#433859",
+      "viz-tint-caution": "#424042",
+      "viz-tint-positive": "#234663",
+    },
+    stage: {
+      bg: "#2647b8",
+      surface: "#1e3790",
+      border: "#7287d1",
+      text: "#ffffff",
+      muted: "#dfe6ff",
+      primary: "#ffffff",
+      accent: "#ffd0d0",
+      caution: "#ffe08a",
+      positive: "#a5f5e6",
+      "viz-node": "#1e3790",
+      "viz-tint-primary": "#142560",
+      "viz-tint-accent": "#142560",
+      "viz-tint-caution": "#142560",
+      "viz-tint-positive": "#142560",
+    },
+  },
+} as const;
+
 // 図解の寸法。プロンプト（src/background/prompt.ts）・部品集（src/viewer/kit.ts）で同じ値を使うため、ここに置く。
 // - 図（SVG）の viewBox の幅。部品集の svg.viz-fig の最大幅も同じにして、大きな画面で 1:1 に表示する
 //   （図の中の文字が、本文の 16px とそろう）。

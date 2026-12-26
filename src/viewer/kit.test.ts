@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ARTIFACT_COLOR_ROLES, ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE, SCREEN_CLASS } from "../shared/constants";
+import { ARTIFACT_COLOR_ROLES, ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE, SCREEN_CLASS, SCREEN_PALETTE } from "../shared/constants";
+import { contrast } from "../shared/contrastForTest";
 import { ICONS, ICON_NAMES, iconSvg } from "../shared/icons";
 import { DOCUMENT_PREAMBLE, KIT_CSS, KIT_STYLE_ID, prepareDocument } from "./kit";
 
@@ -14,9 +15,8 @@ describe("部品集の CSS: 色", () => {
   });
 
   it("色の値は、パレットの値だけ（ほかの色を書かない。色は変数で使う）", () => {
-    const palette = new Set(
-      [...Object.values(ARTIFACT_PALETTE.light), ...Object.values(ARTIFACT_PALETTE.dark)].map((v) => v.toLowerCase()),
-    );
+    const tables = [ARTIFACT_PALETTE, ...(["page", "stage"] as const).map((k) => ({ light: SCREEN_PALETTE.light[k], dark: SCREEN_PALETTE.dark[k] }))];
+    const palette = new Set(tables.flatMap((t) => [...Object.values(t.light), ...Object.values(t.dark)]).map((v) => v.toLowerCase()));
     const literals = cssWithoutData.match(/#[0-9a-f]{3,8}\b/gi) ?? [];
     for (const value of literals) expect([value, palette.has(value.toLowerCase())]).toEqual([value, true]);
     expect(cssWithoutData).not.toMatch(/\b(?:rgba?|hsla?|oklch|lab|lch|color-mix)\(/i);
@@ -219,21 +219,71 @@ describe("部品集の CSS: 1 画面の図解（#80）", () => {
     expect(KIT_CSS).toMatch(new RegExp(`${main}\\{[^}]*display:grid`));
   });
 
-  it("1 つ目の section（見出しと結論）は、全幅の帯にする", () => {
-    expect(KIT_CSS).toContain(`${main}>section:first-of-type{grid-column:1/-1}`);
+  it("12 列の格子で、行の比率は 1.3 : 1。section が 4 個届くまで行も列も変わらない（逐次の表示で主図が動かない。#202）", () => {
+    expect(KIT_CSS).toContain("grid-template-columns:repeat(12,minmax(0,1fr));grid-template-rows:1.3fr 1fr;");
   });
 
-  it("section の数に応じて、列の数を変える（2 → 1 列、3・5 → 2 列、ほか 3 列）", () => {
-    expect(KIT_CSS).toContain(`${main}:has(>section:nth-of-type(2):last-of-type){grid-template-columns:minmax(0,1fr)}`);
-    expect(KIT_CSS).toContain(`${main}:has(>section:nth-of-type(3):last-of-type),${main}:has(>section:nth-of-type(5):last-of-type){grid-template-columns:repeat(2,minmax(0,1fr))}`);
-    expect(KIT_CSS).toMatch(new RegExp(`${main}\\{[^}]*grid-template-columns:repeat\\(3,minmax\\(0,1fr\\)\\)`));
+  it("1 つ目の section（見出しと結論）は左の 4 列、2 つ目（主図）は右の 8 列", () => {
+    expect(KIT_CSS).toContain(`${main}>section:first-of-type{grid-area:1/1/2/5;`);
+    expect(KIT_CSS).toContain(`${main}>section:nth-of-type(2){grid-area:1/5/2/13;`);
+  });
+
+  it("色面は、上の行の背後に全幅で敷き、下へ 72px 伸ばす", () => {
+    expect(KIT_CSS).toContain(`${main}::before{content:"";grid-area:1/1/2/-1;background:var(--viz-stage);margin:-14px -14px -72px}`);
   });
 
   it("図（SVG）は、段組みの枠の高さに合わせて縮む（従来の最大幅 720 を外す）", () => {
-    expect(KIT_CSS).toContain(`${main} svg.viz-fig{flex:1 1 0;min-height:120px;width:100%;height:auto;max-width:none;`);
+    expect(KIT_CSS).toMatch(new RegExp(`${main} svg\\.viz-fig\\{flex:1 1 0;min-height:120px;[^}]*max-width:none`));
   });
 
   it("従来の図解（クラスなしの main）の段組みは、変えない", () => {
     expect(KIT_CSS).toContain(`main{max-width:${ARTIFACT_MAX_WIDTH}px`);
+  });
+});
+
+describe("部品集の CSS: 1 画面の舞台の配色（#202）", () => {
+  const MODES = ["light", "dark"] as const;
+  const FOREGROUNDS = ["text", "muted", ...ARTIFACT_COLOR_ROLES] as const;
+  const BOXES = ["viz-node", "viz-tint-primary", "viz-tint-accent", "viz-tint-caution", "viz-tint-positive"] as const;
+  const low = (pairs: [string, string, string][]) => pairs.filter(([, fg, bg]) => contrast(fg, bg) < 4.5).map(([name]) => name);
+
+  it("色面の色は、青で固定する", () => {
+    expect(SCREEN_PALETTE.light.page["viz-stage"]).toBe("#1f48d6");
+    expect(SCREEN_PALETTE.dark.page["viz-stage"]).toBe("#2647b8");
+  });
+
+  it.each(MODES)("%s: 地と色面のどちらも、限定パレットの名前をすべて差し替える", (mode) => {
+    for (const table of [SCREEN_PALETTE[mode].page, SCREEN_PALETTE[mode].stage]) {
+      expect(Object.keys(table)).toEqual(expect.arrayContaining(Object.keys(ARTIFACT_PALETTE[mode])));
+    }
+  });
+
+  it.each(MODES)("%s: 地・カード・箱の上の文字が、コントラスト比 4.5 以上", (mode) => {
+    const p = SCREEN_PALETTE[mode].page;
+    expect(low([
+      ...(["bg", "surface"] as const).flatMap((ground) => FOREGROUNDS.map((fg): [string, string, string] => [`${fg}/${ground}`, p[fg], p[ground]])),
+      ...BOXES.flatMap((box) => (["text", "muted"] as const).map((fg): [string, string, string] => [`${fg}/${box}`, p[fg], p[box]])),
+    ])).toEqual([]);
+  });
+
+  it.each(MODES)("%s: 色面・主図の箱の上の文字と、塗った図形の上の文字が、4.5 以上", (mode) => {
+    const { page, stage } = SCREEN_PALETTE[mode];
+    const grounds = { 色面: page["viz-stage"], surface: stage.surface, ...Object.fromEntries(BOXES.map((box) => [box, stage[box]])) };
+    expect(low([
+      ...Object.entries(grounds).flatMap(([name, ground]) => FOREGROUNDS.map((fg): [string, string, string] => [`${fg}/${name}`, stage[fg], ground])),
+      // viz-fill・viz-bar の上の viz-on-color は var(--bg)
+      ...(["muted", ...ARTIFACT_COLOR_ROLES] as const).map((fill): [string, string, string] => [`bg/${fill}`, stage.bg, stage[fill]]),
+    ])).toEqual([]);
+  });
+
+  it("舞台の配色は、1 画面の図解があるときだけ当てる（従来の縦 1 列の図解は変えない）", () => {
+    expect(KIT_CSS).toContain(`:root:has(>body>main.${SCREEN_CLASS}){--bg:${SCREEN_PALETTE.light.page.bg};`);
+    expect(KIT_CSS).toContain(`:root:has(>body>main.${SCREEN_CLASS}){--bg:${SCREEN_PALETTE.dark.page.bg};`);
+  });
+
+  it("色面の上の変数は、1 つ目と 2 つ目の section にだけ当てる", () => {
+    const main = `main.${SCREEN_CLASS}`;
+    expect(KIT_CSS).toContain(`${main}>section:first-of-type,${main}>section:nth-of-type(2){--bg:${SCREEN_PALETTE.light.stage.bg};`);
+    expect(KIT_CSS).toContain(`${main}>section:first-of-type,${main}>section:nth-of-type(2){--bg:${SCREEN_PALETTE.dark.stage.bg};`);
   });
 });
