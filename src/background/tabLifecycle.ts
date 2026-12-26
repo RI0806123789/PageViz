@@ -27,9 +27,9 @@ export function createTabLifecycle(store: TabStateStore, deps: TabLifecycleDeps)
 
   /** タブが閉じられたとき。実行中の処理を打ち切り、storage.session に孤立データが残らないようにする。 */
   async function handleTabRemoved(tabId: number): Promise<void> {
-    store.rememberRemovedTab(tabId);
-    tabUrls.delete(tabId);
     store.abortRunningJob(tabId);
+    store.rememberRemovedTab(tabId); // 打ち切りで付いた印も消す。
+    tabUrls.delete(tabId);
     await store.enqueue(tabId, async () => {
       await deps.setJobState(tabId, idleState());
       await deps.removePageUrl(tabId);

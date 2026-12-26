@@ -1,5 +1,5 @@
 // 抽出した本文（extract.ts が作る簡易 Markdown 風のテキスト）の構成を、機械的に集計する。
-// 見出し・表・箇条書きの数を Gemini に渡し、「見出しごとに図や表を作る」ための手がかりにする。
+// 見出しの一覧と表・箇条書きの数を Gemini に渡し、要点を選ぶ手がかりにする。
 // 集計はこちらで行うので、モデルの解釈に頼らない。
 
 import { sliceSafe } from "../shared/text";
@@ -103,7 +103,7 @@ export function formatOutline(structure: PageStructure): string {
   const lines: string[] = [];
 
   if (headingTotal === 0) {
-    lines.push("見出し: なし（内容のまとまりごとに、図や表を作る）");
+    lines.push("見出し: なし");
   } else {
     const more = headingTotal > headings.length ? `（先頭の ${headings.length} 個を表示）` : "";
     lines.push(`見出し: 全 ${headingTotal} 個${more}`);
