@@ -49,6 +49,15 @@ describe("文章・入れ物・表・メディア", () => {
     expect(units.map((u) => u.root.localName)).toEqual(["section", "h2", "p"]);
   });
 
+  it("数値タイル（viz-tile）は、枠や背景がなくても先に現れる（ラベルだけが描画前から見えない。#202）", () => {
+    document.body.innerHTML = '<div class="viz-tile"><b style="display:block">8.2</b>平均待ち時間</div>';
+    const { context, units } = createContext();
+
+    collectChildren(document.body, context);
+
+    expect(units.map((u) => u.root.localName)).toEqual(["div", "b"]);
+  });
+
   it("表は、外枠・caption・行の順に描く", () => {
     document.body.innerHTML = "<table><caption>題</caption><tr><td>a</td></tr><tr><td>b</td></tr></table>";
     const { context, units } = createContext();

@@ -1,0 +1,114 @@
+// #202: 1 画面の図解の「ひと続きの舞台」の段組みを、見本を組み替えた多数の組み合わせで確かめる（draw.mjs の K から使う）。
+// CSS だけの段組みの検査なので、拡張機能を通さず、部品集を付けた文書をそのまま描く。viewer の縮小（fit.ts）を通さないため、
+// 「縮めずに収まる」ことを調べられる。
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { loadTsModule } from "../../scripts/loadTs.mjs";
+import { createPixelReader, hexToRgb, near } from "./pixels.mjs";
+import { SCREEN_HEIGHT, SCREEN_PALETTE, SCREEN_WIDTH } from "./shared.mjs";
+
+const { prepareDocument } = await loadTsModule("src/viewer/kit.ts");
+const FIXTURE = fs.readFileSync(fileURLToPath(new URL("../fixtures/screen-artifact.html", import.meta.url)), "utf8");
+
+const HEAD = FIXTURE.slice(0, FIXTURE.indexOf("<section>"));
+const [TITLE, FLOW, GANTT, BAR, TABLE] = FIXTURE.match(/<section>[\s\S]*?<\/section>/g);
+// 5〜6 個の図表が届いた場合の、追加の 2 つ
+const EXTRA = [
+  `<section><h2>状態の移り変わり</h2><svg class="viz-fig" viewBox="0 0 480 160"><rect class="viz-node" x="16" y="48" width="130" height="52" rx="8"/><text class="viz-label viz-mid" x="81" y="79">実行可能</text><rect class="viz-node viz-primary" x="175" y="48" width="130" height="52" rx="8"/><text class="viz-label viz-mid" x="240" y="79">実行中</text><rect class="viz-node" x="334" y="48" width="130" height="52" rx="8"/><text class="viz-label viz-mid" x="399" y="79">終了</text><path class="viz-line" d="M146 74H171M305 74H330"/><text class="viz-caption" x="16" y="144">中断されると実行可能に戻る</text></svg></section>`,
+  `<section><h2>用語</h2><table><thead><tr><th>用語</th><th>意味</th></tr></thead><tbody><tr><td>飢餓</td><td>待たされ続ける</td></tr><tr><td>エージング</td><td>優先度を上げる</td></tr></tbody></table></section>`,
+];
+const FIGURES = { flow: FLOW, bar: BAR, table: TABLE };
+
+/** 図表を count 個、主図を main の種類にした見本を作る。 */
+export function compose(count, main, tiles) {
+  const figures = [FIGURES[main], ...[FLOW, GANTT, BAR, TABLE].filter((s) => s !== FIGURES[main]), ...EXTRA].slice(0, count);
+  const title = tiles ? TITLE : TITLE.replace(/<div class="viz-tiles">[\s\S]*?<\/div>\s*(?=<p)/, "");
+  return `${HEAD}${[title, ...figures].join("\n")}</main></body></html>`;
+}
+
+const measureInPage = () => {
+  const box = (el) => el.getBoundingClientRect();
+  const root = document.documentElement;
+  const bad = [];
+  for (const section of document.querySelectorAll("section")) {
+    const outer = box(section);
+    for (const el of section.querySelectorAll("h1,h2,p,table,svg,.viz-tile")) {
+      const inner = box(el);
+      if (inner.bottom > outer.bottom + 1 || inner.right > outer.right + 9 || outer.right > root.clientWidth + 1) {
+        bad.push(`はみ出し ${(el.textContent || el.tagName).trim().slice(0, 12)}`);
+      }
+    }
+  }
+  const blocks = [...document.querySelectorAll("section:first-of-type>*,section:not(:first-of-type)")].map((el) => [el, box(el)]);
+  blocks.forEach(([el, a], i) => blocks.slice(i + 1).forEach(([other, b]) => {
+    if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) {
+      bad.push(`重なり ${el.textContent.trim().slice(0, 8)}/${other.textContent.trim().slice(0, 8)}`);
+    }
+  }));
+  // 図（SVG の文字・表のセルと注記）の、画面上の最小の文字の大きさ
+  const fontsOf = (section) => [
+    ...[...section.querySelectorAll("svg text")].map((t) => parseFloat(getComputedStyle(t).fontSize) * t.ownerSVGElement.getScreenCTM().a),
+    ...[...section.querySelectorAll("td,th,.viz-note")].map((t) => parseFloat(getComputedStyle(t).fontSize)),
+  ];
+  const sections = [...document.querySelectorAll("section")];
+  const rect = sections[1] ? box(sections[1]) : null;
+  return {
+    bad,
+    fits: root.scrollHeight <= root.clientHeight + 1 && root.scrollWidth <= root.clientWidth,
+    size: `${root.scrollWidth}x${root.scrollHeight}`,
+    mainRect: rect && [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(","),
+    mainFont: sections[1] ? Math.min(...fontsOf(sections[1])) : 0,
+    cardFont: Math.min(Infinity, ...sections.slice(2).flatMap(fontsOf)),
+  };
+};
+
+export async function runStageChecks({ check, context }) {
+  const page = await context.newPage();
+  await page.setViewportSize({ width: SCREEN_WIDTH, height: SCREEN_HEIGHT });
+  const { pixelAt } = await createPixelReader(context);
+  const show = async (count, main, tiles) => {
+    await page.setContent(prepareDocument(compose(count, main, tiles)));
+    return page.evaluate(measureInPage);
+  };
+
+  for (const scheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const broken = [];
+    const scrolled = [];
+    const moved = [];
+    const small = [];
+    for (const main of Object.keys(FIGURES)) {
+      for (const tiles of [true, false]) {
+        const rects = [];
+        for (let count = 1; count <= 6; count += 1) {
+          const id = `図表${count}・${main}・数値${tiles ? "あり" : "なし"}`;
+          const r = await show(count, main, tiles);
+          if (r.bad.length > 0) broken.push(`${id}: ${r.bad.join("、")}`);
+          if ((count === 3 || count === 4) && !r.fits) scrolled.push(`${id}: ${r.size}`);
+          if (count <= 4) rects.push(r.mainRect);
+          if (count === 4 && !(r.mainFont >= 14 && r.cardFont >= 10)) small.push(`${id}: 主図 ${r.mainFont.toFixed(1)}px・下段 ${r.cardFont.toFixed(1)}px`);
+        }
+        if (new Set(rects).size !== 1) moved.push(`${main}・数値${tiles ? "あり" : "なし"}: ${rects.join(" / ")}`);
+      }
+    }
+    check(`K: [${scheme}] 舞台: 図表 1〜6 個の全組み合わせで、はみ出し・重なりがない`, broken.length === 0, broken.slice(0, 5).join(" | "));
+    check(`K: [${scheme}] 舞台: 図表 3〜4 個は、1280×800 にスクロールなしで収まる`, scrolled.length === 0, scrolled.slice(0, 5).join(" | "));
+    check(`K: [${scheme}] 舞台: 図表が 1 個から 4 個まで順に届いても、主図の位置と大きさが変わらない`, moved.length === 0, moved.slice(0, 3).join(" | "));
+    check(`K: [${scheme}] 舞台: 図表 4 個のとき、主図の文字は 14px 以上・下段は 10px 以上`, small.length === 0, small.slice(0, 3).join(" | "));
+
+    // 色面・カード・地の画素
+    await show(4, "flow", true);
+    const shot = await page.screenshot();
+    const expected = SCREEN_PALETTE[scheme].page;
+    for (const [name, x, y, hex] of [
+      ["色面（左上の端）", 3, 3, expected["viz-stage"]],
+      ["色面（右上の端）", SCREEN_WIDTH - 4, 3, expected["viz-stage"]],
+      ["カードの外の地（下の端）", 3, SCREEN_HEIGHT - 4, expected.bg],
+      ["カードの地", 24, SCREEN_HEIGHT - 60, expected.surface],
+    ]) {
+      const px = await pixelAt(shot, x, y);
+      check(`K: [${scheme}] 舞台: ${name}が ${hex}`, near(px, hexToRgb(hex), 2), `実測=${px}`);
+    }
+  }
+  await page.close();
+}

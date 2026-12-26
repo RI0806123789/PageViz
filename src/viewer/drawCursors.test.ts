@@ -80,6 +80,20 @@ describe("カーソルの更新", () => {
     cursors.clear();
   });
 
+  it("表の外枠は、表の場所の補足の色（--muted）で描く（色面の上でも見える。#202）", () => {
+    const table = document.createElement("table");
+    table.style.setProperty("--muted", "#dfe6ff");
+    document.body.append(table);
+    measure.rect.set(table, () => ({ left: 10, top: 20, right: 110, bottom: 60, width: 100, height: 40 }) as DOMRect);
+    const cursors = createDrawCursors(document, window, () => true);
+
+    cursors.track([{ el: table, kind: "frame" } as Step]);
+
+    const layer = document.documentElement.querySelector(":scope > div[aria-hidden]");
+    expect(layer?.shadowRoot?.querySelector(".pv-table-outline")?.getAttribute("stroke")).toBe("#dfe6ff");
+    cursors.clear();
+  });
+
   it("画面の端では、カーソルの向きを反転する。画面の大きさは、文書のルートの内側で測る（window.innerWidth を使わない。#117）", () => {
     const cell = document.createElement("tr");
     document.body.append(cell);

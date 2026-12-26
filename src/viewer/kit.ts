@@ -10,7 +10,7 @@
 // - クラス名は viz- で始める（draw.ts が付け外しする pv- と分ける）。
 // - box-sizing などの全体への指定（* セレクタ）は入れない。content-box を前提に書かれた生成物の大きさが変わるため
 //   （e2e/draw.mjs の A で、幅と余白を指定したカードの右端が縮むことを確かめた）。部品は、どちらでも崩れない作りにする。
-import { ARTIFACT_COLOR_ROLES, ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE, FIGURE_WIDTH, SCREEN_CLASS } from "../shared/constants";
+import { ARTIFACT_COLOR_ROLES, ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE, FIGURE_WIDTH, SCREEN_CLASS, SCREEN_PALETTE } from "../shared/constants";
 import { ICON_NAMES, iconDataUrl } from "../shared/icons";
 
 const declare = (values: Record<string, string>): string =>
@@ -117,35 +117,79 @@ ${eachTone((t) => `:is(text,tspan).viz-${t}{fill:var(--${t})}`)}
 g:has(> .viz-node.viz-fill,> .viz-bar)>:is(text,tspan).viz-on-color,g:has(> .viz-node.viz-fill,> .viz-bar)>text :is(tspan).viz-on-color{fill:var(--bg)}
 `;
 
-// 1 画面の図解（#80。<main class="viz-screen">）。図解の全体を、スクロールせずに、画面の縦横いっぱいに並べる。
-// - main は、画面の幅・高さいっぱい（最大幅 960px と、図の最大幅 720px の左右の余白をなくす）。CSS グリッドで、
-//   1 つ目の <section>（見出し・結論・数値タイル）を上の帯に、2 つ目以降を、数に応じて 1〜3 列に並べる
-//   （残り 1 つ → 1 列、2 つ・4 つ → 2 列、3 つ・5 つ以上 → 3 列）。
-// - 段は 1fr（中身より小さくはしない）。中身が画面より高いと、main が画面より高くなり、viewer が全体を縮めて
-//   収める（fit.ts。最終手段）。段を minmax(0,1fr) にすると、はみ出した中身が、下の段に重なって読めなくなる。
+// 1 画面の図解（#80・#202。<main class="viz-screen">）の「ひと続きの舞台」。図解の全体を、スクロールせずに、画面の
+// 縦横いっぱいに並べる。
+// - main は 12 列の CSS グリッドで、上の行と下の行の比率は 1.3 : 1。上の行の左 4 列に 1 つ目の <section>（題名・結論・
+//   数値）、右 8 列に 2 つ目の <section>（主図）を置き、その背後に、画面の端まで続く色面（main::before）を敷く。
+//   色面は下へ 72px 伸ばし、下の行のカード（3 つ目以降の <section>）が、色面の下端に重なって見える。
+// - 行と列は、<section> が 1 個でも 5 個（図表 4 個）でも変えない。逐次の表示で <section> が順に届いても、主図が
+//   動かない。下の行の列の分け方だけを、数に応じて変える。図表が 5〜6 個届いたとき（指示は 3〜4 個）は、下を 2 行にする。
+// - 色は、SCREEN_PALETTE を、:root（地とカード）と、色面の上の 2 つの <section> に、同じ名前の変数で差し替える。
+//   部品は変数だけを使うので、色面の上でも読める。クラスなしの main（従来の縦 1 列）には、何も当てない。
+// - 段は fr（中身より小さくはしない）。中身が画面より高いと、main が画面より高くなり、viewer が全体を縮めて
+//   収める（fit.ts。最終手段）。段や section の最小の高さを 0 にすると、はみ出した中身が、下の段に重なって読めなくなる。
 // - 図は、枠の残りの高さに合わせて縮む（flex。比率は viewBox のまま、preserveAspectRatio の既定で中央に収める）。
-// - 文字と余白は、従来の縦 1 列より詰める（見出し・タイルの数値・表のセルの余白）。本文・表の 16px は変えない。
-// - 逐次の表示では、<section> が届くたびに、列の数が変わり、並べ直される。
 // - main の min-height:100vh は、仮の値。viewer（fit.ts）が、横のスクロールバーを除いた画面の高さ（px）で上書きする（#93）。
 const S = `main.${SCREEN_CLASS}`;
+const TITLE = `${S}>section:first-of-type`;
+const MAIN = `${S}>section:nth-of-type(2)`;
+const CARDS = `${S}>section:nth-of-type(n+3)`;
+// <section> が count 個（図表が count - 1 個）のときだけ当てる。
+const withSections = (count: number): string => `${S}:has(>section:nth-of-type(${count}):last-of-type)`;
+const screenColors = (mode: "light" | "dark"): string =>
+  `:root:has(>body>${S}){${declare(SCREEN_PALETTE[mode].page)}}${TITLE},${MAIN}{${declare(SCREEN_PALETTE[mode].stage)}}`;
+// 図表が 5〜6 個のときの段組み
+const CROWDED = [6, 7].map((count) => {
+  const C = withSections(count);
+  return `${C}{grid-template-rows:1.25fr 1fr minmax(200px,auto);gap:12px}
+${C}>section:first-of-type,${C}>section:nth-of-type(2){padding-top:8px}
+${C}>section:nth-of-type(n+3){padding:12px 20px 8px}
+${C} h1{font-size:1.7rem;margin-bottom:6px}`;
+}).join("\n");
+
 const SCREEN = `
-${S}{box-sizing:border-box;max-width:none;width:100%;min-height:100vh;margin:0;padding:16px 20px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto;grid-auto-rows:1fr;gap:12px 16px}
-${S}:has(>section:nth-of-type(2):last-of-type){grid-template-columns:minmax(0,1fr)}
-${S}:has(>section:nth-of-type(3):last-of-type),${S}:has(>section:nth-of-type(5):last-of-type){grid-template-columns:repeat(2,minmax(0,1fr))}
+${screenColors("light")}
+@media (prefers-color-scheme: dark){${screenColors("dark")}}
+${S}{box-sizing:border-box;max-width:none;width:100%;min-height:100vh;margin:0;padding:14px;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-template-rows:1.3fr 1fr;grid-auto-rows:minmax(180px,auto);gap:16px 14px;font-family:"Segoe UI Variable Display","Segoe UI","BIZ UDPGothic","Yu Gothic UI",system-ui,sans-serif}
+${S}::before{content:"";grid-area:1/1/2/-1;background:var(--viz-stage);margin:-14px -14px -72px}
 ${S}>section{display:flex;flex-direction:column;min-width:0;margin:0}
-${S}>section:first-of-type{grid-column:1/-1}
-${S} h1{font-size:1.6rem;margin:0 0 4px}
-${S} h2{font-size:1.15rem;margin:0 0 8px}
+${TITLE}{grid-area:1/1/2/5;padding:20px 8px 10px 18px;color:var(--text)}
+${MAIN}{grid-area:1/5/2/13;padding:16px 10px 6px 26px;color:var(--text)}
+${CARDS}{grid-column:span 4;padding:14px 16px 12px;border-radius:24px;background:var(--surface)}
+${withSections(3)}>section:nth-of-type(3){grid-column:1/-1}
+${withSections(4)}>section:nth-of-type(n+3),${withSections(6)}>section:nth-of-type(n+3),${withSections(7)}>section:nth-of-type(n+3):nth-of-type(-n+4){grid-column:span 6}
+${CROWDED}
+${TITLE} a,${MAIN} a{color:var(--text)}
+${S} h1{font-size:1.95rem;line-height:1.2;letter-spacing:-.02em;margin:0 0 10px;word-break:auto-phrase;text-wrap:balance}
+${S} h2{font-size:1.1rem;margin:0 0 6px;padding:0;border:0}
+${MAIN} h2{font-size:1.35rem}
 ${S} h3{font-size:1rem;margin:8px 0 4px}
 ${S} p{margin:0 0 6px}
-${S} .viz-lead{font-size:1.1rem}
-${S} table{margin:4px 0 6px}
-${S} :is(th,td){padding:5px 8px}
-${S} .viz-tiles{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:4px 0 6px}
-${S} .viz-tile{padding:10px 14px}
-${S} .viz-tile>b{font-size:1.75rem}
-${S} svg.viz-fig{flex:1 1 0;min-height:120px;width:100%;height:auto;max-width:none;margin:4px 0}
-${S}>section:first-of-type svg.viz-fig{flex:none;max-height:40vh}
+${S} .viz-lead{font-size:1.02rem;font-weight:400;line-height:1.7;word-break:auto-phrase;text-wrap:pretty}
+${MAIN} .viz-note{font-size:.9rem}
+${S} table{flex:1;margin:4px 0 6px;background:none}
+${S} :is(th,td){padding:3px 8px;line-height:1.4}
+${S} th{font-size:.85rem}
+${MAIN} th{font-size:.9rem}
+${S} td{vertical-align:middle;border-bottom:0;border-top:1px solid var(--border)}
+${S} td:first-child{font-weight:700}
+${S} .viz-tiles{display:flex;flex-wrap:wrap;gap:10px 32px;margin:4px 0 6px}
+${TITLE}>.viz-tiles{margin:auto 0 8px}
+${S} .viz-tile{min-width:0;padding:0;border:0;border-radius:0;background:none;font-size:.85rem}
+${S} .viz-tile>b{font-size:2.3rem;letter-spacing:-.03em;line-height:1.1;white-space:nowrap}
+${TITLE} .viz-tile>b{color:var(--text)}
+${S} .viz-tile>.viz-icon{display:none}
+${S} svg.viz-fig{flex:1 1 0;min-height:120px;width:calc(100% + 16px);height:auto;max-width:none;margin:4px -8px}
+${TITLE} svg.viz-fig{flex:none;max-height:40vh}
+${CARDS} .viz-caption{font-size:15px}
+${CARDS} .viz-label,${CARDS} .viz-value{font-size:16px}
+${S} .viz-node:not(.viz-fill){fill:var(--viz-node);stroke:none;rx:14px}
+${eachTone((t) => `${S} .viz-node.viz-${t}:not(.viz-fill){fill:var(--viz-tint-${t})}`)}
+${S} .viz-node.viz-dash:not(.viz-fill){stroke:var(--border);stroke-width:1.5}
+${ARTIFACT_COLOR_ROLES.filter((t) => t !== "primary").map((t) => `${MAIN} .viz-node.viz-${t}:not(.viz-fill){stroke:var(--${t});stroke-width:2.5}`).join("\n")}
+${S} .viz-line{stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+${S} .viz-grid{stroke:var(--muted);opacity:.45}
+${S} .viz-bar{rx:6px}
 `;
 
 export const KIT_CSS = `${UNLAYERED}@layer viz-kit{${BASE}${COMPONENTS}${ICON_RULES}${FIGURE}${SCREEN}}`;

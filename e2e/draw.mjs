@@ -11,6 +11,7 @@ import { finishDraw, holdDrawOnStart, isArmed, waitDrawSettled, cursorTips, seek
 import { runComponentsChecks } from "./helpers/drawComponents.mjs";
 import { runShapesChecks } from "./helpers/drawShapes.mjs";
 import { runScreenChecks } from "./helpers/drawScreen.mjs";
+import { runStageChecks } from "./helpers/screenStage.mjs";
 const ORIGINAL = [255, 228, 181];
 const WHITE = [255, 255, 255];
 const BLUE = [11, 61, 145];
@@ -280,8 +281,9 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     await page.close();
   }
 
-  const env = { context, check, send, setResult, pixel, openArticle, viewerOf, holdWipe, WHITE, BLUE };
+  const env = { context, check, send, setResult, pixel, openArticle, viewerOf, holdWipe, shots, WHITE, BLUE };
   await runComponentsChecks(env);
   await runShapesChecks(env);
   await runScreenChecks(env);
+  await runStageChecks(env);
 });
