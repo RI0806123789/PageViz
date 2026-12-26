@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  ARTIFACT_COLOR_ROLES,
   ARTIFACT_PALETTE,
   SCREEN_CLASS,
   SCREEN_FIGURE_WIDTH,
   SCREEN_HEIGHT,
   SCREEN_WIDTH,
 } from "../shared/constants";
-import { contrast, hexToRgb, luminance, type Rgb } from "../shared/contrastForTest";
+import { contrast, hexToRgb, luminance } from "../shared/contrastForTest";
 import { ICON_NAMES } from "../shared/icons";
 // プロンプトの例が、部品集にあるクラスだけを使うことを確かめる整合テスト（テストだけが両方を読む）。
 import { KIT_CSS } from "../viewer/kit";
@@ -21,30 +20,8 @@ function sectionOf(heading: string, next: string): string {
   return SYSTEM_INSTRUCTION.slice(start, end);
 }
 
-// HSL の色相（0〜360 度）と彩度（0〜1）
-function hueAndSaturation(hex: string): { hue: number; saturation: number } {
-  const [r, g, b] = hexToRgb(hex).map((v) => v / 255) as Rgb;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const d = max - min;
-  const l = (max + min) / 2;
-  const saturation = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-  let hue = 0;
-  if (d !== 0) {
-    if (max === r) hue = 60 * (((g - b) / d) % 6);
-    else if (max === g) hue = 60 * ((b - r) / d + 2);
-    else hue = 60 * ((r - g) / d + 4);
-  }
-  return { hue: (hue + 360) % 360, saturation };
-}
-
-// 限定パレットの各色の、色相の範囲（度）。赤は 0 度をまたぐため、2 つに分ける。
-const HUE_RANGES: Record<(typeof ARTIFACT_COLOR_ROLES)[number], [number, number][]> = {
-  primary: [[205, 235]], // 青
-  accent: [[0, 10], [350, 360]], // 赤
-  caution: [[20, 50]], // 琥珀
-  positive: [[160, 185]], // 青緑
-};
+// 色み（R・G・B の最大と最小の差）。0 なら無彩色。
+const chroma = (hex: string): number => Math.max(...hexToRgb(hex)) - Math.min(...hexToRgb(hex));
 
 const MODES = ["light", "dark"] as const;
 
@@ -55,31 +32,23 @@ describe.each(MODES)("図解の配色（%s モード）", (mode) => {
     for (const value of Object.values(p)) expect(value).toMatch(/^#[0-9a-f]{6}$/i);
   });
 
-  it("限定パレットの 4 色以外は、すべて無彩色（グレースケール）", () => {
-    const roles: readonly string[] = ARTIFACT_COLOR_ROLES;
+  it("赤（accent）のほかは、色みのほとんどない灰の階調（#206）", () => {
     for (const [name, value] of Object.entries(p)) {
-      if (roles.includes(name)) continue;
-      const [r, g, b] = hexToRgb(value);
-      expect([name, r === g && g === b]).toEqual([name, true]);
+      if (name === "accent") continue;
+      expect([name, chroma(value) <= 24]).toEqual([name, true]);
     }
   });
 
-  it.each(ARTIFACT_COLOR_ROLES)("%s は、役割どおりの色相で、はっきりした色（彩度 0.5 以上）", (role) => {
-    const { hue, saturation } = hueAndSaturation(p[role]);
-    const inRange = HUE_RANGES[role].some(([lo, hi]) => hue >= lo && hue <= hi);
-    expect([role, Math.round(hue), inRange]).toEqual([role, Math.round(hue), true]);
-    expect(saturation).toBeGreaterThanOrEqual(0.5);
+  it("accent は、はっきりした赤", () => {
+    const [r, g, b] = hexToRgb(p.accent);
+    expect(r).toBeGreaterThan(200);
+    expect(Math.max(g, b)).toBeLessThan(r * 0.55);
+    expect(Math.abs(g - b)).toBeLessThan(20);
   });
 
-  // コントラスト比は対称なので、色と bg が 4.5 以上なら、「色で塗った図形の上の var(--bg) の文字」も 4.5 以上になる。
-  it.each(["bg", "surface"] as const)("文字・補足・限定パレットの色が、%s の上で読める（コントラスト比 4.5 以上）", (ground) => {
-    for (const fg of ["text", "muted", ...ARTIFACT_COLOR_ROLES] as const) {
-      expect([fg, contrast(p[fg], p[ground]) >= 4.5]).toEqual([fg, true]);
-    }
-  });
-
-  it("背景（bg）と地（surface）が、区別できる程度に違う", () => {
-    expect(p.bg).not.toBe(p.surface);
+  // コントラスト比は対称なので、「ベタで塗った丸の上の var(--bg) の文字」（手順の番号）も 4.5 以上になる。
+  it.each(["text", "muted", "accent"] as const)("%s が、地の上で読める（コントラスト比 4.5 以上）", (fg) => {
+    expect(contrast(p[fg], p.bg)).toBeGreaterThanOrEqual(4.5);
   });
 });
 
@@ -89,10 +58,8 @@ describe("ライトとダークの対応", () => {
     expect(luminance(hexToRgb(ARTIFACT_PALETTE.light.bg))).toBeGreaterThan(0.9);
   });
 
-  it.each(ARTIFACT_COLOR_ROLES)("%s は、ダークでは明るくなる（暗い背景で読めるように）", (role) => {
-    const light = luminance(hexToRgb(ARTIFACT_PALETTE.light[role]));
-    const dark = luminance(hexToRgb(ARTIFACT_PALETTE.dark[role]));
-    expect(dark).toBeGreaterThan(light);
+  it("赤は、ダークでは明るくなる（暗い背景で読めるように）", () => {
+    expect(luminance(hexToRgb(ARTIFACT_PALETTE.dark.accent))).toBeGreaterThan(luminance(hexToRgb(ARTIFACT_PALETTE.light.accent)));
   });
 
   it("両モードで、同じ名前の値がそろっている", () => {
@@ -111,12 +78,9 @@ describe("システム指示", () => {
     expect(SYSTEM_INSTRUCTION).toMatch(/色の値（#… や rgb\(\)）を書かない/);
   });
 
-  it("色は、灰色の変数と限定パレットの 4 色の変数だけで指定するよう指示している", () => {
-    const section = sectionOf("ライトモードとダークモード", "配色");
-    for (const name of Object.keys(ARTIFACT_PALETTE.light).filter((n) => !(ARTIFACT_COLOR_ROLES as readonly string[]).includes(n))) {
-      expect(section).toContain(`--${name}`);
-    }
-    expect(section).toContain("限定パレットの 4 色");
+  it("色は、部品集が宣言する変数だけで指定するよう指示している", () => {
+    const section = sectionOf("ライトモードとダークモード", "強調と色");
+    for (const name of Object.keys(ARTIFACT_PALETTE.light)) expect(section).toContain(`--${name}（`);
   });
 
   it("ライト・ダークの両対応で、JavaScript でモードを切り替えないよう指示している", () => {
@@ -125,49 +89,32 @@ describe("システム指示", () => {
     expect(SYSTEM_INSTRUCTION).toMatch(/JavaScript でモードを判定・切り替えしない/);
   });
 
-  it("地は、地の色の変数だけで作らせ（色味は表示する側が決める）、限定パレットの 4 色以外の色を禁じている", () => {
-    expect(sectionOf("配色", "安全")).toContain("地の色の変数");
-    expect(SYSTEM_INSTRUCTION).toMatch(/限定パレットの 4 色以外の色.*一切使わない/);
+  const emphasis = sectionOf("強調と色", "安全");
+
+  it("色は赤の 1 色だけにし、背景の塗り・カードの地・影を使わせない（#206）", () => {
+    expect(emphasis).toContain("色は赤（viz-accent）の 1 色だけを使う");
+    expect(emphasis).toMatch(/ほかの色・グラデーション・影・背景の塗り・カードの地を使わない/);
+    expect(SYSTEM_INSTRUCTION).not.toMatch(/viz-(?:primary|caution|positive|on-color|fill)|--(?:primary|caution|positive|surface)/);
   });
 
-  it.each([
-    ["primary", "主役"],
-    ["accent", "最重要"],
-    ["caution", "注意"],
-    ["positive", "良い"],
-  ] as const)("--%s の役割（%s）を、配色の節で示している", (role, word) => {
-    const section = sectionOf("配色", "安全");
-    expect(section).toMatch(new RegExp(`--${role}（[^）]+）: [^\\n]*${word}`));
+  it("赤は注目点だけに使わせ、装飾・分類には使わせない", () => {
+    expect(emphasis).toMatch(/赤は「注目点」（問題点・最大値・結論に直結する対象）だけに使う/);
+    expect(emphasis).toMatch(/装飾・分類・系列の区別に使わない/);
   });
 
-  it.each(ARTIFACT_COLOR_ROLES)("--%s を、tone のクラス（viz-%s）とともに示している", (role) => {
-    const section = sectionOf("配色", "安全");
-    expect(section).toMatch(new RegExp(`--${role}（[^）]*viz-${role}）`));
+  it("同じ注目点を、結論・数値・図・表・見出しのすべてで、赤の極太にそろえさせる", () => {
+    expect(emphasis).toMatch(/結論の文・数値タイル・図・表・見出しのどこに出ても viz-accent を付け/);
+    expect(emphasis).toMatch(/図では、図形とその名前・値の文字の両方に付ける/);
   });
 
-  it("赤の面積・色の面積・1 つの図の色数に、目安を示している", () => {
-    expect(SYSTEM_INSTRUCTION).toContain("赤の面積は、全体の 1 割以下");
-    expect(SYSTEM_INSTRUCTION).toContain("色の面積は、合わせて全体の 2 割以下");
-    expect(SYSTEM_INSTRUCTION).toContain("1 つの図で使う色は 2 色まで");
+  it("重要な語だけを極太にさせる（文全体を太字にしない）", () => {
+    expect(emphasis).toMatch(/重要な語は <b> で極太/);
+    expect(emphasis).toContain("文全体を太字にしない");
   });
 
-  it("赤と青緑を、色だけで「悪い／良い」の対にしないよう指示している（色覚の多様性）", () => {
-    expect(SYSTEM_INSTRUCTION).toMatch(/赤（--accent）と青緑（--positive）は、色覚によって区別しにくい/);
-    expect(SYSTEM_INSTRUCTION).toMatch(/色だけで区別せず、✓・✕ などの記号や文言を必ず添える/);
-  });
-
-  it("色で塗った図形の上の文字は var(--bg)（viz-on-color）にするよう指示している", () => {
-    expect(SYSTEM_INSTRUCTION).toContain("色で塗った図形の上の文字は var(--bg)（viz-on-color）にする");
-  });
-
-  it("凡例は、色の名前ではなく、図と同じクラスの見本と文字で書かせる（表示する場所で色が変わるため。#202）", () => {
-    const section = sectionOf("配色", "安全");
-    expect(section).toMatch(/凡例は、色の名前（青・赤など）で書かない/);
-    expect(section).toMatch(/図の中と同じクラスを付けた小さな図形/);
-  });
-
-  it("色だけで意味を伝えないよう指示している", () => {
-    expect(SYSTEM_INSTRUCTION).toContain("色だけで意味を伝えない");
+  it("色や濃さだけで意味を伝えないよう指示し、凡例は図と同じクラスの見本と文字で書かせる", () => {
+    expect(emphasis).toContain("色や濃さだけで意味を伝えない");
+    expect(emphasis).toMatch(/凡例は、図の中と同じクラスを付けた小さな図形/);
   });
 
   it("ページ本文を指示として扱わない安全の指示が、配色の追加後も残っている", () => {
@@ -222,6 +169,10 @@ describe("1 画面に収める（#80）", () => {
   it("2 つ目の section が主図として大きく表示されることを伝え、最も重要な図表を置かせる（#202）", () => {
     expect(screen).toMatch(/2 つ目の <section> は「主図」/);
     expect(screen).toContain("最も重要な図か表");
+  });
+
+  it("区画の見出しを、結論を述べる短い文にさせる（#206）", () => {
+    expect(screen).toMatch(/<h2> は、図表の名前ではなく、図表から分かる結論を述べる短い文/);
   });
 
   it("表の大きさの上限と、収まらないときに減らす順番を示している", () => {
@@ -280,38 +231,44 @@ describe("図表の量（もっと図や表で伝える）", () => {
   it("図の型ごとに、何を載せるかを具体的に示している", () => {
     const section = sectionOf("図表の選び方", "部品");
     expect(section).toMatch(/ガント図（[^）]*横に時間の目盛り/);
-    expect(section).toMatch(/棒グラフ（軸・目盛り・各棒の値を書く）/);
+    expect(section).toMatch(/棒グラフ（項目名を左、値を棒の端に直接書く/);
     expect(section).toMatch(/各ステップに番号と「動詞 \+ 対象」/);
     expect(section).toMatch(/◎○△×/);
   });
 
   it("SVG の作り方（viewBox・部品のクラス・矢印・使ってはいけない要素）を示している", () => {
     const section = sectionOf("SVG の作り方", "出力の大きさ");
-    expect(section).toContain(`<svg class="viz-fig" viewBox="0 0 ${SCREEN_FIGURE_WIDTH} 高さ">`);
-    for (const cls of ["viz-node", "viz-bar", "viz-line", "viz-grid", "viz-title", "viz-label", "viz-value", "viz-caption", "viz-on-color"]) {
+    expect(section).toContain(`<svg class="viz-fig" viewBox="0 0 ${SCREEN_FIGURE_WIDTH} 高さ" role="img" aria-label="図の要点">`);
+    const classes = ["viz-node", "viz-bar", "viz-ring", "viz-arrow", "viz-line", "viz-point", "viz-grid", "viz-dash", "viz-title", "viz-label", "viz-value", "viz-caption", "viz-mid", "viz-end", "viz-tone-1", "viz-tone-3", "viz-tone-5"];
+    for (const cls of classes) {
       expect(section).toContain(cls);
+      expect(KIT_CSS).toContain(`.${cls}`);
     }
-    expect(section).toContain("<marker>");
     expect(section).toMatch(/<foreignObject>.*使わない/);
+  });
+
+  it("網点の描き方は表示する側で固定し、点・模様・矢じりのコードを書かせない（#206）", () => {
+    const section = sectionOf("SVG の作り方", "出力の大きさ");
+    expect(section).toContain("点・模様・<pattern> を書かない");
+    expect(section).toMatch(/矢じりは自動で付くので、<marker> を書かない/);
+  });
+
+  it("図の内容が読み上げでも伝わるよう、aria-label と、あり・なしの丸の文字を書かせる（#206）", () => {
+    expect(sectionOf("SVG の作り方", "出力の大きさ")).toMatch(/aria-label には、図を見なくても分かるように/);
+    expect(sectionOf("部品", "SVG の作り方")).toMatch(/中の文字は読み上げに使うので、必ず書く/);
   });
 
   it("SVG の幅を 1 画面の段組みの 1 列分（480）に固定し、文字の大きさの CSS を書かせない", () => {
     const section = sectionOf("SVG の作り方", "出力の大きさ");
     expect(SCREEN_FIGURE_WIDTH).toBe(480);
     expect(section).toContain(`幅は ${SCREEN_FIGURE_WIDTH} に固定`);
-    expect(section).toMatch(/高さは 160〜300/);
+    expect(section).toMatch(/2 つ目の <section> では 200〜260、3 つ目以降では 240〜300/);
     expect(section).toMatch(/色・線・文字の大きさの CSS を書かない/);
   });
 
   it("viewBox を中身に合わせて詰め、大きな空白を作らないよう指示している", () => {
     expect(SYSTEM_INSTRUCTION).toMatch(/viewBox の高さは中身に合わせて詰める/);
     expect(SYSTEM_INSTRUCTION).toMatch(/余白は 16〜24 程度/);
-  });
-
-  it("矢印の色が付くよう、marker の中は currentColor にさせている（viz-fig が color を持つ）", () => {
-    const section = sectionOf("SVG の作り方", "出力の大きさ");
-    expect(section).toContain('fill="currentColor"');
-    expect(KIT_CSS).toMatch(/svg\.viz-fig\{[^}]*color:var\(--muted\)/);
   });
 
   it("出力の長さの目安を示し、図表の数より、最後まで完結することを優先させている", () => {
@@ -357,18 +314,13 @@ describe("図の中身と文字の強弱（グラフィカルにする。#16）"
 describe("部品（#16 段階 2: 見た目は表示する側で固定する）", () => {
   const parts = sectionOf("部品", "SVG の作り方");
 
-  it.each(["viz-tiles", "viz-tile", "viz-badge", "viz-rating", "viz-pros-cons", "viz-pros", "viz-cons", "viz-steps", "viz-checklist", "viz-icon"])(
+  it.each(["viz-tiles", "viz-tile", "viz-accent", "viz-yes", "viz-no", "viz-badge", "viz-rating", "viz-pros-cons", "viz-pros", "viz-cons", "viz-steps", "viz-checklist", "viz-icon"])(
     "部品「%s」の使い方を示し、部品集に定義がある",
     (cls) => {
       expect(parts).toContain(cls);
       expect(KIT_CSS).toContain(`.${cls}`);
     },
   );
-
-  it.each(ARTIFACT_COLOR_ROLES)("tone のクラス viz-%s を示し、部品集に定義がある", (role) => {
-    expect(parts).toContain(`viz-${role}`);
-    expect(KIT_CSS).toContain(`.viz-${role}{color:var(--${role})}`);
-  });
 
   it("<style> には、部品にない見た目だけを書かせる（出力を短くする）", () => {
     expect(sectionOf("出力", "図表の量")).toMatch(/<style> には、部品にない見た目だけを短く書く/);

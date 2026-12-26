@@ -49,7 +49,7 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
 
   const { send } = await openSender(context, id);
 
-  const { pixel } = await createPixelReader(context);
+  const { pixel, regionOf } = await createPixelReader(context);
 
   const openArticle = (reducedMotion) => openArticlePage(context, sw, url("/"), { reducedMotion });
   const viewerOf = (page) => waitForViewerFrame(page, { tries: 60 });
@@ -281,7 +281,7 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     await page.close();
   }
 
-  const env = { context, check, send, setResult, pixel, openArticle, viewerOf, holdWipe, shots, WHITE, BLUE };
+  const env = { context, check, send, setResult, pixel, regionOf, openArticle, viewerOf, holdWipe, shots, WHITE, BLUE };
   await runComponentsChecks(env);
   await runShapesChecks(env);
   await runScreenChecks(env);

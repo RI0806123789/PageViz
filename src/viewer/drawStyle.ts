@@ -15,6 +15,7 @@ export const KIND_CLASS: Record<StepKind, string> = {
   "grow-y": "pv-grow-y",
   "grow-x": "pv-grow-x",
   sweep: "pv-sweep",
+  swell: "pv-swell",
   frame: "pv-frame",
 };
 /** 描画中の印（pv-on）と、出方の印。描画の後に、すべて外す。 */
@@ -38,12 +39,15 @@ export const STYLE = `
   from { clip-path: inset(-100vmax 100% -100vmax -100vmax); }
   to { clip-path: inset(-100vmax 0% -100vmax -100vmax); }
 }
+/* 網点の面（#206）: 点が、大きさ 0 から、その濃さの大きさまで、ふくらむ。--viz-r は部品集（kit.ts）が長さとして登録した変数 */
+@keyframes pv-swell { from { --viz-r: 0px; } }
 @keyframes pv-frame { from, to { opacity: 0; } }
 /* 印刷では隠さず、動かさない（画面の外で、まだ描き始めていない図表も、完成形で印刷する）。 */
 @media not print {
 /* 描画前: 隠す（クラスは、スクリプトが動いた後に付ける） */
 html.pv-armed .pv-pop:not(.pv-on),
 html.pv-armed .pv-sweep:not(.pv-on),
+html.pv-armed .pv-swell:not(.pv-on),
 html.pv-armed .pv-frame:not(.pv-on),
 html.pv-armed .pv-grow-y:not(.pv-on),
 html.pv-armed .pv-grow-x:not(.pv-on) { opacity: 0 !important; }
@@ -56,8 +60,12 @@ html.pv-armed tr.pv-sweep > :is(th, td) { border-color: transparent !important; 
 /* 描画中。終わったらクラスを外し、作者の指定どおりの見た目に戻す。 */
 .pv-on.pv-pop { ${animation("pop", "var(--pv-ease)")} }
 .pv-on.pv-sweep { ${animation("sweep")} }
+.pv-on.pv-swell { ${animation("swell", "var(--pv-ease)")} }
 .pv-on.pv-frame { ${animation("frame")} }
 .pv-on.pv-draw { stroke-dasharray: var(--pv-len) !important; ${animation("draw")} }
+/* 網点の矢印（#206）: 描画中は矢じりを出さない（marker-end: none）。Chromium は、描き終えて矢じりが戻っても、マスクの範囲を
+   計算し直さず、矢じりが欠けたままになる。変形が変わると計算し直すので、描画中だけ、見えないほど小さくずらしておく。 */
+.viz-arrow.pv-on.pv-draw { translate: 0 0.01px; }
 .pv-on.pv-grow-y { transform-box: fill-box; transform-origin: 50% 100%; ${animation("grow-y")} }
 .pv-on.pv-grow-x { transform-box: fill-box; transform-origin: 0 50%; ${animation("grow-x")} }
 }

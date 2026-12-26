@@ -143,7 +143,8 @@ export function outputFilePrefix(url, urlIndex) {
  * 外の変数に頼らない（関数の文字列が、そのまま、ブラウザへ送られるため）。
  */
 export function collectArtifactInPage() {
-  const svgs = [...document.querySelectorAll("svg")];
+  // viewer が <body> の外に置く、矢じりの定義（halftone.ts）は、数えない。
+  const svgs = [...document.querySelectorAll("body svg")];
   const textPx = [];
   for (const svg of svgs) {
     for (const t of svg.querySelectorAll("text")) {

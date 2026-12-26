@@ -80,7 +80,7 @@ describe("カーソルの更新", () => {
     cursors.clear();
   });
 
-  it("表の外枠は、表の場所の補足の色（--muted）で描く（色面の上でも見える。#202）", () => {
+  it("表の外枠は、表の場所の補足の色（--muted）で描く", () => {
     const table = document.createElement("table");
     table.style.setProperty("--muted", "#dfe6ff");
     document.body.append(table);

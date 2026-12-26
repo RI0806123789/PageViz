@@ -15,27 +15,26 @@
 <h1>優先度スケジューリング</h1>
 <p class="viz-lead">優先度の高いプロセスから CPU を割り当てる。低い優先度は待たされ続ける（飢餓）ので、エージングで防ぐ。</p>
 <svg class="viz-fig" viewBox="0 0 720 280" role="img" aria-label="全体像">
-<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
 <text class="viz-title" x="24" y="32">全体像: 到着から実行まで</text>
 <rect class="viz-node" x="24" y="56" width="140" height="56" rx="8"/><text class="viz-label viz-mid" x="94" y="89">プロセス到着</text>
-<rect class="viz-node viz-primary" x="200" y="56" width="180" height="56" rx="8"/><text class="viz-label viz-mid" x="290" y="80">レディキュー</text><text class="viz-caption viz-mid" x="290" y="100">優先度の高い順</text>
+<rect class="viz-node" x="200" y="56" width="180" height="56" rx="8"/><text class="viz-label viz-mid" x="290" y="80">レディキュー</text><text class="viz-caption viz-mid" x="290" y="100">優先度の高い順</text>
 <rect class="viz-node" x="416" y="56" width="130" height="56" rx="8"/><text class="viz-label viz-mid" x="481" y="89">スケジューラ</text>
-<rect class="viz-node viz-primary" x="582" y="56" width="114" height="56" rx="8"/><text class="viz-label viz-mid" x="639" y="89">CPU で実行</text>
-<path class="viz-line" d="M164 84H196" marker-end="url(#a1)"/>
-<path class="viz-line" d="M380 84H412" marker-end="url(#a1)"/>
-<path class="viz-line" d="M546 84H578" marker-end="url(#a1)"/>
-<rect class="viz-node viz-caution" x="24" y="176" width="220" height="56" rx="8"/><text class="viz-label viz-mid" x="134" y="200">エージング</text><text class="viz-caption viz-mid" x="134" y="220">待つほど優先度を上げる</text>
-<rect class="viz-node viz-accent" x="416" y="176" width="280" height="56" rx="8"/><text class="viz-label viz-mid" x="556" y="200">プリエンプション</text><text class="viz-caption viz-mid" x="556" y="220">実行中を中断して切り替える</text>
-<path class="viz-line" d="M639 112V172" marker-end="url(#a1)"/><text class="viz-caption viz-end" x="631" y="148">高い優先度が到着</text>
-<path class="viz-line" d="M416 204H330V116" marker-end="url(#a1)"/><text class="viz-caption" x="338" y="160">キューへ戻す</text>
-<path class="viz-line" d="M222 176V116" marker-end="url(#a1)"/><text class="viz-caption" x="230" y="150">飢餓を防ぐ</text>
-<text class="viz-caption" x="24" y="264">青枠 = 主な流れ ／ 赤枠 = 割り込み（中断） ／ 琥珀枠 = 対策</text>
+<rect class="viz-node" x="582" y="56" width="114" height="56" rx="8"/><text class="viz-label viz-mid" x="639" y="89">CPU で実行</text>
+<path class="viz-arrow" d="M168 84H187"/>
+<path class="viz-arrow" d="M384 84H403"/>
+<path class="viz-arrow" d="M550 84H569"/>
+<rect class="viz-node" x="24" y="176" width="220" height="56" rx="8"/><text class="viz-label viz-mid" x="134" y="200">エージング</text><text class="viz-caption viz-mid" x="134" y="220">待つほど優先度を上げる</text>
+<rect class="viz-node viz-accent" x="416" y="176" width="280" height="56" rx="8"/><text class="viz-value viz-accent viz-mid" x="556" y="200">プリエンプション</text><text class="viz-caption viz-mid" x="556" y="220">実行中を中断して切り替える</text>
+<path class="viz-arrow viz-accent" d="M639 116V163"/><text class="viz-caption viz-end" x="631" y="148">高い優先度が到着</text>
+<path class="viz-arrow viz-dash" d="M410 204H330V120"/><text class="viz-caption" x="338" y="160">キューへ戻す</text>
+<path class="viz-arrow viz-dash" d="M222 170V120"/><text class="viz-caption" x="230" y="150">飢餓を防ぐ</text>
+<text class="viz-caption" x="24" y="264">高い優先度が到着すると、実行中のプロセスを中断する（プリエンプション）</text>
 </svg>
 </section>
 <section>
 <h2>例: 5 つのプロセスの結果</h2>
 <div class="viz-tiles">
-<div class="viz-tile viz-primary"><i class="viz-icon" data-icon="clock" aria-hidden="true"></i><b>8.2<small>ms</small></b>平均待ち時間</div>
+<div class="viz-tile"><i class="viz-icon" data-icon="clock" aria-hidden="true"></i><b>8.2<small>ms</small></b>平均待ち時間</div>
 <div class="viz-tile viz-accent"><i class="viz-icon" data-icon="alert" aria-hidden="true"></i><b>18<small>ms</small></b>最長の待ち（P4・優先度 5）</div>
 <div class="viz-tile"><i class="viz-icon" data-icon="flag" aria-hidden="true"></i><b>19<small>ms</small></b>すべて終わるまで</div>
 </div>
@@ -46,10 +45,10 @@
 <svg class="viz-fig" viewBox="0 0 720 270" role="img" aria-label="ガント図">
 <text class="viz-title" x="24" y="32">優先度の順に、1 つずつ実行</text>
 <path class="viz-grid" d="M150 48V218M178 48V218M318 48V218M598 48V218M654 48V218M682 48V218"/>
-<text class="viz-label" x="24" y="73">P2（優先度 1）</text><rect class="viz-bar viz-primary" x="150" y="56" width="28" height="24"/>
-<text class="viz-label" x="24" y="109">P5（優先度 2）</text><rect class="viz-line viz-dash" x="150" y="92" width="28" height="24"/><rect class="viz-bar viz-primary" x="178" y="92" width="140" height="24"/>
-<text class="viz-label" x="24" y="145">P1（優先度 3）</text><rect class="viz-line viz-dash" x="150" y="128" width="168" height="24"/><rect class="viz-bar viz-primary" x="318" y="128" width="280" height="24"/>
-<text class="viz-label" x="24" y="181">P3（優先度 4）</text><rect class="viz-line viz-dash" x="150" y="164" width="448" height="24"/><rect class="viz-bar viz-primary" x="598" y="164" width="56" height="24"/>
+<text class="viz-label" x="24" y="73">P2（優先度 1）</text><rect class="viz-bar" x="150" y="56" width="28" height="24"/>
+<text class="viz-label" x="24" y="109">P5（優先度 2）</text><rect class="viz-line viz-dash" x="150" y="92" width="28" height="24"/><rect class="viz-bar" x="178" y="92" width="140" height="24"/>
+<text class="viz-label" x="24" y="145">P1（優先度 3）</text><rect class="viz-line viz-dash" x="150" y="128" width="168" height="24"/><rect class="viz-bar" x="318" y="128" width="280" height="24"/>
+<text class="viz-label" x="24" y="181">P3（優先度 4）</text><rect class="viz-line viz-dash" x="150" y="164" width="448" height="24"/><rect class="viz-bar" x="598" y="164" width="56" height="24"/>
 <text class="viz-label" x="24" y="217">P4（優先度 5）</text><rect class="viz-line viz-dash" x="150" y="200" width="504" height="24"/><rect class="viz-bar viz-accent" x="654" y="200" width="28" height="24"/>
 <text class="viz-caption viz-mid" x="150" y="240">0</text><text class="viz-caption viz-mid" x="178" y="240">1</text><text class="viz-caption viz-mid" x="318" y="240">6</text><text class="viz-caption viz-mid" x="598" y="240">16</text><text class="viz-caption viz-mid" x="654" y="240">18</text><text class="viz-caption viz-mid" x="682" y="240">19</text>
 <text class="viz-caption" x="150" y="262">時間（ms）　塗り = 実行 ／ 点線 = 待ち ／ 赤 = 最後（最も待つ）</text>
@@ -59,10 +58,10 @@
 <h2>待ち時間の比較</h2>
 <svg class="viz-fig" viewBox="0 0 720 250" role="img" aria-label="待ち時間の棒グラフ">
 <text class="viz-title" x="24" y="32">プロセスごとの待ち時間（ms）</text>
-<line class="viz-line viz-primary viz-dash" x1="96" y1="144" x2="696" y2="144"/><text class="viz-value viz-primary" x="96" y="136">平均 8.2</text>
+<line class="viz-line viz-dash" x1="96" y1="144" x2="696" y2="144"/><text class="viz-value" x="96" y="136">平均 8.2</text>
 <rect class="viz-bar" x="120" y="210" width="64" height="0"/>
 <rect class="viz-bar" x="236" y="202" width="64" height="8"/>
-<g><rect class="viz-bar" x="352" y="162" width="64" height="48"/><text class="viz-label viz-mid viz-on-color" x="384" y="192">6</text></g>
+<g><rect class="viz-bar" x="352" y="162" width="64" height="48"/><text class="viz-label viz-mid" x="384" y="192">6</text></g>
 <rect class="viz-bar" x="468" y="82" width="64" height="128"/>
 <rect class="viz-bar viz-accent" x="584" y="66" width="64" height="144"/>
 <text class="viz-label viz-mid" x="152" y="202">0</text><text class="viz-label viz-mid" x="268" y="194">1</text><text class="viz-label viz-mid" x="500" y="74">16</text><text class="viz-value viz-accent viz-mid" x="616" y="58">最長 18</text>
@@ -75,10 +74,10 @@
 <table>
 <thead><tr><th>方式</th><th>応答性</th><th>飢餓の起きにくさ</th><th>位置づけ</th></tr></thead>
 <tbody>
-<tr><td>到着順（FCFS）</td><td><span class="viz-rating" style="--v:2" role="img" aria-label="5 段階で 2"></span></td><td class="viz-positive">◎ 起きない</td><td><span class="viz-badge">基本</span></td></tr>
+<tr><td>到着順（FCFS）</td><td><span class="viz-rating" style="--v:2" role="img" aria-label="5 段階で 2"></span></td><td>◎ 起きない</td><td><span class="viz-badge">基本</span></td></tr>
 <tr><td>優先度（非プリエンプティブ）</td><td><span class="viz-rating" style="--v:3" role="img" aria-label="5 段階で 3"></span></td><td class="viz-accent">× 起きる</td><td><span class="viz-badge">単純</span></td></tr>
-<tr><td>優先度（プリエンプティブ）</td><td><span class="viz-rating" style="--v:5" role="img" aria-label="5 段階で 5"></span></td><td class="viz-accent">× 起きる</td><td><span class="viz-badge viz-caution">応答重視</span></td></tr>
-<tr><td>優先度 + エージング</td><td><span class="viz-rating" style="--v:5" role="img" aria-label="5 段階で 5"></span></td><td class="viz-positive">◎ 防げる</td><td><span class="viz-badge viz-positive"><i class="viz-icon" data-icon="check" aria-hidden="true"></i>推奨</span></td></tr>
+<tr><td>優先度（プリエンプティブ）</td><td><span class="viz-rating" style="--v:5" role="img" aria-label="5 段階で 5"></span></td><td class="viz-accent">× 起きる</td><td><span class="viz-badge">応答重視</span></td></tr>
+<tr><td>優先度 + エージング</td><td><span class="viz-rating" style="--v:5" role="img" aria-label="5 段階で 5"></span></td><td>◎ 防げる</td><td><span class="viz-badge"><i class="viz-icon" data-icon="check" aria-hidden="true"></i>推奨</span></td></tr>
 </tbody>
 </table>
 <p class="viz-note">応答性は 5 段階の点（多いほど速い）。◎ 優れる ／ × 問題がある</p>
@@ -93,17 +92,16 @@
 <section>
 <h2>新しいプロセスが来たとき</h2>
 <svg class="viz-fig" viewBox="0 0 720 240" role="img" aria-label="判断の流れ">
-<defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
 <rect class="viz-node" x="24" y="40" width="130" height="56" rx="8"/><text class="viz-label viz-mid" x="89" y="64">新しい</text><text class="viz-label viz-mid" x="89" y="84">プロセス</text>
-<polygon class="viz-node viz-primary" points="190,68 290,24 390,68 290,112"/><text class="viz-label viz-mid" x="290" y="64">実行中より</text><text class="viz-label viz-mid" x="290" y="84">優先度が高い？</text>
-<polygon class="viz-node viz-primary" points="430,68 520,24 610,68 520,112"/><text class="viz-label viz-mid" x="520" y="73">中断できる方式？</text>
+<polygon class="viz-node" points="190,68 290,24 390,68 290,112"/><text class="viz-label viz-mid" x="290" y="64">実行中より</text><text class="viz-label viz-mid" x="290" y="84">優先度が高い？</text>
+<polygon class="viz-node" points="430,68 520,24 610,68 520,112"/><text class="viz-label viz-mid" x="520" y="73">中断できる方式？</text>
 <rect class="viz-node" x="215" y="160" width="150" height="56" rx="8"/><text class="viz-label viz-mid" x="290" y="193">キューで待つ</text>
-<rect class="viz-node viz-accent" x="540" y="160" width="156" height="56" rx="8"/><text class="viz-label viz-mid" x="618" y="193">中断して切り替え</text>
-<path class="viz-line" d="M154 68H186" marker-end="url(#a2)"/>
-<path class="viz-line" d="M390 68H426" marker-end="url(#a2)"/><text class="viz-caption" x="396" y="58">はい</text>
-<path class="viz-line" d="M290 112V156" marker-end="url(#a2)"/><text class="viz-caption" x="298" y="140">いいえ</text>
-<path class="viz-line" d="M610 68H618V156" marker-end="url(#a2)"/><text class="viz-caption" x="626" y="120">はい</text>
-<path class="viz-line" d="M520 112V188H369" marker-end="url(#a2)"/><text class="viz-caption" x="528" y="140">いいえ</text>
+<rect class="viz-node viz-accent" x="540" y="160" width="156" height="56" rx="8"/><text class="viz-value viz-accent viz-mid" x="618" y="193">中断して切り替え</text>
+<path class="viz-arrow" d="M158 68H176"/>
+<path class="viz-arrow" d="M394 68H416"/><text class="viz-caption" x="396" y="58">はい</text>
+<path class="viz-arrow" d="M290 116V147"/><text class="viz-caption" x="298" y="140">いいえ</text>
+<path class="viz-arrow viz-accent" d="M613 68H618V147"/><text class="viz-caption" x="626" y="120">はい</text>
+<path class="viz-arrow" d="M520 116V188H378"/><text class="viz-caption" x="528" y="140">いいえ</text>
 </svg>
 <h3>エージングの手順</h3>
 <ol class="viz-steps">

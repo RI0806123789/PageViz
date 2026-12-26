@@ -95,6 +95,7 @@ describe("PageViz-flow.drawio の構造", () => {
       "linkFilter.ts", // <link> とフレームを作る要素の取り除き（#84）
       "visibility.ts", // 本文抽出の分割（#98）
       "fit.ts", // 1 画面の図解の収まり（#80・#93）
+      "halftone.ts", // 網点の間隔と矢じり（#206）
     ]) {
       expect([keyword, text.includes(keyword)]).toEqual([keyword, true]);
     }

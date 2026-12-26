@@ -20,15 +20,17 @@ let OUT = "";
 const MAX_CHROMA = 6;
 
 // ---- AI が生成する図解の配色（src/shared/constants.ts の ARTIFACT_PALETTE。本物を読み込む）----
-// 限定パレット: primary（青）・accent（赤）・caution（琥珀）・positive（青緑）。
+// 地・罫線・文字・補足の階調と、注目点の赤（accent）だけ（#206）。
 // 検証用の図解の帯（上から 80px ずつ）。残りは背景（bg）。
-const BANDS = ["accent", "surface", "primary", "caution", "positive"];
+const BANDS = ["accent", "border", "text", "muted"];
 // 検証用の図解: プロンプトで指示するのと同じ作り。色の変数は宣言しない（viewer の部品集 src/viewer/kit.ts が、
 // モードごとに宣言する。#16 段階 2）。ここで描かれる色が、部品集の宣言を確かめる。
 const MOCK_ARTIFACT = `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>
 html,body{margin:0;min-height:100%;background:var(--bg)}
 ${BANDS.map((name) => `.${name}{height:80px;background:var(--${name})}`).join("")}
 </style></head><body>${BANDS.map((name) => `<div class="${name}"></div>`).join("")}</body></html>`;
+// 1 画面の図解の見本（プロンプトの指示に従って手で書いたもの。実際の Gemini の出力ではない）
+const SCREEN_ARTIFACT = fs.readFileSync(new URL("./fixtures/screen-artifact.html", import.meta.url), "utf8");
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title><style>html,body{margin:0;background:#fff}</style></head><body><main><h1>見出し</h1><p>${"検証用の本文です。".repeat(30)}</p></main></body></html>`;
 // ライト・ダークのそれぞれで、別の Chromium を起動する（colorScheme は、起動の設定）。
 await runSuite("theme", { serve: serveHtml(ARTICLE), launch: false }, async ({ launch, check, url, shots }) => {
@@ -47,7 +49,7 @@ for (const scheme of ["light", "dark"]) {
     await clearAllStorage(sw);
 
     // 画像の最大の色みを求める（別ページの canvas で読む）
-    const { maxChroma, pixelAt } = await createPixelReader(context);
+    const { countTints, maxChroma, pixelAt, regionOf } = await createPixelReader(context);
 
     const verify = async (page, name) => {
       const file = path.join(OUT, `${scheme}-${name}.png`);
@@ -147,7 +149,7 @@ for (const scheme of ["light", "dark"]) {
     // 部品集の色の値は、厳しく比べる（許容の差 2。pixels.mjs の near の既定は 14）
     const nearExact = (a, b) => near(a, b, 2);
     const expected = ARTIFACT_PALETTE[scheme];
-    const LABELS = { accent: "強調色（赤）", surface: "地（surface）", primary: "主役の色（青）", caution: "注意の色（琥珀）", positive: "肯定の色（青緑）" };
+    const LABELS = { accent: "注目点の赤", border: "罫線", text: "文字", muted: "補足の文字" };
     for (const [i, name] of BANDS.entries()) {
       const px = await pixelAt(shotBuf, 640, 40 + i * 80);
       check(`[${scheme}] 図解: ${LABELS[name]}が、このモードの値（${expected[name]}）になる`, nearExact(px, hexToRgb(expected[name])), `実測=${px}`);
@@ -158,11 +160,27 @@ for (const scheme of ["light", "dark"]) {
     // ---- 打ち切りの通知と、閉じるボタン（オーバーレイの Shadow DOM の中）: 画素に色がない ----
     await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
     await overlayGone(article, 5000);
-    await verifyKitReadability({ context, sw, article, sender, tabId: articleTab, scheme, check, shots, pixelAt });
+    await verifyKitReadability({ context, sw, article, sender, tabId: articleTab, scheme, check, shots, pixelAt, regionOf });
     await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
     await overlayGone(article, 5000);
+    // ---- 1 画面の図解（#206）: 灰色の階調と、注目点の赤だけで描かれる ----
+    await mockGemini(sw, SCREEN_ARTIFACT);
+    const screenStart = await sendMessage(sender, { type: "START", tabId: articleTab });
+    check(`[${scheme}] 1 画面の図解: START が done を返す`, screenStart.status === "done", JSON.stringify(screenStart));
+    await article.bringToFront();
+    await article.waitForTimeout(1800);
+    const screenViewer = findViewerFrame(article);
+    if (screenViewer) await waitDrawSettled(screenViewer).catch(() => {});
+    check(`[${scheme}] 1 画面の図解: 描画が完了している`, !!screenViewer && !(await isArmed(screenViewer)));
+    const tints = await countTints(await article.screenshot({ path: path.join(OUT, `${scheme}-1画面の図解.png`) }));
+    check(`[${scheme}] 1 画面の図解: 赤以外の色味がない`, tints.other === 0, JSON.stringify(tints));
+    check(`[${scheme}] 1 画面の図解: 赤は使われていて、画面の 1 割に満たない`, tints.red > 100 && tints.red < tints.total * 0.1, JSON.stringify(tints));
+    await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
+    await overlayGone(article, 5000);
+
+    // 図解の色は、無彩色にしておく（部品集の地の色は、ダークでわずかに青みがあり、通知の色みと区別できないため）。
     // 途中で打ち切られた応答（finishReason: MAX_TOKENS）。届いた <section> までを表示し、画面の下に通知を出す。
-    const truncatedHtml = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:var(--bg);color:var(--text)}</style></head><body><main><section><h1>見出し</h1><p>本文です。</p></section></main></body></html>`;
+    const truncatedHtml = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:light-dark(#fff,#111);color:light-dark(#000,#eee)}</style></head><body><main><section><h1>見出し</h1><p>本文です。</p></section></main></body></html>`;
     await mockGemini(sw, truncatedHtml, { finishReason: "MAX_TOKENS" });
     const truncatedStart = await sendMessage(sender, { type: "START", tabId: articleTab });
     check(`[${scheme}] 通知: 打ち切られても START は done を返す`, truncatedStart.status === "done", JSON.stringify(truncatedStart));

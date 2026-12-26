@@ -35,6 +35,7 @@ import {
 } from "../shared/messages";
 import { type Drawing, startDrawing } from "./draw";
 import { fitScreen } from "./fit";
+import { fitDots, installArrowHeads } from "./halftone";
 import { type AnchorTarget, clickedAnchor, clickedLinkUrl, isLinkClick, openableUrl } from "./guard";
 import { disableWebRtc, filterWrite, guardLinkSinks, resetWrites, setDocumentWritable } from "./hints";
 import { equalsAsciiIgnoreCase } from "./primordials";
@@ -133,13 +134,15 @@ function onLinkAuxClick(event: MouseEvent): void {
   if (isLinkClick(eventTargetOf(event))) preventDefaultOf(event);
 }
 
-// 1 画面の図解（#80）を、画面に収める（fit.ts）。書き込み・追記のたびと、画面の大きさが変わったときに呼ぶ。
+// 1 画面の図解（#80）を、画面に収め（fit.ts）、図の網点の間隔を、決まった大きさに合わせる（halftone.ts。#206）。
+// 書き込み・追記のたびと、画面の大きさが変わったときに呼ぶ。
 // 描画前の状態（draw.ts）は、透明度と切り抜きだけで、大きさを変えないので、描画の前後で、配置は変わらない。
 function fitToScreen(): void {
   try {
     fitScreen(document);
+    fitDots(document);
   } catch {
-    // 無視する（縮められなくても、図解はそのまま見える）
+    // 無視する（縮められなくても・点の間隔がそろわなくても、図解はそのまま見える）
   }
 }
 
@@ -159,6 +162,11 @@ function openDocument(html: string): void {
   addListener(window, "auxclick", onLinkAuxClick as EventListener, true);
   addListener(window, "resize", fitToScreen as EventListener);
   docWrite(document, filterWrite(prepareDocument(html)));
+  try {
+    installArrowHeads(document);
+  } catch {
+    // 無視する（矢じりがなくても、図解はそのまま見える）
+  }
   fitToScreen();
 }
 

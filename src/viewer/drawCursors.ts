@@ -158,7 +158,7 @@ export function createDrawCursors(doc: Document, view: Window, isLive: (el: Elem
       outline = createSvgElementIn(doc, "path");
       outline.setAttribute("class", "pv-table-outline");
       outline.setAttribute("fill", "none");
-      // 色は、表のある場所の補足の色（色面の上と、カードの上で違う。#202）。
+      // 色は、表のある場所の補足の色（モードと、生成物の指定で変わる）。
       outline.setAttribute("stroke", view.getComputedStyle(steps[0].el).getPropertyValue("--muted").trim() || "#666");
       outline.setAttribute("stroke-width", "1.5");
       outline.setAttribute("pathLength", "1");

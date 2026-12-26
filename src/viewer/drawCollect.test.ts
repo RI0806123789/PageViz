@@ -28,6 +28,19 @@ beforeEach(() => {
   document.body.innerHTML = "";
 });
 
+describe("網点の面（#206）", () => {
+  it("棒グラフの棒ではない塗り（円・扇形・面・太い円弧・塗った箱）は、点がふくらんで現れる", () => {
+    document.body.innerHTML = `<svg><circle class="viz-bar" r="40"/><path class="viz-bar viz-tone-1" d="M0 0H9V9Z"/>
+      <circle class="viz-ring" r="90" pathLength="100" stroke-dasharray="40 60"/><rect class="viz-node viz-fill" width="9" height="9"/>
+      <circle class="viz-point" r="5"/><text class="viz-label">x</text></svg>`;
+    const { context, units } = createContext();
+
+    collectChildren(document.body, context);
+
+    expect(kinds(units[0])).toEqual(["swell", "swell", "swell", "swell", "sweep", "sweep"]);
+  });
+});
+
 describe("文章・入れ物・表・メディア", () => {
   it("文字のある段落は、それ自身が 1 つの単位（現れる）になる。空の箱は対象にしない", () => {
     document.body.innerHTML = "<p>本文</p><div></div><p>  </p>";

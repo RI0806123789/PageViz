@@ -89,6 +89,8 @@ function svgSteps(svg: Element, ctx: CollectContext): Step[] {
     if (direction === "up") return { el, kind: "grow-y" };
     if (direction === "right") return { el, kind: "grow-x" };
     if (tag === "text" || tag === "image" || tag === "use" || tag === "foreignobject") return { el, kind: "sweep" };
+    // 網点の面（扇形・円・面・太い円弧・塗った箱。kit.ts）は、点がふくらんで現れる（#206）。細い点線の囲みは除く。
+    if (["viz-bar", "viz-ring", "viz-fill"].some((name) => hasClass(el, name))) return { el, kind: "swell" };
     // pathLength 属性を持つ図形は、getTotalLength() と長さの単位系が異なる（ドーナツグラフ等）ため、現れるだけにする。
     if (attributeOf(el, "pathLength") !== null) return { el, kind: "sweep" };
 

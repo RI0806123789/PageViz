@@ -41,119 +41,34 @@ export const TRUNCATED_NOTICE_TEXT = "ここで打ち切られました（応答
 // 同意文面を変更したときに上げる。上げると再同意が必要になる。
 export const CONSENT_VERSION = 2;
 
-// AI が生成する図解の配色。基本はグレースケールで、色は、役割を固定した限定パレットの 4 色だけを使う。
-//   primary（青）: 主役・基本の強調 / accent（赤）: 最重要・警告・最大値 /
-//   caution（琥珀）: 注意・中間 / positive（青緑）: 良い・肯定・完了
-// ライトモード・ダークモードの両方に対応するため、各モードの値を決めてプロンプトで指示する
-// （モデルに色を選ばせると、ばらつくため）。色は、暗い背景でも読めるよう、モードごとに明るさを変える（色相は同じ）。
-// PageViz 自身の UI はグレースケールのままで、これらの色は使わない。
-// 文字・色と背景のコントラスト比は、WCAG AA の 4.5 以上に保つ（src/background/prompt.test.ts が検査する）。
+// AI が生成する図解の配色（#206）。地・文字・図はモノクロームで、色は、注目点（問題点・最大値・結論に直結する対象）を示す
+// accent（赤）の 1 色だけ。面の塗りは、ベタではなく、網点（ハーフトーン。src/viewer/kit.ts）の濃淡で描く。
+// ライトモード・ダークモードの値は、ここで決めて部品集が宣言する（モデルに色を選ばせると、ばらつくため）。
+// PageViz 自身の UI は無彩色のままで、これらの色は使わない。
+// 文字・補足・赤と、地とのコントラスト比は、WCAG AA の 4.5 以上に保つ（src/background/prompt.test.ts が検査する）。
 export const ARTIFACT_PALETTE = {
   light: {
     bg: "#ffffff",
-    surface: "#f5f5f5",
-    border: "#e0e0e0",
-    text: "#0a0a0a",
-    muted: "#666666",
-    primary: "#1d4ed8",
+    border: "#d5d9de",
+    text: "#000000",
+    muted: "#59636e",
     accent: "#d42020",
-    caution: "#b45309",
-    positive: "#0f766e",
   },
   dark: {
-    bg: "#0a0a0a",
-    surface: "#171717",
-    border: "#2e2e2e",
-    text: "#fafafa",
-    muted: "#a3a3a3",
-    primary: "#7aa7ff",
+    bg: "#0d1117",
+    border: "#2b323b",
+    text: "#f0f6fc",
+    muted: "#9198a1",
     accent: "#f87171",
-    caution: "#fbbf24",
-    positive: "#2dd4bf",
   },
 } as const;
 
-// 限定パレットの色（グレースケール以外）の名前。順は、プロンプトでの説明の順。
-export const ARTIFACT_COLOR_ROLES = ["primary", "accent", "caution", "positive"] as const;
+// 地・文字の階調のほかに使う色の名前。注目点の赤だけ（#206 で、青・琥珀・青緑をやめた）。
+export const ARTIFACT_COLOR_ROLES = ["accent"] as const;
 
-// 1 画面の図解（<main class="viz-screen">）の「ひと続きの舞台」の配色（#202）。上の行（題名と主図）は、画面の端まで
-// 続く青い色面に載せ、下の行のカードと地は、色面の色を薄く混ぜた色にする。ARTIFACT_PALETTE と同じ名前の変数を差し替える。
-// - page: 地（bg）・カード（surface）など、色面の外の値。viz-stage は色面の色。
-// - stage: 色面の上（1 つ目と 2 つ目の <section>）の値。文字は白、役割の色は明るくする。bg は、塗った図形の上の文字の色。
-// - viz-node は灰色（tone なし）の箱の地、viz-tint-* は tone を重ねた箱の地。
-// 混色した値は、コントラスト比を計算して検査できるように（kit.test.ts）、CSS の color-mix ではなく、計算済みの値で持つ。
-export const SCREEN_PALETTE = {
-  light: {
-    page: {
-      bg: "#e9edfb",
-      surface: "#ffffff",
-      border: "#c5cff4",
-      text: "#0b153b",
-      muted: "#364474",
-      primary: "#1b3fbc",
-      accent: "#a80f1a",
-      caution: "#8f4300",
-      positive: "#0b655e",
-      "viz-stage": "#1f48d6",
-      "viz-node": "#e2e7fa",
-      "viz-tint-primary": "#d1d9f2",
-      "viz-tint-accent": "#eecfd1",
-      "viz-tint-caution": "#e9d9cc",
-      "viz-tint-positive": "#cee0df",
-    },
-    stage: {
-      bg: "#1f48d6",
-      surface: "#1838a7",
-      border: "#6d88e4",
-      text: "#ffffff",
-      muted: "#dfe6ff",
-      primary: "#ffffff",
-      accent: "#ffd0d0",
-      caution: "#ffe08a",
-      positive: "#a5f5e6",
-      "viz-node": "#1838a7",
-      "viz-tint-primary": "#10256f",
-      "viz-tint-accent": "#10256f",
-      "viz-tint-caution": "#10256f",
-      "viz-tint-positive": "#10256f",
-    },
-  },
-  dark: {
-    page: {
-      bg: "#0c132d",
-      surface: "#142049",
-      border: "#304484",
-      text: "#eef2ff",
-      muted: "#b4bfe2",
-      primary: "#889ee3",
-      accent: "#ff9a9a",
-      caution: "#fbbf24",
-      positive: "#5fe0cd",
-      "viz-stage": "#2647b8",
-      "viz-node": "#213472",
-      "viz-tint-primary": "#2b3968",
-      "viz-tint-accent": "#433859",
-      "viz-tint-caution": "#424042",
-      "viz-tint-positive": "#234663",
-    },
-    stage: {
-      bg: "#2647b8",
-      surface: "#1e3790",
-      border: "#7287d1",
-      text: "#ffffff",
-      muted: "#dfe6ff",
-      primary: "#ffffff",
-      accent: "#ffd0d0",
-      caution: "#ffe08a",
-      positive: "#a5f5e6",
-      "viz-node": "#1e3790",
-      "viz-tint-primary": "#142560",
-      "viz-tint-accent": "#142560",
-      "viz-tint-caution": "#142560",
-      "viz-tint-positive": "#142560",
-    },
-  },
-} as const;
+// 網点の、隣り合う点の間隔（画面上の px）。図（SVG）は枠に合わせて伸び縮みするので、viewer が、図ごとに、
+// 画面上でこの間隔になる値（図の座標）を求めて当てる（src/viewer/halftone.ts）。
+export const DOT_PITCH_PX = 6;
 
 // 図解の寸法。プロンプト（src/background/prompt.ts）・部品集（src/viewer/kit.ts）で同じ値を使うため、ここに置く。
 // - 図（SVG）の viewBox の幅。部品集の svg.viz-fig の最大幅も同じにして、大きな画面で 1:1 に表示する
