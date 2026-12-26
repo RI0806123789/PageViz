@@ -5,6 +5,7 @@ import { SCREEN_CLASS, SCREEN_HEIGHT, SCREEN_MIN_SCALE, SCREEN_PALETTE, SCREEN_W
 import { finishDraw, isArmed, waitDrawSettled } from "./drawing.mjs";
 import { hexToRgb, near } from "./pixels.mjs";
 import { compose } from "./screenStage.mjs";
+import { overlayBox } from "./shadow.mjs";
 
 export async function runScreenChecks({ check, send, setResult, openArticle, viewerOf, pixel, shots }) {
   // ---------- K. 1 画面の図解（#80・#108）: 縮小しても通常フローの高さが残らず、縦スクロールと下部余白が出ない ----------
@@ -154,6 +155,41 @@ export async function runScreenChecks({ check, send, setResult, openArticle, vie
     const left = await viewer?.evaluate(() => document.querySelectorAll("main [class*='pv-']").length);
     check(`L: [${main}] 描き終えると、描画用の印が残らない`, !!viewer && !(await isArmed(viewer)) && left === 0, `残り=${left}`);
     check(`L: [${main}] 例外が出ない`, errors.length === 0, errors.join(" / "));
+    await send({ type: "RESTORE", tabId });
+    await overlayGone(page, 5000);
+    await page.close();
+  }
+
+  // ---------- M. ページ右上の「元の表示に戻す」ボタンが、主図の長い見出しに重ならない（#202） ----------
+  {
+    const LONG = "プロセスの優先度とスケジューリング方式の違いが、応答時間と処理効率に与える影響の全体像と対策";
+    await setResult(compose(3, "flow", true).replace(/<h2>[\s\S]*?<\/h2>/, `<h2>${LONG}</h2>`));
+    const { page, tabId } = await openArticle("reduce");
+    await send({ type: "START", tabId });
+    const viewer = await viewerOf(page);
+    // 800 は縮めない画面、450 は縮小（scale < 1）が働く画面
+    for (const [height, shrinks] of [[SCREEN_HEIGHT, false], [450, true]]) {
+      await page.setViewportSize({ width: SCREEN_WIDTH, height });
+      await viewer
+        ?.waitForFunction(
+          ([c, scaled, h]) => {
+            const main = document.querySelector(`body > main.${c}`);
+            return scaled ? /scale\(/.test(main?.style.transform ?? "") : main?.style.minHeight === `${h}px` && main.style.transform === "";
+          },
+          [SCREEN_CLASS, shrinks, height],
+          { timeout: 3000 },
+        )
+        .catch(() => {});
+      const button = await overlayBox(page, "close");
+      const lines = (await viewer?.evaluate(() => {
+        const range = document.createRange();
+        range.selectNodeContents(document.querySelector("main>section:nth-of-type(2)>h2"));
+        return [...range.getClientRects()].map(({ left, top, right, bottom }) => ({ left, top, right, bottom }));
+      })) ?? [];
+      const covered = lines.filter((l) => button && l.right > button.left && l.left < button.right && l.bottom > button.top && l.top < button.bottom);
+      check(`M: 1280×${height} で、主図の長い見出しが「元の表示に戻す」ボタンに隠れない`,
+        !!button && lines.length > 0 && covered.length === 0, JSON.stringify({ button, covered }));
+    }
     await send({ type: "RESTORE", tabId });
     await overlayGone(page, 5000);
     await page.close();

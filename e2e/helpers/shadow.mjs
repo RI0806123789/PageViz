@@ -51,6 +51,21 @@ export async function focusOverlayElement(page, className) {
   }
 }
 
+/** オーバーレイの Shadow DOM の中の、クラス名が className の要素の、画面上の四角（CDP の DOM.getBoxModel）。なければ null。 */
+export async function overlayBox(page, className) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const target = await findInOverlay(session, className);
+    if (!target) return null;
+    const { model } = await session.send("DOM.getBoxModel", { nodeId: target.nodeId });
+    const xs = model.border.filter((_, i) => i % 2 === 0);
+    const ys = model.border.filter((_, i) => i % 2 === 1);
+    return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}
+
 /**
  * オーバーレイの層（.layer。popover にする要素）が、Top Layer に載っているか（#106）。
  * @returns {Promise<{ found: boolean, popover?: string | null, open?: boolean }>}
