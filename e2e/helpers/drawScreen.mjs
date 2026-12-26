@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { ARTIFACT_PALETTE, SCREEN_CLASS, SCREEN_HEIGHT, SCREEN_MIN_SCALE, SCREEN_WIDTH, overlayGone } from "./shared.mjs";
 import { finishDraw, isArmed, waitDrawSettled } from "./drawing.mjs";
 import { hexToRgb, near } from "./pixels.mjs";
-import { compose } from "./screenStage.mjs";
+import { LOW_HEIGHT, compose } from "./screenStage.mjs";
 import { overlayBox } from "./shadow.mjs";
 
 export async function runScreenChecks({ check, send, setResult, openArticle, viewerOf, regionOf, shots }) {
@@ -33,23 +33,30 @@ export async function runScreenChecks({ check, send, setResult, openArticle, vie
         };
       }, SCREEN_CLASS);
 
+    // 指定した画面の高さに合わせて、倍率と最小の高さが計算し直されるのを待つ（倍率の有無だけを待つと、前の高さの倍率に反応する）。
+    // 縮めているときの最小の高さは、画面の高さ ÷ 倍率（fit.ts）。
+    const waitFitted = (viewer, height) =>
+      viewer?.waitForFunction(([c, h]) => {
+        const style = document.querySelector(`body > main.${c}`)?.style;
+        const scale = Number(/scale\(([\d.]+)\)/.exec(style?.transform ?? "")?.[1] ?? 1);
+        return Math.abs(parseFloat(style?.minHeight ?? "") * scale - h) < 1;
+      }, [SCREEN_CLASS, height], { timeout: 3000 }).catch(() => {});
+
     // (1) 低い画面でも縮めずに収まる（1280×650）→ 縮小が発動する画面（1280×450）→ 下限超過（1280×320）
     //     → 収まる画面へ復帰（1280×800）。
     // 段組みは、図が枠の高さに合わせて縮むので、縮小が要るのは、以前（1280×650）より低い画面になった。
     const [SHRINK_HEIGHT, CLAMP_HEIGHT] = [450, 320];
     await setResult(SCREEN);
     const { page, tabId, errors } = await openArticle("reduce");
-    await page.setViewportSize({ width: SCREEN_WIDTH, height: 650 });
+    await page.setViewportSize({ width: SCREEN_WIDTH, height: LOW_HEIGHT });
     const started = await send({ type: "START", tabId });
     check("K: 1 画面の見本で START が done を返す", started.status === "done", JSON.stringify(started));
     const viewer = await viewerOf(page);
-    await viewer?.waitForFunction((c) => document.querySelector(`body > main.${c}`)?.style.minHeight === "650px", SCREEN_CLASS, { timeout: 3000 }).catch(() => {});
+    await waitFitted(viewer, LOW_HEIGHT);
     const low = await readLayout(viewer);
     check("K: 1280×650 では、縮めずにスクロールなしで収まる", low.scale === 1 && low.scrollHeight <= low.clientHeight + 1, JSON.stringify(low));
     await page.setViewportSize({ width: SCREEN_WIDTH, height: SHRINK_HEIGHT });
-    await viewer
-      ?.waitForFunction((c) => /scale\(/.test(document.querySelector(`body > main.${c}`)?.style.transform ?? ""), SCREEN_CLASS, { timeout: 3000 })
-      .catch(() => {});
+    await waitFitted(viewer, SHRINK_HEIGHT);
     const shrunk = await readLayout(viewer);
     check("K: 1280×450 では縮小（scale < 1）と絶対配置が適用される",
       shrunk.scale < 1 && shrunk.scale >= SCREEN_MIN_SCALE && shrunk.position === "absolute", JSON.stringify(shrunk));
@@ -58,16 +65,7 @@ export async function runScreenChecks({ check, send, setResult, openArticle, vie
 
     // 下限超過（1280×320）: 倍率は下限で止まり、視覚下端まで縦スクロールできるが、縮小前の高さによる余計な下部余白は出ない
     await page.setViewportSize({ width: SCREEN_WIDTH, height: CLAMP_HEIGHT });
-    await viewer
-      ?.waitForFunction(
-        ([c, min]) => {
-          const m = /scale\(([\d.]+)\)/.exec(document.querySelector(`body > main.${c}`)?.style.transform ?? "");
-          return m !== null && Math.abs(Number(m[1]) - min) < 0.001;
-        },
-        [SCREEN_CLASS, SCREEN_MIN_SCALE],
-        { timeout: 3000 },
-      )
-      .catch(() => {});
+    await waitFitted(viewer, CLAMP_HEIGHT);
     const clamped = await readLayout(viewer);
     check("K: 下限超過時は下限倍率で縦スクロールを保ち、縮小前の高さによる余計な下部余白が出ない",
       Math.abs(clamped.scale - SCREEN_MIN_SCALE) < 0.001
@@ -77,9 +75,7 @@ export async function runScreenChecks({ check, send, setResult, openArticle, vie
 
     // 収まる画面（1280×800）へ広げると、縮小と絶対配置が外れて通常フローに戻る
     await page.setViewportSize({ width: SCREEN_WIDTH, height: SCREEN_HEIGHT });
-    await viewer
-      ?.waitForFunction((c) => document.querySelector(`body > main.${c}`)?.style.transform === "", SCREEN_CLASS, { timeout: 3000 })
-      .catch(() => {});
+    await waitFitted(viewer, SCREEN_HEIGHT);
     const restored = await readLayout(viewer);
     check("K: 収まる画面へ広げると倍率 1 に戻り、絶対配置と transform が外れる",
       restored.scale === 1
@@ -101,9 +97,7 @@ export async function runScreenChecks({ check, send, setResult, openArticle, vie
     await wide.page.setViewportSize({ width: SCREEN_WIDTH, height: SHRINK_HEIGHT });
     await send({ type: "START", tabId: wide.tabId });
     const wideViewer = await viewerOf(wide.page);
-    await wideViewer
-      ?.waitForFunction((c) => /scale\(/.test(document.querySelector(`body > main.${c}`)?.style.transform ?? ""), SCREEN_CLASS, { timeout: 3000 })
-      .catch(() => {});
+    await waitFitted(wideViewer, SHRINK_HEIGHT);
     const wideLayout = await readLayout(wideViewer);
     check("K: 幅広の表がある縮小画面でも、横スクロールが維持され縦スクロールは出ない",
       wideLayout.scale < 1

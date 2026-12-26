@@ -112,6 +112,13 @@ const ICON_RULES = `
 ${ICON_NAMES.map((name) => `.viz-icon[data-icon="${name}"]{display:inline-block;--viz-icon:url("${iconDataUrl(name)}")}`).join("\n")}
 `;
 
+// 背景（背景色 + マスク・グラデーション）で描く部品は、強制配色（ハイコントラスト）と、背景なしの印刷で消える。
+// 「あり」の丸が消えると、表のセルが空欄に見えるので、その場面でも描かせる（SVG の図形は、消えない）。
+const ALWAYS_PAINTED = `
+.viz-yes,.viz-rating,.viz-icon,.viz-steps{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+@media (forced-colors:active){:is(.viz-yes,.viz-rating,.viz-icon)[class]{forced-color-adjust:none;--muted:CanvasText;color:CanvasText}}
+`;
+
 // 図（SVG）の部品。クラスなしの main では、viewBox の幅を FIGURE_WIDTH に固定し、最大幅も同じにする（文字が本文とそろう）。
 // 塗りの濃さは、点の大きさ（viz-tone-1〜5 の --viz-k = 点の半径 ÷ 点の間隔）で表す。0.5 を超えると、点がつながる。
 // - viz-node（箱）: 網点の太い枠。内側は地の色のままなので、中の文字の台を兼ねる。viz-fill を足すと、全面が網点になる。
@@ -160,6 +167,9 @@ svg.viz-fig :is(.viz-title,.viz-label,.viz-value,.viz-caption){paint-order:strok
 //   収める（fit.ts。最終手段）。段や section の最小の高さを 0 にすると、はみ出した中身が、下の段に重なって読めなくなる。
 // - 主図の見出しの 1 行目は、右端を空ける（float）。ページ側の「元の表示に戻す」ボタン（overlayDom.ts の .close）が、
 //   右上に重なるため。縮小の下限（0.75 倍）でも空くように、170px にしてある。
+// - 題名の区画の数値タイルは、横幅を等分し、数値が入る限り 1 段に並べる（説明は、入らなければタイルの中で折り返す）。
+//   タイルごと折り返すと、左の列が 80px 高くなり、字幅の広いフォント（Linux の DejaVu Sans・メイリオ）で、全体の縮小が
+//   発動していた。
 // - 図は、枠の残りの高さに合わせて縮む（flex。比率は viewBox のまま、preserveAspectRatio の既定で中央に収める）。
 // - main の min-height:100vh は、仮の値。viewer（fit.ts）が、横のスクロールバーを除いた画面の高さ（px）で上書きする（#93）。
 const S = `main.${SCREEN_CLASS}`;
@@ -198,14 +208,15 @@ ${MAIN} :is(th,.viz-note){font-size:.9rem}
 ${S} td{vertical-align:middle}
 ${S} tr:last-child:not(.viz-accent)>td{border-bottom:0}
 ${S} .viz-tiles{gap:8px 28px;margin:4px 0 6px}
-${TITLE}>.viz-tiles{margin:auto 0 10px}
+${TITLE}>.viz-tiles{margin:auto 0 10px;gap:8px 16px}
+${TITLE}>.viz-tiles>.viz-tile{flex:1 1 0;min-width:min-content;font-size:.85rem;word-break:auto-phrase}
 ${S} svg.viz-fig{flex:1 1 0;min-height:120px;width:100%;height:auto;max-width:none;margin:4px 0}
 ${TITLE} svg.viz-fig{flex:none;max-height:40vh}
 ${CARDS} .viz-caption{font-size:15px}
 ${CARDS} .viz-label,${CARDS} .viz-value{font-size:16px}
 `;
 
-export const KIT_CSS = `${UNLAYERED}@layer viz-kit{@property --viz-r{syntax:"<length>";inherits:false;initial-value:0px}${BASE}${COMPONENTS}${ICON_RULES}${FIGURE}${SCREEN}}`;
+export const KIT_CSS = `${UNLAYERED}@layer viz-kit{@property --viz-r{syntax:"<length>";inherits:false;initial-value:0px}${BASE}${COMPONENTS}${ICON_RULES}${ALWAYS_PAINTED}${FIGURE}${SCREEN}}`;
 
 export const KIT_STYLE_ID = "viz-kit";
 

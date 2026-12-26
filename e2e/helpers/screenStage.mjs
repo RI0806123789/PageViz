@@ -17,6 +17,12 @@ const EXTRA = [
   `<section><h2>状態の移り変わり</h2><svg class="viz-fig" viewBox="0 0 480 160"><rect class="viz-node" x="16" y="48" width="130" height="52" rx="8"/><text class="viz-label viz-mid" x="81" y="79">実行可能</text><rect class="viz-node viz-tone-4" x="175" y="48" width="130" height="52" rx="8"/><text class="viz-label viz-mid" x="240" y="79">実行中</text><rect class="viz-node" x="334" y="48" width="130" height="52" rx="8"/><text class="viz-label viz-mid" x="399" y="79">終了</text><path class="viz-arrow" d="M151 74H163"/><path class="viz-arrow" d="M310 74H322"/><text class="viz-caption" x="16" y="144">中断されると実行可能に戻る</text></svg></section>`,
   `<section><h2>用語</h2><table><thead><tr><th>用語</th><th>意味</th></tr></thead><tbody><tr><td>飢餓</td><td>待たされ続ける</td></tr><tr><td>エージング</td><td>優先度を上げる</td></tr></tbody></table></section>`,
 ];
+// draw.mjs の K で、縮めずに収まることを確かめる、低い画面の高さ
+export const LOW_HEIGHT = 650;
+// 字幅が DejaVu Sans に近い Verdana（Windows・macOS）と、DejaVu Sans（Linux）
+const WIDE_FONT = `<style>main.viz-screen{font-family:Verdana,"DejaVu Sans",sans-serif}</style>`;
+// 背景（背景色 + マスク・グラデーション）で描く部品
+const FORCED = `<title>強制配色</title></head><body><main><p><span class="viz-yes">あり</span> <span class="viz-yes viz-accent">あり</span> <span class="viz-no">なし</span> <i class="viz-icon" data-icon="clock"></i> <span class="viz-rating" style="--v:4"></span></p></main></body></html>`;
 const FIGURES = { flow: FLOW, bar: BAR, table: TABLE };
 
 /** 図表を count 個、主図を main の種類にした見本を作る。 */
@@ -95,6 +101,35 @@ export async function runStageChecks({ check, context }) {
     check(`K: [${scheme}] 段組み: 図表 3〜4 個は、1280×800 にスクロールなしで収まる`, scrolled.length === 0, scrolled.slice(0, 5).join(" | "));
     check(`K: [${scheme}] 段組み: 図表が 1 個から 4 個まで順に届いても、主図の位置と大きさが変わらない`, moved.length === 0, moved.slice(0, 3).join(" | "));
     check(`K: [${scheme}] 段組み: 図表 4 個のとき、主図の文字は 14px 以上・下段は 10px 以上`, small.length === 0, small.slice(0, 3).join(" | "));
+
+    // 字幅の広いフォント（Linux の DejaVu Sans・メイリオなど）でも、数値タイルが 2 段に折り返さず、低い画面に収まる
+    await page.setViewportSize({ width: SCREEN_WIDTH, height: LOW_HEIGHT });
+    await page.setContent(prepareDocument(FIXTURE.replace("</head>", `${WIDE_FONT}</head>`)));
+    const wide = await page.evaluate(() => ({
+      height: document.documentElement.scrollHeight,
+      tileRows: new Set([...document.querySelectorAll(".viz-tile")].map((el) => Math.round(el.getBoundingClientRect().top))).size,
+    }));
+    check(`K: [${scheme}] 段組み: 字幅の広いフォントでも、数値タイル 3 つが 1 段に並び、1280×${LOW_HEIGHT} に収まる`,
+      wide.tileRows === 1 && wide.height <= LOW_HEIGHT + 1, JSON.stringify(wide));
+    await page.setViewportSize({ width: SCREEN_WIDTH, height: SCREEN_HEIGHT });
+
+    // 強制配色（ハイコントラスト）では、背景色が地の色に置き換わる。背景で描く部品が、消えないこと
+    await page.emulateMedia({ colorScheme: scheme, forcedColors: "active" });
+    await page.setContent(prepareDocument(FORCED));
+    const parts = await page.evaluate(() => {
+      const bg = getComputedStyle(document.body).backgroundColor.match(/\d+/g).slice(0, 3).map(Number);
+      return { bg, boxes: [...document.querySelectorAll("p>*")].map((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return { name: el.className, x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
+      }) };
+    });
+    const forcedPng = await page.screenshot();
+    for (const { name, ...clip } of parts.boxes) {
+      const pixels = await regionOf(forcedPng, clip);
+      const inked = pixels.filter((px) => !near(px, parts.bg, 40)).length;
+      check(`K: [${scheme}] 強制配色: ${name} が、地に溶けずに見える`, inked >= pixels.length * 0.08, `地と違う画素=${inked}/${pixels.length}`);
+    }
+    await page.emulateMedia({ colorScheme: scheme, forcedColors: "none" });
 
     // 地（色面・カードの地がない）と、下の行の区画の上端の太い罫線の画素
     await show(4, "flow", true);

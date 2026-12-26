@@ -41,6 +41,10 @@ describe("部品集の CSS: 色", () => {
     expect(KIT_CSS).not.toMatch(/primary|caution|positive|surface|viz-stage|viz-tint/);
   });
 
+  it("背景で描く部品は、背景なしの印刷でも省かれない（「あり」の丸が消えると、空欄に見える）", () => {
+    expect(cssWithoutData).toMatch(/\.viz-yes,\.viz-rating,\.viz-icon,\.viz-steps\{[^}]*[^-]print-color-adjust:exact\}/);
+  });
+
   it("長所と短所は、色だけでなく ✓・✕ の記号でも区別する", () => {
     expect(KIT_CSS).toContain('.viz-pros li::before{content:"✓"');
     expect(KIT_CSS).toContain('.viz-cons li::before{content:"✕"');
