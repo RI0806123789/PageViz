@@ -1,9 +1,14 @@
+import { useId } from "react";
 import { Header } from "../ui/Header";
 import { buildModelOptions, describeModelHint } from "./modelSelection";
 import { useOptionsController } from "./useOptionsController";
 
 // 設定画面の描画。状態と操作（非同期の競合の扱いを含む）は useOptionsController.ts（#126）。
 export function Options() {
+  const keyId = useId();
+  const keyHintId = useId();
+  const modelId = useId();
+  const modelHintId = useId();
   const {
     apiKey,
     keyInput,
@@ -37,9 +42,11 @@ export function Options() {
         }}
       >
         <section className="card">
-          <label>
-            Gemini API キー
+          <div className="field">
+            <label htmlFor={keyId}>Gemini API キー</label>
             <input
+              id={keyId}
+              aria-describedby={keyHintId}
               type="password"
               autoComplete="off"
               disabled={busy}
@@ -47,14 +54,14 @@ export function Options() {
               placeholder={apiKey ? "設定済み（新しく入力すると上書きします）" : "Gemini API キーを入力"}
               onChange={(event) => setKeyInput(event.target.value)}
             />
-            <span className="hint">
+            <span id={keyHintId} className="hint">
               ご自身のキーを使います。このブラウザ内にだけ保存され、同期や外部への送信（Gemini API
               の呼び出しを除く）はされません。取得先:{" "}
               <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
                 Google AI Studio
               </a>
             </span>
-          </label>
+          </div>
           <div className="row">
             <button type="button" disabled={busy} onClick={() => void authenticate()}>
               {loading ? "確認中…" : "認証してモデルを取得"}
@@ -68,9 +75,11 @@ export function Options() {
         </section>
 
         <section className="card">
-          <label>
-            モデル
+          <div className="field">
+            <label htmlFor={modelId}>モデル</label>
             <select
+              id={modelId}
+              aria-describedby={modelHintId}
               value={selectedModel}
               disabled={!hasUsableModels || busy}
               onChange={(event) => setSelectedModel(event.target.value)}
@@ -81,10 +90,10 @@ export function Options() {
                 </option>
               ))}
             </select>
-            <span className="hint">
+            <span id={modelHintId} className="hint">
               {describeModelHint(models)}
             </span>
-          </label>
+          </div>
         </section>
 
         {notice && (
