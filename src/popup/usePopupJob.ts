@@ -41,7 +41,7 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
   // 初期 GET_STATE 待機中に storage.onChanged や操作が起きたかを記録する旗
   const hasLiveUpdateRef = useRef(false);
   // START / RESTORE の多重送信を防ぐ同期ロック（CANCEL はロックに妨げられない）
-  const busyRef = useRef(false);
+  const busyRef = useRef<"START" | "RESTORE" | null>(null);
   const acceptingRef = useRef(false);
   // 「中止」を送って、応答を待っている間。中止の前にサービスワーカーが書いた状態（loading など）が遅れて届いても、
   // 画面を「処理中」に戻したり、「生成を中止しました」の案内を消したりしない（#50）。
@@ -92,6 +92,9 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
     const unsubscribe = deps.subscribeJobState(tabId, (next) => {
       if (!active || (cancellingRef.current && next.status !== "idle")) return;
       hasLiveUpdateRef.current = true;
+      // ページ側で閉じると START の応答より先に待機に戻る。次の操作をすぐ受け付ける。
+      // 同意・キー未設定の案内は idle の後の応答で届くため、世代は次の操作で進める。
+      if (next.status !== "loading" && busyRef.current === "START") busyRef.current = null;
       applyJob(next);
     });
     void send({ type: "GET_STATE", tabId })
@@ -110,7 +113,7 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
 
   const start = useCallback(async () => {
     if (tabId === null || busyRef.current) return;
-    busyRef.current = true;
+    busyRef.current = "START";
     hasLiveUpdateRef.current = true;
     cancellingRef.current = false; // 新しい処理の状態は、受け取る
     const seq = ++opSeqRef.current;
@@ -135,13 +138,13 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
       if (!mountedRef.current || opSeqRef.current !== seq) return;
       applyJob(errorOf("拡張機能のバックグラウンド処理と通信できませんでした。もう一度お試しください。"));
     } finally {
-      if (opSeqRef.current === seq) busyRef.current = false;
+      if (opSeqRef.current === seq) busyRef.current = null;
     }
   }, [tabId, send, applyJob, mountedRef]);
 
   const restore = useCallback(async () => {
     if (tabId === null || busyRef.current) return;
-    busyRef.current = true;
+    busyRef.current = "RESTORE";
     setSubmitting(true);
     hasLiveUpdateRef.current = true;
     const seq = ++opSeqRef.current;
@@ -155,17 +158,20 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
       if (!mountedRef.current || opSeqRef.current !== seq) return;
       applyJob(errorOf("元の表示に戻せませんでした。ページを再読み込みしてください。"));
     } finally {
-      if (opSeqRef.current === seq) busyRef.current = false;
-      if (mountedRef.current) setSubmitting(false);
+      if (opSeqRef.current === seq) {
+        busyRef.current = null;
+        if (mountedRef.current) setSubmitting(false);
+      }
     }
   }, [tabId, send, applyJob, mountedRef]);
 
   // 「中止」: Gemini への通信を打ち切り、待機に戻す。元のページには何もしない。
   const cancel = useCallback(async () => {
     if (tabId === null) return;
-    busyRef.current = false; // 直後の再実行（START）を妨げない
+    busyRef.current = null; // 直後の再実行（START）を妨げない
     hasLiveUpdateRef.current = true;
     const seq = ++opSeqRef.current;
+    setSubmitting(false);
     cancellingRef.current = true;
     setCancelled(true);
     setJob(idleState()); // すぐに画面を戻す（サービスワーカーの応答を待たない）

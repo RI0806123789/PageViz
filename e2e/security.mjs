@@ -18,7 +18,7 @@
 import { createPixelReader } from "./helpers/pixels.mjs";
 import { runBeforeToggleChecks } from "./helpers/securityBeforeToggle.mjs";
 import { runConnectionChecks } from "./helpers/securityConnection.mjs";
-import { DESKTOP_LAUNCH, findViewerFrame, hasOverlay, mockGemini, openSender, overlayGone, seedStorage, sleep, tabIdOf, waitForViewerFrame } from "./helpers/shared.mjs";
+import { DESKTOP_LAUNCH, findViewerFrame, hasOverlay, mockGemini, openSender, overlayGone, seedStorage, sleep, openArticlePage, waitForViewerFrame } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 import { runDocumentChecks } from "./helpers/securityDocument.mjs";
 import { runHostChecks } from "./helpers/securityHost.mjs";
@@ -70,12 +70,7 @@ await runSuite("security", { serve, launch: DESKTOP_LAUNCH }, async ({ context, 
   const { send } = await openSender(context, id);
 
   const viewerOf = (page) => waitForViewerFrame(page);
-  const open = async () => {
-    const page = await context.newPage();
-    await page.goto(url("/"));
-    await page.bringToFront();
-    return { page, tabId: await tabIdOf(sw, `${origin}/*`) };
-  };
+  const open = () => openArticlePage(context, sw, url("/"));
   const restore = async (page, tabId) => {
     await send({ type: "RESTORE", tabId });
     await overlayGone(page);

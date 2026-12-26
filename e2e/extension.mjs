@@ -1,6 +1,6 @@
 // E2E: 実際の Chromium に dist を読み込み、Gemini 応答だけを差し替えて、抽出 → 生成 → 上書き表示 → 復元と各エラー経路を検証する。
 // 事前に: npm run build && npx playwright install chromium
-import { consentValue, findViewerFrame, hasOverlay, openSender, overlayGone, setStorage as setStorageIn, tabIdOf as tabIdOfPattern } from "./helpers/shared.mjs";
+import { clickOverlayClose, consentValue, findViewerFrame, hasOverlay, openSender, overlayGone, setStorage as setStorageIn, tabIdOf as tabIdOfPattern } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 import { checkStorageAccess } from "./helpers/storageAccess.mjs";
 
@@ -107,11 +107,7 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   const afterStale = await jobState(tabId);
   check("古い閉鎖通知は新しい完了状態と表示を消さない",
     afterStale.status === "done" && afterStale.streamId === second.streamId && await hasOverlay(page));
-  // 閉じるボタンは、表示を始めた次の描画（requestAnimationFrame）で、押せるようになる。START の返答が速いと、
-  // その前にクリックして空振りする（変更前のビルドでも起きることを確かめた）ので、2 フレーム進むのを待つ。
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const vp = page.viewportSize();
-  await page.mouse.click(vp.width - 60, 28);
+  await clickOverlayClose(page);
   check("ページ上のボタンで閉じられる", await overlayGone(page));
   check("閉じた後、状態が idle に戻る", (await jobState(tabId)).status === "idle");
 

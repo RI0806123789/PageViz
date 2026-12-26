@@ -93,11 +93,99 @@ describe("usePopupJob", () => {
     expect(hook.current().job).toEqual({ status: "idle" });
   });
 
+  it.each<JobState>([
+    { status: "idle" },
+    { status: "done" },
+    { status: "error", code: "UNKNOWN", message: "失敗" },
+  ])("START の応答前でも $status の通知で次の操作を受け付ける", async (terminal) => {
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    const { deps, emit } = makeDeps(async () => ({ status: "idle" }));
+    const hook = renderHookForTest(() => usePopupJob(deps));
+    unmount = hook.unmount;
+    await flush();
+    vi.mocked(deps.sendMessage).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const pending = hook.current().start();
+    emit(loading);
+    void hook.current().start();
+    expect(deps.sendMessage).toHaveBeenCalledTimes(2); // GET_STATE と最初の START
+
+    emit(terminal);
+    await flush();
+    const next = hook.current().start();
+    expect(deps.sendMessage).toHaveBeenCalledTimes(3);
+    first.resolve({ status: "done" });
+    await pending;
+    await flush();
+    expect(hook.current().job.status).toBe("loading");
+    await hook.current().start();
+    expect(deps.sendMessage).toHaveBeenCalledTimes(3);
+    second.resolve({ status: "idle" });
+    await next;
+  });
+
+  it("解除中の通知で二重送信を許さず、古い RESTORE の応答で次の解除中の表示を消さない", async () => {
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    const { deps, emit } = makeDeps(async () => ({ status: "done" }));
+    const hook = renderHookForTest(() => usePopupJob(deps));
+    unmount = hook.unmount;
+    await flush();
+    vi.mocked(deps.sendMessage).mockReturnValueOnce(first.promise);
+    const pending = hook.current().restore();
+    emit({ status: "idle" });
+    await hook.current().restore();
+    await flush();
+    expect(deps.sendMessage).toHaveBeenCalledTimes(2);
+    expect(deps.sendMessage).toHaveBeenLastCalledWith({ type: "RESTORE", tabId: TAB });
+    expect(hook.current().submitting).toBe(true);
+
+    await hook.current().cancel();
+    await flush();
+    expect(hook.current().submitting).toBe(false);
+    vi.mocked(deps.sendMessage).mockReturnValueOnce(second.promise);
+    const next = hook.current().restore();
+    first.resolve({ status: "idle" });
+    await pending;
+    await flush();
+    expect(hook.current()).toMatchObject({ submitting: true, job: { status: "done" } });
+    second.resolve({ status: "idle" });
+    await next;
+    await flush();
+    expect(hook.current()).toMatchObject({ submitting: false, job: { status: "idle" } });
+  });
+
+  it("解除の通信に失敗したらエラーを表示し、再試行を受け付ける", async () => {
+    const { deps } = makeDeps(async (request) => request.type === "RESTORE" ? { status: "idle" } : { status: "done" });
+    const hook = renderHookForTest(() => usePopupJob(deps));
+    unmount = hook.unmount;
+    await flush();
+    vi.mocked(deps.sendMessage).mockRejectedValueOnce(new Error("通信失敗"));
+    await hook.current().restore();
+    await flush();
+    expect(hook.current()).toMatchObject({ submitting: false, job: { status: "error", code: "UNKNOWN" } });
+    await hook.current().restore();
+    await flush();
+    expect(hook.current()).toMatchObject({ submitting: false, job: { status: "idle" } });
+  });
+
+  it("中止が間に合わず CANCEL が done を返したら、中止の案内を消して完了を表示する（#91）", async () => {
+    const { deps } = makeDeps(async (request) => request.type === "CANCEL" ? { status: "done" } : loading);
+    const hook = renderHookForTest(() => usePopupJob(deps));
+    unmount = hook.unmount;
+    await flush();
+    await hook.current().cancel();
+    await flush();
+    expect(hook.current()).toMatchObject({ cancelled: false, job: { status: "done" } });
+  });
+
   it("START が NO_API_KEY なら、待機に戻して、キーの案内を出す。NO_CONSENT なら、同意の画面を出す", async () => {
     let code = "NO_API_KEY";
-    const { deps } = makeDeps(async (request) =>
-      request.type === "START" ? { status: "error", code, message: "m" } : { status: "idle" },
-    );
+    const { deps, emit } = makeDeps(async (request) => {
+      if (request.type !== "START") return { status: "idle" };
+      emit({ status: "idle" });
+      return { status: "error", code, message: "m" };
+    });
     const hook = renderHookForTest(() => usePopupJob(deps));
     unmount = hook.unmount;
     await flush();

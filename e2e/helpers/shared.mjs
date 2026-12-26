@@ -52,14 +52,14 @@ export const setStorage = (sw, items) => sw.evaluate((i) => chrome.storage.local
 export const seedStorage = (sw, { apiKey = "k" } = {}) => setStorage(sw, { apiKey, consent: consentValue() });
 
 /** Gemini の応答（全体が 1 つの JSON）の本文。html を、そのまま 1 つのパートに入れる。 */
-const geminiBody = (html) =>
-  JSON.stringify({ candidates: [{ content: { parts: [{ text: html }] }, finishReason: "STOP" }] });
+const geminiBody = (html, finishReason) =>
+  JSON.stringify({ candidates: [{ content: { parts: [{ text: html }] }, finishReason }] });
 
 /** サービスワーカーの fetch を、常に html を返すものに差し替える。 */
-export const mockGemini = (sw, html) =>
+export const mockGemini = (sw, html, { finishReason = "STOP" } = {}) =>
   sw.evaluate((body) => {
     self.fetch = async () => new Response(body);
-  }, geminiBody(html));
+  }, geminiBody(html, finishReason));
 
 /** SSE の 1 イベント。finishReason を渡すと、最後のチャンクになる。 */
 export const sseEvent = (text, finishReason) =>
@@ -145,3 +145,24 @@ export const overlayGone = (page, timeout = 4000) =>
 /** オーバーレイが現れるまで待つ。現れたら true、時間切れなら false。 */
 export const overlayShown = (page, timeout = 4000) =>
   page.waitForFunction(() => !!document.getElementById("pageviz-root"), null, { timeout }).then(() => true, () => false);
+
+/** 前面に出した記事のタブと、読み込み時からのページエラーを返す。 */
+export async function openArticlePage(context, sw, articleUrl, { reducedMotion, viewport } = {}) {
+  const page = await context.newPage();
+  if (viewport) await page.setViewportSize(viewport);
+  if (reducedMotion) await page.emulateMedia({ reducedMotion });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  await page.goto(articleUrl);
+  await page.bringToFront();
+  const tabId = await tabIdOf(sw, `${new URL(articleUrl).origin}/*`);
+  return { page, tabId, errors };
+}
+
+// 閉じた Shadow DOM の右上にある「元の表示に戻す」の内側を押す。
+export async function clickOverlayClose(page) {
+  // 表示直後にボタンが押せるようになるまで 2 フレーム待つ。
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const width = await page.evaluate(() => window.innerWidth);
+  await page.mouse.click(width - 60, 28);
+}

@@ -5,7 +5,7 @@
 // lint の例外: unbound-method。生成物の手口を再現するため、組み込みのメソッドを、退避して差し替え、元に戻す（それが目的）。
 /* oxlint-disable typescript/unbound-method */
 import { describe, expect, it } from "vitest";
-import { createLinkFilter, isBlockedTagName, stripLinkTags } from "./linkFilter";
+import { BLOCKED_TAG_NAMES, createLinkFilter, isBlockedTagName, stripLinkTags } from "./linkFilter";
 
 // 取り除いた場所には、空白を 1 つ置く（< の直後が空白なら、タグにならない）。
 const GAP = " ";
@@ -276,7 +276,7 @@ describe("isBlockedTagName の link（#123: 削除した isLinkName の検査を
 // #84: フレームを作る要素（iframe・frame・object・embed・fencedframe・portal）も、<link> と同じく取り除く。
 // <iframe srcdoc> の文書には、viewer の守りが入らない（prerender・WebRTC が使える）ため。
 const framesIn = (html: string): number =>
-  new DOMParser().parseFromString(html, "text/html").querySelectorAll("iframe,frame,object,embed,fencedframe,portal").length;
+  new DOMParser().parseFromString(html, "text/html").querySelectorAll(BLOCKED_TAG_NAMES.filter((name) => name !== "link").join(",")).length;
 
 describe("#84: フレームを作る要素", () => {
   it("iframe（srcdoc・文字参照で書いた <link> を含む）・frame・object・embed・fencedframe・portal の開始タグを取り除く", () => {
@@ -320,9 +320,9 @@ describe("#84: フレームを作る要素", () => {
   });
 
   it("isBlockedTagName: link と、フレームを作る要素（接頭辞つき・大文字も）", () => {
-    expect(["link", "IFRAME", "h:iframe", "frame", "Object", "embed", "fencedframe", "portal"].map(isBlockedTagName)).toEqual(
-      [true, true, true, true, true, true, true, true],
-    );
+    for (const name of [...BLOCKED_TAG_NAMES, "IFRAME", "h:iframe", "Object"]) {
+      expect(isBlockedTagName(name)).toBe(true);
+    }
     expect(["iframes", "span", "frameset", "objects", "", "div"].map(isBlockedTagName)).toEqual([false, false, false, false, false, false]);
   });
 });

@@ -112,6 +112,66 @@ describe("useOptionsController", () => {
     expect(hook.current()).toMatchObject({ apiKey: null, models: null, busy: false });
   });
 
+  it.each(["authenticate", "save", "removeKey", "withdrawConsent"] as const)(
+    "%s の開始直後は、描画を待たずに他の操作も連打も防ぐ",
+    async (operation) => {
+      const { deps } = makeDeps({ apiKey: KEY });
+      const hook = render(deps);
+      await flush();
+      const actions = hook.current();
+      const pending = actions[operation]();
+      await Promise.all([actions.authenticate(), actions.save(), actions.removeKey(), actions.withdrawConsent()]);
+      await pending;
+      await flush();
+      expect(deps.listModels).toHaveBeenCalledTimes(operation === "authenticate" ? 2 : 1);
+      expect(deps.saveSettings).toHaveBeenCalledTimes(operation === "save" ? 1 : 0);
+      expect(deps.clearApiKey).toHaveBeenCalledTimes(operation === "removeKey" ? 1 : 0);
+      expect(deps.revokeConsent).toHaveBeenCalledTimes(operation === "withdrawConsent" ? 1 : 0);
+      expect(hook.current().busy).toBe(false);
+    },
+  );
+
+  it("保存時に新しいキーの認証に失敗したら書き込まず、再試行では取得したモデルを保存する", async () => {
+    const { deps, store } = makeDeps();
+    const hook = render(deps);
+    await flush();
+    hook.current().setKeyInput(NEW_KEY);
+    await flush();
+    vi.mocked(deps.listModels).mockRejectedValueOnce(new Error("認証失敗"));
+    await hook.current().save();
+    await flush();
+    expect(deps.setApiKey).not.toHaveBeenCalled();
+    expect(deps.saveSettings).not.toHaveBeenCalled();
+    expect(hook.current()).toMatchObject({ busy: false, keyInput: NEW_KEY, notice: { kind: "error" } });
+
+    const actions = hook.current();
+    vi.mocked(deps.saveSettings).mockImplementationOnce(async ({ model }) => {
+      // 認証が済んでも、設定の書き込み中は同じ描画の削除操作を受け付けない。
+      await actions.removeKey();
+      store.model = model;
+    });
+    await actions.save();
+    await flush();
+    expect(deps.clearApiKey).not.toHaveBeenCalled();
+    expect(deps.setApiKey).toHaveBeenCalledBefore(vi.mocked(deps.saveSettings));
+    expect(store).toMatchObject({ apiKey: NEW_KEY, model: "gemini-a" });
+    expect(hook.current()).toMatchObject({ busy: false, keyInput: "", models: MODELS });
+  });
+
+  it("キーの削除に失敗したら一覧を保ち、再試行でキーと一覧を消す", async () => {
+    const { deps, store } = makeDeps({ apiKey: KEY });
+    const hook = render(deps);
+    await flush();
+    vi.mocked(deps.clearApiKey).mockRejectedValueOnce(new Error("削除失敗"));
+    await hook.current().removeKey();
+    await flush();
+    expect(hook.current()).toMatchObject({ busy: false, apiKey: KEY, models: MODELS, notice: { kind: "error" } });
+    await hook.current().removeKey();
+    await flush();
+    expect(store.apiKey).toBeNull();
+    expect(hook.current()).toMatchObject({ busy: false, apiKey: null, models: null, notice: { kind: "ok" } });
+  });
+
   it("保存: 一覧にあるモデルを保存し、知らせる。同意の取り消しも保存する", async () => {
     const { deps } = makeDeps({ apiKey: KEY });
     const hook = render(deps);

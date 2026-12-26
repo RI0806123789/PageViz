@@ -16,20 +16,38 @@ import { decodeText } from "./privacyPatterns.mjs";
 
 /**
  * 引数の中の --env-file=<パス> を探して、パスを返す。なければ undefined。
- * 「--env-file <パス>」（空白区切り）・「--env-file」だけ・「--env-file=」（空）は、エラー。
+ * 空白区切り・値なし・空のパス・重複指定は、エラー。
  */
 export function envFileArgOf(argv) {
+  let envFileArg;
   for (const arg of argv) {
     if (arg === "--env-file") {
       throw new Error("--env-file は、--env-file=<パス> の形で指定してください（空白区切りは使えません）。");
     }
     if (arg.startsWith("--env-file=")) {
+      if (envFileArg !== undefined) throw new Error("--env-file の指定が重複しています。");
       const value = arg.slice("--env-file=".length);
       if (value.trim() === "") throw new Error("--env-file=<パス> の、パスが空です。");
-      return value;
+      envFileArg = value;
     }
   }
-  return undefined;
+  return envFileArg;
+}
+
+/** ビルドの引数を解釈する。--watch は単独でも開発ビルドになる。 */
+export function parseBuildArgs(argv) {
+  const envFileArg = envFileArgOf(argv);
+  const flags = new Set();
+  for (const arg of argv) {
+    if (arg.startsWith("--env-file=")) continue;
+    if (arg !== "--dev" && arg !== "--watch") {
+      throw new Error("ビルドに指定できる引数は --dev・--watch・--env-file=<パス> だけです。");
+    }
+    if (flags.has(arg)) throw new Error(`${arg} の指定が重複しています。`);
+    flags.add(arg);
+  }
+  const watch = flags.has("--watch");
+  return { dev: watch || flags.has("--dev"), watch, envFileArg };
 }
 
 /** 読み込むファイルのパス。--env-file があればそれ、なければ root/.env。 */

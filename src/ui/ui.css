@@ -184,8 +184,9 @@ button.link:hover:not(:disabled) { background: none; color: var(--fg); text-deco
 /* ---- 設定画面 ---- */
 form { display: flex; flex-direction: column; gap: 16px; }
 section { display: flex; flex-direction: column; gap: 10px; }
-label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 13px; }
-label .hint { font-weight: 400; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.field label { font-weight: 600; }
+.field .hint { color: var(--muted); font-size: 12px; line-height: 1.6; }
 input[type="text"], input[type="password"] {
   padding: 10px 12px;
   border: 1px solid var(--border-strong);

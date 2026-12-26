@@ -2,6 +2,7 @@
 // 流れ全体の競合は jobCoordinator.test.ts が確かめる。ここは、部品の約束だけ。
 import { describe, expect, it, vi } from "vitest";
 import type { JobState } from "../shared/messages";
+import { createTabLifecycle } from "./tabLifecycle";
 import { type RunningJob, createTabStateStore } from "./tabStateStore";
 
 const TAB = 1;
@@ -16,6 +17,25 @@ const job = (revision: number): RunningJob => ({
 });
 
 describe("createTabStateStore", () => {
+  it("生成中にタブを閉じると、処理を打ち切り、打ち切りの印も消す", async () => {
+    const setJobState = vi.fn(async () => undefined);
+    const store = createTabStateStore(setJobState);
+    const lifecycle = createTabLifecycle(store, {
+      setJobState,
+      getJobState: vi.fn(),
+      loadPageUrl: vi.fn(),
+      removePageUrl: vi.fn(),
+      sendToTab: vi.fn(),
+    });
+    const running = job(store.nextRevision(TAB));
+    store.register(TAB, running);
+
+    await lifecycle.handleTabRemoved(TAB);
+    expect(running.controller.signal.aborted).toBe(true);
+    expect(store.isRemoved(TAB)).toBe(true);
+    expect(store.takeAborted(TAB)).toBe(false);
+  });
+
   it("interruptJob は、実行中の処理を打ち切り、世代を進める。resetIfCurrent は、その世代のままのときだけ待機を書く", async () => {
     const setJobState = vi.fn(async (_tabId: number, _state: JobState) => undefined);
     const store = createTabStateStore(setJobState);

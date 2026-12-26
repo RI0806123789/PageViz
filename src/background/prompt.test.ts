@@ -248,6 +248,7 @@ describe("図表の量（もっと図や表で伝える）", () => {
   it("見出しごとに図表を作らせない（1 画面に収めるため。#80）", () => {
     expect(SYSTEM_INSTRUCTION).not.toContain("見出しごとに、少なくとも 1 つ");
     expect(SYSTEM_INSTRUCTION).toContain("見出しごとに図表を作らない");
+    expect(SYSTEM_INSTRUCTION).toContain("<page_outline> は、要点を選ぶ手がかりとして使う。");
   });
 
   it("全体像の図を 2 つ目の section に置き、まとめは 1 つ目の結論が兼ねるよう指示している", () => {
@@ -407,6 +408,11 @@ describe("buildUserText", () => {
 
   it("本文を <page_content> で囲む", () => {
     expect(buildUserText(page)).toContain("<page_content>\n本文\n</page_content>");
+  });
+
+  it("見出しがないページでも <page_outline> には集計だけを入れる", () => {
+    const out = buildUserText({ ...page, text: "- 太陽光\n- 蓄電池" });
+    expect(out).toContain("<page_outline>\n見出し: なし\n表: 0 個\n箇条書き: 1 個\n</page_outline>");
   });
 
   it("ページの構成（見出し・表・箇条書きの数）を <page_outline> で渡す", () => {
