@@ -128,6 +128,8 @@ g:has(> .viz-node.viz-fill,> .viz-bar)>:is(text,tspan).viz-on-color,g:has(> .viz
 //   部品は変数だけを使うので、色面の上でも読める。クラスなしの main（従来の縦 1 列）には、何も当てない。
 // - 段は fr（中身より小さくはしない）。中身が画面より高いと、main が画面より高くなり、viewer が全体を縮めて
 //   収める（fit.ts。最終手段）。段や section の最小の高さを 0 にすると、はみ出した中身が、下の段に重なって読めなくなる。
+// - 主図の見出しの 1 行目は、右端を空ける（float）。ページ側の「元の表示に戻す」ボタン（overlayDom.ts の .close）が、
+//   右上に重なるため。縮小の下限（0.75 倍）でも空くように、170px にしてある。
 // - 図は、枠の残りの高さに合わせて縮む（flex。比率は viewBox のまま、preserveAspectRatio の既定で中央に収める）。
 // - main の min-height:100vh は、仮の値。viewer（fit.ts）が、横のスクロールバーを除いた画面の高さ（px）で上書きする（#93）。
 const S = `main.${SCREEN_CLASS}`;
@@ -163,6 +165,7 @@ ${TITLE} a,${MAIN} a{color:var(--text)}
 ${S} h1{font-size:1.95rem;line-height:1.2;letter-spacing:-.02em;margin:0 0 10px;word-break:auto-phrase;text-wrap:balance}
 ${S} h2{font-size:1.1rem;margin:0 0 6px;padding:0;border:0}
 ${MAIN} h2{font-size:1.35rem}
+${MAIN} h2::before{content:"";float:right;width:170px;height:1px}
 ${S} h3{font-size:1rem;margin:8px 0 4px}
 ${S} p{margin:0 0 6px}
 ${S} .viz-lead{font-size:1.02rem;font-weight:400;line-height:1.7;word-break:auto-phrase;text-wrap:pretty}
