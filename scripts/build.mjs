@@ -10,18 +10,23 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import react from "@vitejs/plugin-react";
-import { envFileArgOf, readGeminiKey, resolveEnvPath } from "./env.mjs";
+import { parseBuildArgs, readGeminiKey, resolveEnvPath } from "./env.mjs";
 import { scanBuildOutput } from "./leakCheck.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const watch = process.argv.includes("--watch");
-const dev = watch || process.argv.includes("--dev");
+let args;
+try {
+  args = parseBuildArgs(process.argv.slice(2));
+} catch (error) {
+  console.error(error.message);
+  process.exit(2);
+}
+const { dev, watch, envFileArg } = args;
 const watchOption = watch ? {} : null;
 
 // .env のファイルだけを読む（OS の環境変数の同名のキーは、意図せず拡張機能に埋め込まないよう、使わない）。
 // --env-file=<パス> で読み込み先を変えられる。読み込みは scripts/env.mjs（measure.mjs と共通）。
 // 指定が正しくない（空・空白区切り・存在しない）ときは、エラーで止まる（「キーなし」として、混入検査が素通りしないように）。
-const envFileArg = envFileArgOf(process.argv);
 const devApiKey = readGeminiKey(resolveEnvPath(root, envFileArg), { required: envFileArg !== undefined });
 
 // Vite は、.env の VITE_* の変数を、コードから参照できる形で、成果物に埋め込む。このプロジェクトは、そうしない
@@ -46,7 +51,7 @@ await build({
     outDir: "dist",
     emptyOutDir: false,
     watch: watchOption,
-    rollupOptions: {
+    rolldownOptions: {
       input: {
         popup: fileURLToPath(new URL("../popup.html", import.meta.url)),
         options: fileURLToPath(new URL("../options.html", import.meta.url)),
