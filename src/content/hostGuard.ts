@@ -49,6 +49,8 @@ export interface HostGuardOptions {
 
 export function guardHost(options: HostGuardOptions): void {
   const { host, frame, hostAttributes, signal } = options;
+  if (signal.aborted) return;
+
   const active = (): boolean => options.isActive() && !signal.aborted;
 
   const initialRoot = docRoot(document);

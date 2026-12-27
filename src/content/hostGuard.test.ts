@@ -83,8 +83,18 @@ describe("guardHost", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     controller.abort();
     host.remove();
+  });
+
+  it("すでに中断済みなら、見張りを始めない（#257）", () => {
+    controller.abort();
+    const observe = vi.spyOn(MutationObserver.prototype, "observe");
+    const listen = vi.spyOn(controller.signal, "addEventListener");
+    start();
+    expect(observe).not.toHaveBeenCalled();
+    expect(listen).not.toHaveBeenCalled();
   });
 
   it("何も起きなければ、何も呼ばない", async () => {

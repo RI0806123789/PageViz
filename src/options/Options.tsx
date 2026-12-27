@@ -96,11 +96,12 @@ export function Options() {
           </div>
         </section>
 
-        {notice && (
-          <p className={`notice ${notice.kind}`} role="status">
-            {notice.text}
-          </p>
-        )}
+        <div className="live-notice" role="status">
+          {notice && notice.kind !== "error" && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
+        </div>
+        <div className="live-notice" role="alert">
+          {notice?.kind === "error" && <p className="notice error">{notice.text}</p>}
+        </div>
 
         <button
           type="submit"

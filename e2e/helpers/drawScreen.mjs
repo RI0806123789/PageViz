@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ARTIFACT_PALETTE, SCREEN_CLASS, SCREEN_HEIGHT, SCREEN_MIN_SCALE, SCREEN_WIDTH, overlayGone } from "./shared.mjs";
+import { ARTIFACT_PALETTE, DOT_PITCH_PX, SCREEN_CLASS, SCREEN_HEIGHT, SCREEN_MIN_SCALE, SCREEN_WIDTH, overlayGone } from "./shared.mjs";
 import { finishDraw, isArmed, waitDrawSettled } from "./drawing.mjs";
 import { hexToRgb, near } from "./pixels.mjs";
 import { LOW_HEIGHT, compose } from "./screenStage.mjs";
@@ -109,6 +109,27 @@ export async function runScreenChecks({ check, send, setResult, openArticle, vie
     await send({ type: "RESTORE", tabId: wide.tabId });
     await overlayGone(wide.page, 3000);
     await wide.page.close();
+
+    // (3) 同期計測では収まるが、load 時に画面より高くなる図解（#258）。
+    await setResult(`<main class="${SCREEN_CLASS}">
+      <svg class="viz-fig" viewBox="0 0 100 100" style="width:100px;height:100px"></svg>
+      </main><script>window.addEventListener("load", () => {
+        document.querySelector("main").style.height = "112vh";
+      });</script>`);
+    const late = await openArticle("reduce");
+    await send({ type: "START", tabId: late.tabId });
+    const lateViewer = await viewerOf(late.page);
+    await lateViewer.waitForFunction(() => document.querySelector("main")?.style.transform, null, { timeout: 3000 }).catch(() => {});
+    const loaded = await readLayout(lateViewer);
+    const pitch = await lateViewer.evaluate(() => {
+      const svg = document.querySelector("svg.viz-fig");
+      return parseFloat(svg.style.getPropertyValue("--viz-cell")) * svg.getBoundingClientRect().width / 100;
+    });
+    check("K: load で高さが増えた図解を縮めて画面に収める",
+      loaded.scale < 1 && loaded.scrollHeight <= loaded.clientHeight + 1, JSON.stringify(loaded));
+    check("K: load 後の縮小に合わせて網点の間隔を戻す", Math.abs(pitch - DOT_PITCH_PX) < 0.01, String(pitch));
+    await send({ type: "RESTORE", tabId: late.tabId });
+    await late.page.close();
   }
 
   // ---------- L. 1 画面の描画アニメーション（#202・#206）: 主図の上にカーソルが出て、描き終えると、罫線・矢じりを含む完成形になる ----------

@@ -136,7 +136,7 @@ function onLinkAuxClick(event: MouseEvent): void {
 }
 
 // 1 画面の図解（#80）を、画面に収め（fit.ts）、図の網点の間隔を、決まった大きさに合わせる（halftone.ts。#206）。
-// 書き込み・追記のたびと、画面の大きさが変わったときに呼ぶ。
+// 書き込み・追記のたびと、読み込み後・画面の大きさが変わったときに呼ぶ。
 // 描画前の状態（draw.ts）は、透明度と切り抜きだけで、大きさを変えないので、描画の前後で、配置は変わらない。
 function fitToScreen(): void {
   try {
@@ -145,6 +145,18 @@ function fitToScreen(): void {
   } catch {
     // 無視する（縮められなくても・点の間隔がそろわなくても、図解はそのまま見える）
   }
+}
+
+// 画像の寸法や生成物の load 処理による高さの変化を、次の描画前にまとめて反映する（#258）。
+const requestFrame = window.requestAnimationFrame.bind(window);
+let fitPending = false;
+function fitAfterLoad(): void {
+  if (fitPending) return;
+  fitPending = true;
+  requestFrame(() => {
+    fitPending = false;
+    fitToScreen();
+  });
 }
 
 // 文書を開いて、書き始める。先頭に、固定の前置き（kit.ts。doctype・<head>・DNS の先読みを止める meta・部品集）を付ける。
@@ -161,6 +173,8 @@ function openDocument(html: string): void {
   addListener(window, "click", onLinkClick as EventListener, true);
   addListener(window, "auxclick", onLinkAuxClick as EventListener, true);
   addListener(window, "resize", fitToScreen as EventListener);
+  addListener(window, "load", fitAfterLoad);
+  addListener(document, "load", fitAfterLoad, true); // 画像の load は window に届かない
   writeDocument(prepareDocument(html));
   try {
     installArrowHeads(document);

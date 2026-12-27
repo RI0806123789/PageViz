@@ -78,6 +78,7 @@ describe("keepOnTopLayer", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     controller.abort();
     layer.remove();
     vi.useRealTimers();
@@ -206,6 +207,17 @@ describe("keepOnTopLayer", () => {
           disconnect = observer.disconnect;
         },
       );
+    });
+
+    it("すでに中断済みなら、見張りを始めず、載せ直しもしない（#257）", () => {
+      controller.abort();
+      const observe = vi.spyOn(MutationObserver.prototype, "observe");
+      const listen = vi.spyOn(controller.signal, "addEventListener");
+      start().promoteNow();
+      expect(observer.observe).not.toHaveBeenCalled();
+      expect(observe).not.toHaveBeenCalled();
+      expect(listen).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
     });
 
     it("見張り（sentinel）を観測する。abort で、観測をやめる", () => {
