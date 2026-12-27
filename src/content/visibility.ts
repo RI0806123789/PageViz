@@ -23,7 +23,7 @@ import {
   replaceNodeWith,
   tagOf,
 } from "./dom";
-import { clipsBackgroundToText, scaleOf, hidesOwnText, hidesSubtree, isInvisible, opacityOf } from "./visibilityCss";
+import { clipsBackgroundToText, IDENTITY, type Transform, transformOf, textScale, hidesOwnText, hidesSubtree, isInvisible, opacityOf } from "./visibilityCss";
 
 declare const prunedBrand: unique symbol;
 /**
@@ -167,8 +167,8 @@ interface Ancestry {
   hidden: boolean;
   /** 根から要素自身までの opacity の積（hidden のときは、見つけた位置までの積）。 */
   opacity: number;
-  /** 根から要素自身までの変形と zoom による倍率の積。 */
-  scale: number;
+  /** 根から要素自身までの変形と zoom による合成行列。 */
+  scale: Transform;
   /** 祖先（要素自身は含めない）が、背景を文字の形に切り抜いている。 */
   clipsText: boolean;
 }
@@ -179,7 +179,7 @@ interface Ancestry {
 // content-visibility の祖先の中の <main> を、見える本文として選んだ）。隠れていると分かったら、そこで終える。
 function inspectAncestry(el: Element): Ancestry {
   let opacity = 1;
-  let scale = 1;
+  let scale = IDENTITY;
   let clipsText = false;
   const chain: Element[] = [];
   for (let node: Element | null = el; node; node = parentElementOf(node)) chain.push(node);
@@ -192,7 +192,7 @@ function inspectAncestry(el: Element): Ancestry {
     const style = computedStyleOf(node);
     if (!style) continue;
     opacity *= opacityOf(style);
-    scale *= scaleOf(node, style);
+    scale = transformOf(node, style, scale);
     if (hidesSubtree(node, style, opacity, scale)) return { hidden: true, opacity, scale, clipsText };
     if (node !== el && clipsBackgroundToText(style)) clipsText = true;
   }
@@ -202,7 +202,7 @@ function inspectAncestry(el: Element): Ancestry {
 // live（生きた DOM の要素）と clone（その複製）の、子を並べてたどり、見えないものを clone から取り除く。
 // 不要要素（NOISE_SELECTOR）の中は、後で、まとめて取り除くので、調べない（速度のため）。
 // opacity は、live までの（live 自身を含む）opacity の積。textBackground は、祖先が背景を文字の形に切り抜いているか。
-function pruneHidden(live: Element, clone: Element, opacity: number, scale: number, textBackground: boolean): void {
+function pruneHidden(live: Element, clone: Element, opacity: number, scale: Transform, textBackground: boolean): void {
   const liveNodes = childNodesOf(live);
   // 複製の中のフォームも、名前つきの要素で childNodes を覆い隠せるので、./dom の関数で読む（#122）。
   const cloneNodes = childNodesOf(clone);
@@ -214,7 +214,7 @@ function pruneHidden(live: Element, clone: Element, opacity: number, scale: numb
   }
   const ownStyle = computedStyleOf(live);
   const clipped = textBackground || (ownStyle !== null && clipsBackgroundToText(ownStyle));
-  const ownTextHidden = ownStyle !== null && hidesOwnText(ownStyle, clipped, scale);
+  const ownTextHidden = ownStyle !== null && hidesOwnText(ownStyle, clipped, textScale(scale));
   const closed = isClosedDetails(live);
   const summary = closed ? firstSummary(liveNodes) : undefined;
 
@@ -240,7 +240,7 @@ function pruneHidden(live: Element, clone: Element, opacity: number, scale: numb
       htmlStyleOf(cloneNode).display = style.display;
     }
     const childOpacity = style ? opacity * opacityOf(style) : opacity;
-    const childScale = style ? scale * scaleOf(el, style) : scale;
+    const childScale = style ? transformOf(el, style, scale) : scale;
     if (style && hidesSubtree(el, style, childOpacity, childScale)) {
       removeChildOf(clone, cloneNode);
       return;

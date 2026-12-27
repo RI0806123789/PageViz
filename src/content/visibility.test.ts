@@ -13,6 +13,16 @@ describe("#212: 変形や文字の装飾を含む本文の可視性", () => {
   const ink = "rgb(0, 0, 0)";
 
   it.each([
+    ["scale: 0.01 1", "scale: 100 1"],
+    ["transform: matrix(0.01,0,0,1,0,0)", "transform: matrix(100,0,0,1,0,0)"],
+    ["transform: scaleX(0.01)", "transform: scaleX(100)"],
+  ])("親の %s が子で相殺された本文を残す", (parent, child) => {
+    document.body.innerHTML = `<div style="${parent}">極小<p style="${child}">本文</p></div>`;
+    expect(extractPage(document).text).toBe("本文");
+    expect(cleanClone(document.querySelector("p")!)?.textContent).toBe("本文");
+  });
+
+  it.each([
     "transform: matrix(1, 1, 1, 1, 0, 0)",
     "transform: scale(0.001)",
     "scale: 0.001",

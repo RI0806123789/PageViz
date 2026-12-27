@@ -25,39 +25,44 @@ export function opacityOf(style: CSSStyleDeclaration): number {
   return opacity;
 }
 
-// 回転では軸の成分が 0 になりうるため、列の長さで横・縦の倍率を測る。
-function magnitude(value: string): number {
+function factor(value: string): number {
   const n = parseFloat(value);
-  return Number.isFinite(n) ? Math.abs(n) / (value.endsWith("%") ? 100 : 1) : 1;
+  return Number.isFinite(n) ? n / (value.endsWith("%") ? 100 : 1) : 1;
 }
 
-// 変形が効かない通常のインラインでも zoom は効く。contents には箱がない。
-export function scaleOf(el: Element, style: CSSStyleDeclaration): number {
-  if (style.display === "contents") return 1;
-  const zoom = magnitude(style.zoom || "1");
-  if (style.display === "inline" && el instanceof HTMLElement && !INLINE_REPLACED.has(tagOf(el))) return zoom;
+// 平行移動を除いた CSS 行列。親子の変形が相殺されるため、合成後に文字の倍率を求める。
+export type Transform = readonly [number, number, number, number];
+export const IDENTITY: Transform = [1, 0, 0, 1];
 
-  let scale = zoom;
-  if (style.scale && style.scale !== "none") {
-    scale *= Math.min(...style.scale.split(/\s+/, 2).map(magnitude));
-  }
+function compose([a, b, c, d]: Transform, x: number, y: number, u: number, v: number): Transform {
+  return [a * x + c * y, b * x + d * y, a * u + c * v, b * u + d * v];
+}
+
+export function textScale([a, b, c, d]: Transform): number {
+  const longest = Math.max(Math.hypot(a, b), Math.hypot(c, d));
+  return longest === 0 ? 0 : Math.abs(a * d - b * c) / longest;
+}
+
+export function transformOf(el: Element, style: CSSStyleDeclaration, parent = IDENTITY): Transform {
+  if (style.display === "contents") return parent;
+  const zoom = factor(style.zoom || "1");
+  const inline = style.display === "inline" && el instanceof HTMLElement && !INLINE_REPLACED.has(tagOf(el));
+  const [x = 1, y = x] = !inline && style.scale ? style.scale.split(/\s+/, 2).map(factor) : [];
+  const scaled = x === 1 && y === 1 && zoom === 1 ? parent : compose(parent, x * zoom, 0, 0, y * zoom);
   const transform = style.transform;
-  if (!transform || transform === "none") return scale;
+  if (inline || !transform || transform === "none") return scaled;
   const matrix = /^matrix(3d)?\(([^()]+)\)$/.exec(transform);
   if (matrix) {
     const values = matrix[2]!.split(",").map(Number);
     const stride = matrix[1] ? 4 : 2;
-    const a = values[0]!;
-    const b = values[1]!;
-    const c = values[stride]!;
-    const d = values[stride + 1]!;
-    // 面積倍率を長い方の辺で割ると、もう一辺の垂直成分が得られる。回転は保ち、特異行列では 0。
-    const longest = Math.max(Math.hypot(a, b), Math.hypot(c, d));
-    return longest === 0 ? 0 : scale * Math.abs(a * d - b * c) / longest;
+    return compose(scaled, values[0]!, values[1]!, values[stride]!, values[stride + 1]!);
   }
   // jsdom では行列に変換されない。
-  const raw = /^scale(?:x|y|3d)?\(([^()]+)\)$/i.exec(transform);
-  return raw ? scale * Math.min(...raw[1]!.split(",", 2).map((axis) => magnitude(axis.trim()))) : scale;
+  const raw = /^scale(x|y|3d)?\(([^()]+)\)$/i.exec(transform);
+  if (!raw) return scaled;
+  const [first = 1, second = first] = raw[2]!.split(",", 2).map((axis) => factor(axis.trim()));
+  const axis = raw[1]?.toLowerCase();
+  return compose(scaled, axis === "y" ? 1 : first, 0, 0, axis === "x" ? 1 : second);
 }
 
 // 色関数の中のカンマと、影・背景レイヤー・色停止点の区切りを区別する。
@@ -112,7 +117,7 @@ function hasVisibleShadow(shadow: string, style: CSSStyleDeclaration): boolean {
   return cssList(shadow).some((layer) => {
     const color = /\b[a-z-]+\([^)]*\)|\b[a-z]+\b/i.exec(layer)?.[0];
     if (colorAlpha(!color || color === "currentcolor" ? style.color : color) < MIN_VISIBLE_ALPHA) return false;
-    const lengths = layer.replace(color ?? "", "").trim().split(/\s+/).map(magnitude);
+    const lengths = layer.replace(color ?? "", "").trim().split(/\s+/).map((length) => Math.abs(factor(length)));
     const [x = 0, y = 0, blur = 0] = lengths;
     return Math.max(x, y) <= fontSize * MAX_SHADOW_OFFSET_EM && blur <= fontSize * MAX_SHADOW_BLUR_EM;
   });
@@ -152,10 +157,10 @@ export function clipsBackgroundToText(style: CSSStyleDeclaration): boolean {
 }
 
 const INLINE_REPLACED = new Set(["img", "video", "canvas", "iframe", "embed", "object", "input"]);
-export function hidesSubtree(el: Element, style: CSSStyleDeclaration, opacity: number, scale = scaleOf(el, style)): boolean {
+export function hidesSubtree(el: Element, style: CSSStyleDeclaration, opacity: number, transform = transformOf(el, style)): boolean {
   if (style.display === "none" || style.contentVisibility === "hidden" || opacity < MIN_VISIBLE_ALPHA) return true;
-  // ボックスのない要素と、置換要素以外の HTML インラインには変形が適用されない。
-  return scale < 1e-6;
+  // 逆変形で戻せない場合だけ子孫も除く。
+  return textScale(transform) === 0;
 }
 
 // 要素の「直接の文字」が、描かれない: 見えない（visibility は継承するが、子孫が上書きできる）・文字が極小・透明な文字色
