@@ -171,11 +171,16 @@ export function clipsBackgroundToText(style: CSSStyleDeclaration): boolean {
 }
 
 const INLINE_REPLACED = new Set(["img", "video", "canvas", "iframe", "embed", "object", "input"]);
+// 回転の三角関数と行列積の丸めで境界上の値を除外しない。
+function belowThreshold(value: number, threshold: number): boolean {
+  return value < threshold * (1 - 1e-12);
+}
+
 export function hidesSubtree(el: Element, style: CSSStyleDeclaration, opacity: number, transform = transformOf(el, style)): boolean {
   if (style.display === "none" || style.contentVisibility === "hidden" || opacity < MIN_VISIBLE_ALPHA) return true;
   // 画像の代替テキストには文字サイズの判定がないため、画像自身で極小倍率を除く。
   const scale = textScale(transform);
-  return scale === 0 || (scale < 1e-6 && tagOf(el) === "img");
+  return scale === 0 || (belowThreshold(scale, 1e-6) && tagOf(el) === "img");
 }
 
 // 要素の「直接の文字」が、描かれない: 見えない（visibility は継承するが、子孫が上書きできる）・文字が極小・透明な文字色
@@ -183,7 +188,7 @@ export function hidesSubtree(el: Element, style: CSSStyleDeclaration, opacity: n
 // textBackground: 自分か祖先が、背景を文字の形に切り抜いている（透明な文字でも、背景が見える）。
 export function hidesOwnText(style: CSSStyleDeclaration, textBackground = false, scale = 1): boolean {
   if (isInvisible(style)) return true;
-  if (parseFloat(style.fontSize || "16") * scale < MIN_VISIBLE_FONT_PX) return true;
+  if (belowThreshold(parseFloat(style.fontSize || "16") * scale, MIN_VISIBLE_FONT_PX)) return true;
   return !textBackground && hasTransparentText(style);
 }
 

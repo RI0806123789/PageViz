@@ -12,6 +12,12 @@ describe("#212: 変形や文字の装飾を含む本文の可視性", () => {
   const shadow = "color: transparent; text-shadow:";
   const ink = "rgb(0, 0, 0)";
 
+  it("回転の丸め誤差があっても1pxの文字を残す", () => {
+    document.body.innerHTML = `<p style="rotate: 2deg; font-size: 1px">本文</p>
+      <p style="rotate: 2deg; font-size: 0.999px">極小</p>`;
+    expect(extractPage(document).text).toBe("本文");
+  });
+
   it("斜めに回転した画像と文字も最も縮んだ方向で判定する", () => {
     document.body.innerHTML = `本文
       <div style="scale: 0.05 1"><p style="rotate: 45deg; font-size: 16px">極小文字</p></div>
