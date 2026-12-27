@@ -15,9 +15,9 @@ describe("書き込み元ごとのフィルター（filterWrite・生成物の d
   it("生成物の document.write の保留は、viewer の書き込みに、巻き込まれない", () => {
     resetWrites();
     setDocumentWritable(true);
-    const { view, calls, documentProto } = fakeView();
+    const { view, calls } = fakeView();
     guardLinkSinks(view);
-    (documentProto as { write: (...a: unknown[]) => unknown }).write("<p>a</p><lin"); // 保留される
+    view.document.write("<p>a</p><lin"); // 保留される
     expect(filterWrite("k>x</p>")).toBe("k>x</p>"); // viewer の書き込みには、混ざらない
     expect(calls.write).toEqual([["<p>a</p>"]]);
     resetWrites();
@@ -26,7 +26,7 @@ describe("書き込み元ごとのフィルター（filterWrite・生成物の d
 });
 
 // 本物の window のかわりに、プロトタイプが、単なるオブジェクトの、偽の window を渡して、元の関数への、渡し方を確かめる。
-function fakeView() {
+function fakeView(readyState: DocumentReadyState = "loading") {
   const calls: Record<string, unknown[][]> = {};
   const recorder = (name: string) =>
     function (this: unknown, ...args: unknown[]) {
@@ -39,7 +39,9 @@ function fakeView() {
     configurable: true,
     enumerable: true,
   });
-  const documentProto: Record<string, unknown> = {};
+  const documentProto: Record<string, unknown> = {
+    get readyState() { return readyState; },
+  };
   for (const name of ["createElement", "createElementNS", "write", "writeln", "execCommand", "open", "close"]) documentProto[name] = recorder(name);
   const elementProto: Record<string, unknown> = {};
   for (const name of [
@@ -65,6 +67,9 @@ function fakeView() {
   const shadowProto: Record<string, unknown> = { setHTMLUnsafe: recorder("shadow.setHTMLUnsafe") };
   Object.defineProperty(shadowProto, "innerHTML", accessor("shadow.innerHTML"));
   const view = {
+    document: Object.create(documentProto) as Document,
+    stop: recorder("stop"),
+    Window: { prototype: { stop: recorder("stop") } },
     Document: Object.assign(function () {}, {
       prototype: documentProto,
       parseHTMLUnsafe: recorder("parseHTMLUnsafe"),
@@ -297,9 +302,9 @@ describe("guardLinkSinks（<link> を作る経路を、足される前に塞ぐ�
   it("document.write・writeln: 引数をつなげて、<link> を取り除く（書き込みをまたぐ分も）", () => {
     setDocumentWritable(true);
     try {
-      const { view, calls, documentProto } = fakeView();
+      const { view, calls } = fakeView();
       guardLinkSinks(view);
-      const doc = documentProto as { write: Fn; writeln: Fn };
+      const doc = view.document;
 
       doc.write("<p>a</p>", "<link rel=prerender href=x>", "<p>b</p>");
       doc.writeln('<link rel="prerender" href="http://e/?');
@@ -317,7 +322,7 @@ describe("guardLinkSinks（<link> を作る経路を、足される前に塞ぐ�
   // フィルターの後ろで元の writeln を呼ぶと、未完結のタグ名の直前で "\n" だけ先に出力され HTML が壊れる。
   describe("#109: document.writeln の改行はフィルター前に付与する", () => {
     // 元の write・writeln に流れた文字列を順につなぎ、HTML として解釈する。
-    function runDocumentWrites(run: (doc: { write: Fn; writeln: Fn }) => void): {
+    function runDocumentWrites(run: (doc: Document) => void): {
       written: string;
       calls: Record<string, unknown[][]>;
       parsed: Document;
@@ -338,7 +343,7 @@ describe("guardLinkSinks（<link> を作る経路を、足される前に塞ぐ�
           return originalWriteln.apply(this, args);
         };
         guardLinkSinks(view);
-        run(documentProto as { write: Fn; writeln: Fn });
+        run(view.document);
         const written = chunks.join("");
         return { written, calls, parsed: new DOMParser().parseFromString(written, "text/html") };
       } finally {
@@ -450,11 +455,49 @@ describe("guardLinkSinks（<link> を作る経路を、足される前に塞ぐ�
     }
   });
 
-  it("document.write・writeln: 文書が閉じている間は、InvalidStateError で拒否し、元の関数（暗黙の open）を呼ばない", () => {
-    resetWrites();
-    const { view, calls, documentProto } = fakeView();
+  it("window.stop を本体とプロトタイプの両方で変更不可にして拒否する", () => {
+    const { view, calls } = fakeView();
     guardLinkSinks(view);
-    const doc = documentProto as { write: Fn; writeln: Fn };
+    for (const target of [view, view.Window.prototype]) {
+      expect(Object.getOwnPropertyDescriptor(target, "stop")).toMatchObject({ writable: false, configurable: false });
+      expect(() => target.stop()).toThrowError(expect.objectContaining({ name: "NotSupportedError" }));
+    }
+    expect(calls.stop).toBeUndefined();
+  });
+
+  it.each(["interactive", "complete"] as const)("文書が %s なら、書き込み中でも write・writeln を拒否する", (state) => {
+    const { view, calls } = fakeView(state);
+    guardLinkSinks(view);
+    Object.defineProperty(view.document, "readyState", { value: "loading" });
+    setDocumentWritable(true);
+    try {
+      expect(() => view.document.write("一")).toThrowError(expect.objectContaining({ name: "InvalidStateError" }));
+      expect(() => view.document.writeln("二")).toThrowError(expect.objectContaining({ name: "InvalidStateError" }));
+      expect(calls.write).toBeUndefined();
+      expect(calls.writeln).toBeUndefined();
+    } finally {
+      setDocumentWritable(false);
+    }
+  });
+
+  it("書き込み中でも別の文書への追記を拒否する", () => {
+    const { view, calls } = fakeView();
+    guardLinkSinks(view);
+    const other = fakeView().view.document;
+    setDocumentWritable(true);
+    try {
+      expect(() => view.document.write.call(other, "一")).toThrowError(expect.objectContaining({ name: "InvalidStateError" }));
+      expect(calls.write).toBeUndefined();
+    } finally {
+      setDocumentWritable(false);
+    }
+  });
+
+  it("document.write・writeln: viewer の書き込み前後は、InvalidStateError で拒否し、元の関数（暗黙の open）を呼ばない", () => {
+    resetWrites();
+    const { view, calls } = fakeView();
+    guardLinkSinks(view);
+    const doc = view.document;
 
     setDocumentWritable(false);
     expect(() => doc.write("<meta http-equiv=x-dns-prefetch-control content=on>")).toThrowError(
@@ -466,7 +509,7 @@ describe("guardLinkSinks（<link> を作る経路を、足される前に塞ぐ�
     expect(calls.write).toBeUndefined();
     expect(calls.writeln).toBeUndefined();
 
-    // viewer が、文書を開いている間は、通る（<script> の、書き込みの途中での document.write）。閉じたら、また拒否する
+    // viewer が同期的に書き込む間だけ通る。次のチャンクを待つ間は、また拒否する
     setDocumentWritable(true);
     doc.write("<p>x</p>");
     expect(calls.write).toEqual([["<p>x</p>"]]);

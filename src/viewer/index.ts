@@ -158,11 +158,10 @@ function fitToScreen(): void {
 function openDocument(html: string): void {
   resetWrites(); // <link> の取り除き（書き込みをまたぐ分）を、最初から（hints.ts）
   docOpen(document);
-  setDocumentWritable(true);
   addListener(window, "click", onLinkClick as EventListener, true);
   addListener(window, "auxclick", onLinkAuxClick as EventListener, true);
   addListener(window, "resize", fitToScreen as EventListener);
-  docWrite(document, filterWrite(prepareDocument(html)));
+  writeDocument(prepareDocument(html));
   try {
     installArrowHeads(document);
   } catch {
@@ -171,11 +170,15 @@ function openDocument(html: string): void {
   fitToScreen();
 }
 
-// 文書を閉じる。閉じる前に、生成物の document.write を使えなくする（閉じた文書への write は、暗黙に open して、
-// 文書とリスナーを消すため。hints.ts の 4）。
-function closeDocument(): void {
-  setDocumentWritable(false);
-  docClose(document);
+// 生成物の同期的な追記だけを許可し、次のチャンクを待つ間や例外時には許可を残さない（#209）。
+function writeDocument(html: string): void {
+  const filtered = filterWrite(html);
+  setDocumentWritable(true);
+  try {
+    docWrite(document, filtered);
+  } finally {
+    setDocumentWritable(false);
+  }
 }
 
 function onPortMessage(event: MessageEvent): void {
@@ -190,15 +193,15 @@ function onPortMessage(event: MessageEvent): void {
     // 追記は、書きかけの文書があるときだけ。
     case VIEWER_STREAM_CHUNK:
       if (!streaming) return;
-      docWrite(document, filterWrite(message.html));
+      writeDocument(message.html);
       fitToScreen();
       drawing?.extend();
       return;
     case VIEWER_STREAM_END:
       if (!streaming) return;
       streaming = false;
-      docWrite(document, filterWrite(message.html));
-      closeDocument();
+      writeDocument(message.html);
+      docClose(document);
       fitToScreen();
       drawing?.extend();
       drawing?.finish();
@@ -215,7 +218,7 @@ function onPortMessage(event: MessageEvent): void {
         if (message.animate) drawing = startDrawing(document, { streaming: true });
       } else {
         streaming = false;
-        closeDocument();
+        docClose(document);
         fitToScreen();
         if (message.animate) drawing = startDrawing(document);
       }

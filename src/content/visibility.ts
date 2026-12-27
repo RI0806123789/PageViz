@@ -23,7 +23,7 @@ import {
   replaceNodeWith,
   tagOf,
 } from "./dom";
-import { clipsBackgroundToText, hidesOwnText, hidesSubtree, isInvisible, opacityOf } from "./visibilityCss";
+import { clipsBackgroundToText, scaleOf, hidesOwnText, hidesSubtree, isInvisible, opacityOf } from "./visibilityCss";
 
 declare const prunedBrand: unique symbol;
 /**
@@ -76,6 +76,13 @@ const POSSIBLE_NOISE = [
 
 export const HEADING_NOISE_SELECTOR = `${NOISE_SELECTOR},${POSSIBLE_NOISE}`;
 
+// 名前つきの子が組み込みを覆い隠せる form を、本文ルートの場合も serialize に渡さない。
+function unwrapForm(form: Element): Element {
+  const wrapper = createElementIn(ownerDocumentOf(form)!, "div");
+  for (const child of childNodesOf(form)) appendNodes(wrapper, child);
+  return wrapper;
+}
+
 function pruneWrappers(root: Element): void {
   const candidates = queryAllUnder(root, POSSIBLE_NOISE);
   if (!candidates.length) return;
@@ -107,10 +114,7 @@ function pruneWrappers(root: Element): void {
     if (!wrapsBody) {
       elRemove(el);
     } else if (isForm) {
-      // 名前つきの子が組み込みを覆い隠せる form を serialize に渡さない。
-      const wrapper = createElementIn(ownerDocumentOf(root)!, "div");
-      for (const child of childNodesOf(el)) appendNodes(wrapper, child);
-      replaceNodeWith(el, wrapper);
+      replaceNodeWith(el, unwrapForm(el));
     }
   }
 }
@@ -149,11 +153,22 @@ function computedStyleOf(el: Element): CSSStyleDeclaration | null {
 // <form> などで、本文を丸ごと失うため）。
 const HIDDEN_ANCESTOR_SELECTOR = "[hidden], [aria-hidden='true'], template, noscript";
 
+// 折りたたみは子の計算済みスタイルに現れない。閉じた details では直下の最初の summary だけが見える（#211）。
+function isClosedDetails(el: Element): boolean {
+  return tagOf(el) === "details" && !elMatches(el, "[open]");
+}
+
+function firstSummary(nodes: ChildNode[]): ChildNode | undefined {
+  return nodes.find((node) => nodeTypeOf(node) === Node.ELEMENT_NODE && tagOf(node as Element) === "summary");
+}
+
 interface Ancestry {
   /** 要素自身または祖先が、子孫ごと隠している（display:none・content-visibility:hidden・透明・hidden・aria-hidden）。 */
   hidden: boolean;
   /** 根から要素自身までの opacity の積（hidden のときは、見つけた位置までの積）。 */
   opacity: number;
+  /** 根から要素自身までの変形と zoom による倍率の積。 */
+  scale: number;
   /** 祖先（要素自身は含めない）が、背景を文字の形に切り抜いている。 */
   clipsText: boolean;
 }
@@ -164,25 +179,30 @@ interface Ancestry {
 // content-visibility の祖先の中の <main> を、見える本文として選んだ）。隠れていると分かったら、そこで終える。
 function inspectAncestry(el: Element): Ancestry {
   let opacity = 1;
+  let scale = 1;
   let clipsText = false;
   const chain: Element[] = [];
   for (let node: Element | null = el; node; node = parentElementOf(node)) chain.push(node);
   for (let i = chain.length - 1; i >= 0; i -= 1) {
     const node = chain[i] as Element;
-    if (node !== el && elMatches(node, HIDDEN_ANCESTOR_SELECTOR)) return { hidden: true, opacity, clipsText };
+    if (node !== el && elMatches(node, HIDDEN_ANCESTOR_SELECTOR)) return { hidden: true, opacity, scale, clipsText };
+    if (node !== el && isClosedDetails(node) && chain[i - 1] !== firstSummary(childNodesOf(node))) {
+      return { hidden: true, opacity, scale, clipsText };
+    }
     const style = computedStyleOf(node);
     if (!style) continue;
     opacity *= opacityOf(style);
-    if (hidesSubtree(node, style, opacity)) return { hidden: true, opacity, clipsText };
+    scale *= scaleOf(node, style);
+    if (hidesSubtree(node, style, opacity, scale)) return { hidden: true, opacity, scale, clipsText };
     if (node !== el && clipsBackgroundToText(style)) clipsText = true;
   }
-  return { hidden: false, opacity, clipsText };
+  return { hidden: false, opacity, scale, clipsText };
 }
 
 // live（生きた DOM の要素）と clone（その複製）の、子を並べてたどり、見えないものを clone から取り除く。
 // 不要要素（NOISE_SELECTOR）の中は、後で、まとめて取り除くので、調べない（速度のため）。
 // opacity は、live までの（live 自身を含む）opacity の積。textBackground は、祖先が背景を文字の形に切り抜いているか。
-function pruneHidden(live: Element, clone: Element, opacity = 1, textBackground = false): void {
+function pruneHidden(live: Element, clone: Element, opacity: number, scale: number, textBackground: boolean): void {
   const liveNodes = childNodesOf(live);
   // 複製の中のフォームも、名前つきの要素で childNodes を覆い隠せるので、./dom の関数で読む（#122）。
   const cloneNodes = childNodesOf(clone);
@@ -194,11 +214,17 @@ function pruneHidden(live: Element, clone: Element, opacity = 1, textBackground 
   }
   const ownStyle = computedStyleOf(live);
   const clipped = textBackground || (ownStyle !== null && clipsBackgroundToText(ownStyle));
-  const ownTextHidden = ownStyle !== null && hidesOwnText(ownStyle, clipped);
+  const ownTextHidden = ownStyle !== null && hidesOwnText(ownStyle, clipped, scale);
+  const closed = isClosedDetails(live);
+  const summary = closed ? firstSummary(liveNodes) : undefined;
 
   liveNodes.forEach((liveNode, index) => {
     const cloneNode = cloneNodes[index];
     if (!cloneNode) return;
+    if (closed && liveNode !== summary) {
+      removeChildOf(clone, cloneNode);
+      return;
+    }
     const type = nodeTypeOf(liveNode);
     if (type === Node.TEXT_NODE) {
       if (ownTextHidden) removeChildOf(clone, cloneNode);
@@ -214,7 +240,8 @@ function pruneHidden(live: Element, clone: Element, opacity = 1, textBackground 
       htmlStyleOf(cloneNode).display = style.display;
     }
     const childOpacity = style ? opacity * opacityOf(style) : opacity;
-    if (style && hidesSubtree(el, style, childOpacity)) {
+    const childScale = style ? scale * scaleOf(el, style) : scale;
+    if (style && hidesSubtree(el, style, childOpacity, childScale)) {
       removeChildOf(clone, cloneNode);
       return;
     }
@@ -223,7 +250,7 @@ function pruneHidden(live: Element, clone: Element, opacity = 1, textBackground 
       removeChildOf(clone, cloneNode);
       return;
     }
-    pruneHidden(el, cloneNode as Element, childOpacity, clipped);
+    pruneHidden(el, cloneNode as Element, childOpacity, childScale, clipped);
   });
 }
 
@@ -237,7 +264,7 @@ export function cleanClone(root: Element, insideArticle = false): PrunedClone | 
   const clone = cloneDeep(root);
 
   // CSS で見えない要素・文字を、先に取り除く（生きた DOM と対応づけられる、複製したままの形のうちに）。
-  pruneHidden(root, clone, ancestry.opacity, ancestry.clipsText);
+  pruneHidden(root, clone, ancestry.opacity, ancestry.scale, ancestry.clipsText);
   // 複製の中のフォームも、名前つきの要素で、remove などを覆い隠せるので、./dom の関数で取り除く。
   queryAllUnder(clone, NOISE_SELECTOR).forEach(elRemove);
   if (withoutView) {
@@ -255,7 +282,7 @@ export function cleanClone(root: Element, insideArticle = false): PrunedClone | 
     if (!rootIsArticle && !elClosest(el, "article")) elRemove(el);
   });
   pruneWrappers(clone);
-  return clone as PrunedClone;
+  return (tagOf(clone) === "form" ? unwrapForm(clone) : clone) as PrunedClone;
 }
 
 /** 取り除き済みの複製を、doc の新しい <div> にまとめる（まとめた結果も、取り除き済み）。 */

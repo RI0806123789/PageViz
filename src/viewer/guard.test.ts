@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 // lint の例外: unbound-method・no-extend-native。生成物の手口（組み込みの差し替え）を再現するため、組み込みを、退避して差し替え、元に戻す。
 /* oxlint-disable typescript/unbound-method */
+import { MAX_LINK_CHARS } from "../shared/messages";
 import { clickedAnchor, clickedLinkUrl, isLinkClick, linkOf, openableUrl } from "./guard";
 
 describe("clickedLinkUrl", () => {
@@ -33,7 +34,7 @@ describe("clickedLinkUrl", () => {
     expect(clickedLinkUrl(a, base)).toBe("javascript:alert(1)");
   });
 
-  it("リンクの外・href のない <a>・要素でない対象は、null", () => {
+  it("リンクの外・href のない <a>・ノード以外の対象は、null", () => {
     expect(clickedLinkUrl(link('<p id="t">本文</p>', "#t"), base)).toBeNull();
     expect(clickedLinkUrl(link('<a id="t" name="anchor">x</a>', "#t"), base)).toBeNull();
     expect(clickedLinkUrl(null, base)).toBeNull();
@@ -108,7 +109,14 @@ describe("リンクの判定（#47）", () => {
     expect(clickedLinkUrl(a, BASE)).toBeNull();
   });
 
-  it("href のない <a>・リンクの外・要素でない対象は、リンクではない（止めない）", () => {
+  it("リンク直下の Text からもリンク先とアンカーを取得する（#210）", () => {
+    const text = mount('<a href="#sec%201">目次</a>', "a").firstChild;
+    expect(isLinkClick(text)).toBe(true);
+    expect(clickedLinkUrl(text, BASE)).toBe(`${BASE}#sec%201`);
+    expect(clickedAnchor(text)).toEqual({ raw: "sec%201", decoded: "sec 1" });
+  });
+
+  it("href のない <a>・リンクの外・ノード以外の対象は、リンクではない（止めない）", () => {
     expect(isLinkClick(mount('<a id="t" name="x">x</a>', "#t"))).toBe(false);
     expect(isLinkClick(mount('<p id="t">x</p>', "#t"))).toBe(false);
     expect(isLinkClick(null)).toBe(false);
@@ -131,6 +139,13 @@ describe("リンクの判定（#47）", () => {
 });
 
 describe("openableUrl（親に伝えてよい URL）", () => {
+  it("正規化後の URL が上限ちょうどなら許可し、1 文字でも超えれば拒否する（#218）", () => {
+    const prefix = "https://example.com/あ";
+    const url = prefix + "a".repeat(MAX_LINK_CHARS - new URL(prefix).href.length);
+    expect(openableUrl(url)).toBe(new URL(url).href);
+    expect(openableUrl(url + "a")).toBeNull();
+  });
+
   it("http・https の絶対 URL だけ。解釈した形を返す", () => {
     expect(openableUrl("https://example.com/a?b=1#c")).toBe("https://example.com/a?b=1#c");
     expect(openableUrl("http://example.com")).toBe("http://example.com/");

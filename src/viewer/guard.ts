@@ -40,13 +40,15 @@ function hrefOf(link: Element): string | null {
 }
 
 /**
- * クリックされた要素から辿れる、いちばん近いリンク（href か xlink:href を持つ <a>・<area>。SVG の <a> を含む）。
- * リンクの外・href のない <a>・要素でない対象は、null。
+ * クリックされたノードから辿れる、いちばん近いリンク（href か xlink:href を持つ <a>・<area>。SVG の <a> を含む）。
+ * リンクの外・ノード以外の対象は、null。
  */
 export function linkOf(target: EventTarget | null): Element | null {
-  if (!isElement(target)) return null;
+  // Text などを対象にしたクリックでも、祖先のリンクへの移動を止める（#210）。
+  const start = isElement(target) ? target : parentElementOf(target);
+  if (start === null) return null;
   // <a> と <area> は、href がなくても候補にし（xlink:href を持つかもしれない）、持たなければ、外側の候補へ進む。
-  let candidate = closestOf(target, "a, area");
+  let candidate = closestOf(start, "a, area");
   while (candidate !== null) {
     if (hrefOf(candidate) !== null) return candidate;
     const parent = parentElementOf(candidate);
@@ -97,5 +99,6 @@ export function clickedLinkUrl(target: EventTarget | null, baseUri: string): str
 export function openableUrl(url: string): string | null {
   if (url.length === 0 || url.length > MAX_LINK_CHARS) return null;
   const parsed = parseUrl(url);
-  return parsed !== null && (parsed.protocol === "http:" || parsed.protocol === "https:") ? parsed.href : null;
+  if (parsed === null || parsed.href.length > MAX_LINK_CHARS) return null;
+  return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : null;
 }
