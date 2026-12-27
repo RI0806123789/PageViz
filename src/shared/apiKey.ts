@@ -13,3 +13,9 @@ export const INVALID_API_KEY_FORMAT_MESSAGE = "API キーが無効です。空�
 export function isValidApiKeyFormat(apiKey: unknown): apiKey is string {
   return typeof apiKey === "string" && VALID_HEADER_KEY.test(apiKey);
 }
+
+/** 前後の空白を除き、ヘッダーに送れないキーなら null を返す。 */
+export function normalizeApiKey(apiKey: unknown): string | null {
+  const key = typeof apiKey === "string" ? apiKey.trim() : "";
+  return isValidApiKeyFormat(key) ? key : null;
+}
