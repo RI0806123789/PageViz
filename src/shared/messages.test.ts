@@ -196,6 +196,11 @@ describe("parseViewerInit（接続の合図）", () => {
 });
 
 describe("parseViewerOpenLink（利用者が押したリンク）", () => {
+  it("URL の正規化後にも長さの上限を適用する", () => {
+    const url = "https://example.com/" + "あ".repeat(500);
+    expect(parseViewerOpenLink({ type: VIEWER_OPEN_LINK, url })).toBeNull();
+  });
+
   it("http・https の絶対 URL だけを、正規化して受け付ける", () => {
     expect(parseViewerOpenLink({ type: VIEWER_OPEN_LINK, url: "https://example.com/a?b=1#c" })).toEqual({
       type: VIEWER_OPEN_LINK,

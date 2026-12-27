@@ -152,7 +152,10 @@ describe("formatOutline", () => {
 describe("neutralizeSectionTags（データ区画の偽装を防ぐ）", () => {
   it("区画名とその直前の不可視文字だけを除く", () => {
     const body = "A\u200dB\ufe0f";
-    for (const gap of ["\u200b", "\u2060", "\u200b".repeat(60000)]) {
+    for (const gap of [
+      "\u200b", "\u2060", "\x00", "\x08", "\x1f", "\x7f", "\x85", "\x9f", "\ufffa",
+      "\u200b".repeat(60_000), "\x00".repeat(60_000),
+    ]) {
       expect(neutralizeSectionTags(`${body}<${gap}/${gap}page${gap}_content>`)).toBe(body + "＜/page_content>");
     }
   });
