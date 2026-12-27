@@ -6,9 +6,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   addClass,
   addListener,
+  appendTo,
   attributeOf,
   baseUriOf,
   childrenOf,
+  clientHeightOf,
+  clientWidthOf,
   closestOf,
   createElementIn,
   docBody,
@@ -33,9 +36,12 @@ import {
   removeListener,
   removeStyleProperty,
   scrollIntoViewOf,
+  scrollToOf,
+  setAttributeOf,
   setStyleProperty,
   textOf,
 } from "./natives";
+import { withReplaced } from "./replaceForTest";
 
 // 要素の上の、組み込みのプロパティを、別の値で覆い隠す。
 function clobber(target: object, names: string[]): void {
@@ -136,18 +142,6 @@ describe("文書（document の組み込みのプロパティが覆い隠され�
 // 生成物は、同じ Realm で、MessageEvent の data の getter・MessagePort の postMessage・Function.prototype.call を差し替え、
 // viewer が呼んだ瞬間に、this（イベント・ポート・保持した関数）を奪おうとする。保持した関数は、差し替えを呼ばない。
 // 実 Chromium での、実際の攻撃は、e2e/security.mjs の F が確かめる。
-
-/** target[key] を、差し替えて action を実行し、必ず元に戻す。 */
-function withReplaced(target: object, key: PropertyKey, replacement: PropertyDescriptor, action: () => void): void {
-  const original = Object.getOwnPropertyDescriptor(target, key);
-  if (!original) throw new Error(`プロパティがない: ${String(key)}`);
-  Object.defineProperty(target, key, { ...replacement, configurable: true });
-  try {
-    action();
-  } finally {
-    Object.defineProperty(target, key, original);
-  }
-}
 
 describe("messageDataOf", () => {
   it("event.data を読む", () => {
@@ -348,18 +342,37 @@ describe("scrollIntoViewOf", () => {
   });
 });
 
+describe("scrollToOf（#265）", () => {
+  it("window.scrollTo を差し替えても、差し替えを呼ばない", () => {
+    let stolen = 0;
+    const replacement = {
+      value: () => {
+        stolen += 1;
+      },
+    };
+    withReplaced(window, "scrollTo", replacement, () => scrollToOf(window, 0, 0));
+    expect(stolen).toBe(0);
+  });
+});
+
+describe("setAttributeOf・appendTo（#265）", () => {
+  it("フォームの setAttribute・appendChild が覆い隠されても、属性を設定し、子を足せる", () => {
+    const form = document.createElement("form");
+    clobber(form, ["setAttribute", "appendChild"]);
+    setAttributeOf(form, "data-x", "1");
+    appendTo(form, document.createElement("p"));
+    expect(attributeOf(form, "data-x")).toBe("1");
+    expect(childrenOf(form).map((el) => el.localName)).toEqual(["p"]);
+  });
+});
+
 describe("組み込みの差し替えへの備え（#117）", () => {
-  // 差し替えは、測る処理の間だけ行い、確かめる（expect）前に戻す（テストの道具も、同じ組み込みを使うため）。
-  function withReplaced<T>(target: object, key: PropertyKey, descriptor: PropertyDescriptor, run: () => T): T {
-    const original = Object.getOwnPropertyDescriptor(target, key);
-    Object.defineProperty(target, key, { configurable: true, ...descriptor });
-    try {
-      return run();
-    } finally {
-      if (original) Object.defineProperty(target, key, original);
-      else delete (target as Record<PropertyKey, unknown>)[key];
-    }
-  }
+  it("グローバルの Number を差し替えても、要素の内側の大きさが変わらない（#265）", () => {
+    // jsdom は配置をしないので、本来の値は 0。差し替えた Number を呼ぶと、999 になる。
+    const el = document.createElement("div");
+    const size = withReplaced(globalThis, "Number", { value: () => 999 }, () => [clientWidthOf(el), clientHeightOf(el)]);
+    expect(size).toEqual([0, 0]);
+  });
 
   it("HTMLElement・SVGElement の [Symbol.hasInstance] を差し替えても、インラインのスタイルを扱える", () => {
     const html = document.createElement("div");

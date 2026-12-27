@@ -24,16 +24,21 @@ describe("measure.mjs の main() のガード", () => {
     }
   });
 
-  it("main に、知らないオプションを渡すと、メッセージを出して、終了コード 1 で終わる（引数は厳格）", async () => {
+  // --check の不合格（終了コード 1）と、区別できるようにする（#271）
+  it.each([
+    ["知らないオプション", ["--unknown-option"], /引数が正しくありません/],
+    ["重複したオプション", ["--runs=1", "--runs=2"], /--runs の指定が重複/],
+    ["存在しない --mock のファイル", ["--mock=does-not-exist.html"], /--mock のファイルが見つかりません/],
+  ])("main に、%sを渡すと、メッセージを出して、終了コード 2 で終わる（引数は厳格）", async (_name, argv, message) => {
     const exit = vi.spyOn(process, "exit").mockImplementation(() => {
       throw new Error("exit");
     });
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       const { main } = await import("./measure.mjs");
-      await expect(main(["--unknown-option"])).rejects.toThrow("exit");
-      expect(exit).toHaveBeenCalledWith(1);
-      expect(error).toHaveBeenCalled();
+      await expect(main(argv)).rejects.toThrow("exit");
+      expect(exit).toHaveBeenCalledWith(2);
+      expect(error).toHaveBeenCalledWith(expect.stringMatching(message));
     } finally {
       exit.mockRestore();
       error.mockRestore();

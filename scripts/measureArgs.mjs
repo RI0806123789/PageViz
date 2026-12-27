@@ -4,7 +4,7 @@
 // 以前は、引数を緩く解釈していた: 知らないオプションは、黙って無視し、「--runs 3」のような空白区切りの値は、
 // URL として扱い、--scheme の打ち間違いは、黙ってライトにしていた。URL のスキームも、確かめていなかった。
 // 計測は、実際の API キーを設定した拡張機能で、ページの本文を Gemini へ送る。意図しない指定を、黙って受け入れない。
-import { parseArgs } from "node:util";
+import { parseStrictArgs } from "./strictArgs.mjs";
 
 /** 1 回の実行で、同じ URL を計測する回数の上限（打ち間違いで、API を大量に呼ばない）。 */
 export const MAX_RUNS = 50;
@@ -58,25 +58,14 @@ export function isSameOrigin(requested, actual) {
  * @returns {{ runs: number, model: string | null, scheme: "light" | "dark", envFile: string | null, mock: string | null, check: boolean, urls: string[] }}
  */
 export function parseMeasureArgs(argv) {
-  let parsed;
-  try {
-    parsed = parseArgs({
-      args: argv,
-      strict: true,
-      allowPositionals: true,
-      options: {
-        runs: { type: "string" },
-        model: { type: "string" },
-        scheme: { type: "string" },
-        "env-file": { type: "string" },
-        mock: { type: "string" },
-        check: { type: "boolean" },
-      },
-    });
-  } catch (error) {
-    throw new Error(`引数が正しくありません: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  const { values, positionals } = parsed;
+  const { values, positionals } = parseStrictArgs(argv, {
+    runs: { type: "string" },
+    model: { type: "string" },
+    scheme: { type: "string" },
+    "env-file": { type: "string" },
+    mock: { type: "string" },
+    check: { type: "boolean" },
+  });
   const nonEmpty = (name) => {
     const value = values[name];
     if (value === undefined) return null;

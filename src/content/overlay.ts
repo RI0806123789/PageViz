@@ -19,7 +19,7 @@ import {
   VIEWER_STREAM_START,
   type ViewerMessage,
 } from "../shared/messages";
-import { docRoot } from "./dom";
+import { appendNodes, docRoot } from "./dom";
 import { guardHost } from "./hostGuard";
 import {
   type PreviousOverflow,
@@ -225,7 +225,7 @@ async function mountOverlay(
   preparePopover(layer);
   // ホストが持つべき属性（id・style）。ページが書き換えたら、これに戻す。ページに触れられる前（追加の前）に採る（#106）。
   const hostAttributes = new Map(host.getAttributeNames().map((name) => [name, host.getAttribute(name) ?? ""]));
-  Element.prototype.append.call(root, host);
+  appendNodes(root, host);
   const previousOverflow = lockDocumentScroll(root);
   const inTopLayer = enterTopLayer(layer);
 

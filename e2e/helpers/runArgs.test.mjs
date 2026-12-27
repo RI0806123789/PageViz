@@ -37,6 +37,12 @@ describe("parseRunArgs", () => {
     expect(() => parseRunArgs(["--timeout"], SUITES)).toThrow(/引数が正しくありません/);
   });
 
+  it("同じオプションの重複は、黙って後のほうを使わず、エラーにする（#271）", () => {
+    expect(() => parseRunArgs(["--retry=1", "--retry=2"], SUITES)).toThrow(/--retry の指定が重複/);
+    expect(() => parseRunArgs(["--timeout=60", "ui", "--timeout", "60"], SUITES)).toThrow(/--timeout の指定が重複/);
+    expect(() => parseRunArgs(["--list", "--list"], SUITES)).toThrow(/--list の指定が重複/);
+  });
+
   it("--retry・--timeout が、整数でない・空・範囲外なら、黙って既定値にせず、エラーにする", () => {
     expect(() => parseRunArgs(["--retry=abc"], SUITES)).toThrow(/--retry は/);
     expect(() => parseRunArgs(["--retry="], SUITES)).toThrow(/--retry は/);

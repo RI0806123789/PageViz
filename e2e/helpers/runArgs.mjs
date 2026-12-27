@@ -3,7 +3,7 @@
 // 以前は、引数を緩く解釈していた: 知らないオプション（--retyr=1 など）は、黙って「スイート名ではないもの」として
 // 捨て、--retry=abc・--timeout=0 は、黙って既定値にし、空白区切りの値（--retry 1）は、スイート名として扱って
 // 「知らないスイート」で止まった。打ち間違いを、黙って受け入れず、止めて、直し方を示す。
-import { parseArgs } from "node:util";
+import { parseStrictArgs } from "../../scripts/strictArgs.mjs";
 
 /** 失敗したスイートを再実行する回数の上限（打ち間違いで、何十回も走らせない）。 */
 export const MAX_RETRIES = 10;
@@ -19,22 +19,11 @@ export const DEFAULT_TIMEOUT_SECONDS = 300;
  *   selected: 走らせるスイート（名前の指定がなければ、すべて。実行の順にそろえ、重複は 1 つにする）
  */
 export function parseRunArgs(argv, suites) {
-  let parsed;
-  try {
-    parsed = parseArgs({
-      args: argv,
-      strict: true,
-      allowPositionals: true,
-      options: {
-        retry: { type: "string" },
-        timeout: { type: "string" },
-        list: { type: "boolean" },
-      },
-    });
-  } catch (error) {
-    throw new Error(`引数が正しくありません: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  const { values, positionals } = parsed;
+  const { values, positionals } = parseStrictArgs(argv, {
+    retry: { type: "string" },
+    timeout: { type: "string" },
+    list: { type: "boolean" },
+  });
 
   const integer = (name, min, max, fallback) => {
     const text = values[name];

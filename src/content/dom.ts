@@ -61,6 +61,11 @@ const nativeElQueryAll = uncurry(
 const nativeCloneNode = uncurry(Node.prototype.cloneNode as (this: Node, deep?: boolean) => Node);
 const nativeRemoveChild = uncurry(Node.prototype.removeChild as (this: Node, child: Node) => Node);
 const nativeReplaceChildren = uncurry(Element.prototype.replaceChildren as (this: Element, ...nodes: Node[]) => void);
+const nativeAppend = uncurry(Element.prototype.append as (this: Element, ...nodes: Node[]) => void);
+const nativeBefore = uncurry(Element.prototype.before as (this: Element, ...nodes: Node[]) => void);
+const nativeReplaceWith = uncurry(Element.prototype.replaceWith as (this: Element, ...nodes: Node[]) => void);
+// style は、HTML 要素では HTMLElement.prototype にある（SVG 要素のものは、別のプロトタイプ）。
+const getHtmlStyle = getter<CSSStyleDeclaration>(HTMLElement.prototype, "style");
 
 export const parentElementOf = (node: Node): Element | null => getParentElement(node);
 export const ownerDocumentOf = (node: Node): Document | null => getOwnerDocument(node);
@@ -79,6 +84,14 @@ export const removeChildOf = (parent: Node, child: Node): void => {
   nativeRemoveChild(parent, child);
 };
 export const clearChildren = (el: Element): void => nativeReplaceChildren(el);
+/** parent の末尾に、nodes を足す。 */
+export const appendNodes = (parent: Element, ...nodes: Node[]): void => nativeAppend(parent, ...nodes);
+/** el の直前に、nodes を入れる。 */
+export const insertNodesBefore = (el: Element, ...nodes: Node[]): void => nativeBefore(el, ...nodes);
+/** el を、nodes に置き換える。 */
+export const replaceNodeWith = (el: Element, ...nodes: Node[]): void => nativeReplaceWith(el, ...nodes);
+/** HTML 要素のインラインのスタイル（form の中の <input name="style"> で、el.style が覆い隠されるため）。 */
+export const htmlStyleOf = (el: HTMLElement): CSSStyleDeclaration => getHtmlStyle(el);
 
 // ---------- イベント ----------
 

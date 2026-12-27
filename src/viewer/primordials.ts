@@ -25,6 +25,10 @@ export { accessorOf, getterOf, reflectApply, uncurryThis };
 const StringNative = String;
 export const toText = (value: unknown): string => StringNative(value);
 
+const NumberNative = Number;
+/** 値を、数にする（Number(value) と同じ規則。Number は、読み込み時のもの。#265）。 */
+export const toNumber = (value: unknown): number => NumberNative(value);
+
 export const stringIndexOf = uncurryThis(String.prototype.indexOf as (this: string, search: string, position?: number) => number);
 export const stringSlice = uncurryThis(String.prototype.slice as (this: string, start?: number, end?: number) => string);
 export const stringCharCodeAt = uncurryThis(String.prototype.charCodeAt as (this: string, index: number) => number);

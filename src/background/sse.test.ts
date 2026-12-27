@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flushSseEvents, takeSseEvents } from "./sse";
+import { SseEventBuffer, flushSseEvents, takeSseEvents } from "./sse";
 
 describe("takeSseEvents", () => {
   it("空行で区切られたイベントから、data を取り出す", () => {
@@ -74,5 +74,42 @@ describe("flushSseEvents（ストリームの終端。#95）", () => {
     expect(flushSseEvents("")).toEqual({ events: [], incomplete: false });
     expect(flushSseEvents("\n\r\n")).toEqual({ events: [], incomplete: false });
     expect(flushSseEvents(": keep-alive\n")).toEqual({ events: [], incomplete: false });
+  });
+});
+
+describe("SseEventBuffer（少しずつ届く文字列。#262）", () => {
+  it("どこで切れて届いても、同じイベントを順に取り出す", () => {
+    const raw = '\uFEFFdata: {"a":1}\r\n\r\n: keep-alive\n\ndata: 2\r\rdata: 3\n\ndata: 4';
+    for (let size = 1; size <= raw.length; size += 1) {
+      const buffer = new SseEventBuffer(1_000);
+      const events: string[] = [];
+      for (let i = 0; i < raw.length; i += size) {
+        const result = buffer.push(raw.slice(i, i + size));
+        expect(result.status).toBe("ok");
+        events.push(...result.events);
+      }
+      const last = buffer.finish("");
+      expect(last.status).toBe("ok");
+      expect([size, [...events, ...last.events]]).toEqual([size, ['{"a":1}', "2", "3", "4"]]);
+    }
+  });
+
+  it("終端に、書きかけの行だけが残ったら incomplete", () => {
+    const buffer = new SseEventBuffer(1_000);
+    expect(buffer.push("data: 1\n\nda")).toEqual({ events: ["1"], status: "ok" });
+    expect(buffer.finish("t")).toEqual({ events: [], status: "incomplete" });
+  });
+
+  it("未完結の残りが上限を超えたら too-large。完結したイベントは、大きくても数えない", () => {
+    const whole = `data: ${"x".repeat(50)}\n\n`;
+    expect(new SseEventBuffer(10).push(whole)).toEqual({ events: ["x".repeat(50)], status: "ok" });
+    expect(new SseEventBuffer(10).push(`${whole}data: 12345`)).toEqual({ events: [], status: "too-large" });
+    expect(new SseEventBuffer(10).push("data: 1234").status).toBe("ok"); // ちょうど上限
+  });
+
+  it("終端では、最後に届いた分も含めて、上限を確かめる", () => {
+    const buffer = new SseEventBuffer(10);
+    expect(buffer.push("data: 123").status).toBe("ok");
+    expect(buffer.finish("45")).toEqual({ events: [], status: "too-large" });
   });
 });

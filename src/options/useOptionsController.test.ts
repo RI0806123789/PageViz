@@ -254,3 +254,80 @@ it.each(["local", "external"])("キー削除後も画面に残る手動選択を
   await hook.current().save();
   expect(deps.saveSettings).toHaveBeenCalledWith({ model: "gemini-b" });
 });
+
+it("別の画面でモデルだけが保存し直されたら、前のモデルについての警告を消す", async () => {
+  const { deps, store, emit } = makeDeps({ apiKey: KEY, model: "missing" });
+  const hook = render(deps);
+  await flush();
+  expect(hook.current()).toMatchObject({ savedModel: "missing", notice: { kind: "warn" } });
+  store.model = "gemini-a";
+  emit("settings");
+  await flush();
+  expect(hook.current()).toMatchObject({ savedModel: "gemini-a", selectedModel: "gemini-a", models: MODELS, notice: null });
+  expect(deps.listModels).toHaveBeenCalledTimes(1);
+});
+
+it("別の画面で保存し直されたモデルも一覧になければ、新しいモデルの警告に出し直す", async () => {
+  const { deps, store, emit } = makeDeps({ apiKey: KEY, model: "missing-1" });
+  const hook = render(deps);
+  await flush();
+  store.model = "missing-2";
+  emit("settings");
+  await flush();
+  expect(hook.current().notice).toMatchObject({ kind: "warn", text: expect.stringContaining("missing-2") });
+});
+
+it("使えるモデルがないキーの警告は、別の画面でモデルが保存し直されても残す", async () => {
+  const { deps, store, emit } = makeDeps({ apiKey: KEY, model: "gemini-a" });
+  vi.mocked(deps.listModels).mockResolvedValueOnce([]);
+  const hook = render(deps);
+  await flush();
+  const before = hook.current().notice;
+  expect(before).toMatchObject({ kind: "warn" });
+  store.model = "gemini-b";
+  emit("settings");
+  await flush();
+  expect(hook.current()).toMatchObject({ savedModel: "gemini-b", notice: before });
+});
+
+it("別の画面でモデルだけが保存し直されても、一覧の取得の失敗の通知は残す", async () => {
+  const { deps, store, emit } = makeDeps({ apiKey: KEY, model: "gemini-a" });
+  vi.mocked(deps.listModels).mockRejectedValueOnce(new Error("failed"));
+  const hook = render(deps);
+  await flush();
+  store.model = "gemini-b";
+  emit("settings");
+  await flush();
+  expect(hook.current()).toMatchObject({ savedModel: "gemini-b", notice: { kind: "error" } });
+});
+
+it("自分が保存したモデルの変更の通知では、「保存しました。」を消さない", async () => {
+  const { deps, emit } = makeDeps({ apiKey: KEY });
+  const hook = render(deps);
+  await flush();
+  await hook.current().save();
+  await flush();
+  emit("settings"); // 自分の書き込みの通知
+  await flush();
+  expect(hook.current().notice).toEqual({ kind: "ok", text: "保存しました。" });
+});
+
+it("操作の関数は、使う値が変わらない再描画では同じものを返し、変わったら新しい値で動く", async () => {
+  const { deps, store, emit } = makeDeps({ apiKey: KEY });
+  const hook = render(deps);
+  await flush();
+  const before = hook.current();
+  store.consent = false;
+  emit("consent");
+  await flush();
+  const after = hook.current();
+  expect(after.consented).toBe(false); // 再描画された
+  for (const name of ["authenticate", "save", "removeKey", "withdrawConsent", "setSelectedModel"] as const) {
+    expect(after[name], name).toBe(before[name]);
+  }
+
+  after.setKeyInput(NEW_KEY);
+  await flush();
+  await hook.current().authenticate();
+  expect(vi.mocked(deps.listModels).mock.calls.at(-1)![0]).toBe(NEW_KEY);
+});

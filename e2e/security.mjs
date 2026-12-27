@@ -249,7 +249,7 @@ ${["write", "close", "open", "body", "head", "documentElement", "baseURI", "addE
   // ---------- E. 最上位レイヤー（Top Layer）: ページが、結果の上に、自分の画面を重ねられない ----------
   // 画素の読み取り（別ページを 1 枚使う）は、E と G で 1 つだけ作って、共有する（#125）。
   const { pixel } = await createPixelReader(context);
-  const env = { context, sw, id, check, url, origin, send, viewerOf, open, restore, leaks, linked, pixel, settleOn: makeSettleOn(pixel) };
+  const env = { context, sw, id, check, url, origin, send, viewerOf, open, restore, leaks, linked, settleOn: makeSettleOn(pixel) };
   await runTopLayerChecks(env); // e2e/helpers/securityTopLayer.mjs
   await runBeforeToggleChecks(env); // e2e/helpers/securityBeforeToggle.mjs（#106）
 

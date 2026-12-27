@@ -3,17 +3,15 @@
 // 設定画面、拡張機能のアイコンの画素を調べる。色リテラルのテスト（src/ui/theme.test.ts）が
 // 「書いてある色」を、こちらが「実際に描画された色」を保証する。
 // 事前に: npm run build && npx playwright install chromium
+// 画面の画像は、shots（runSuite。PAGEVIZ_OUT_DIR を指定したときだけ残る。#23）に書く。
 import fs from "node:fs";
 import path from "node:path";
-import { ARTIFACT_PALETTE, clearAllStorage, consentValue, findViewerFrame, mockGemini, overlayGone, sendMessage, serveHtml, openArticlePage } from "./helpers/shared.mjs";
+import { ARTIFACT_PALETTE, clearAllStorage, consentValue, findViewerFrame, mockGemini, overlayGone, sendMessage, serveHtml, openArticlePage, setStorage } from "./helpers/shared.mjs";
 import { createPixelReader, hexToRgb, near } from "./helpers/pixels.mjs";
 import { overlayElement } from "./helpers/shadow.mjs";
 import { DIST, runSuite } from "./helpers/suite.mjs";
 import { verifyKitReadability } from "./helpers/kitReadability.mjs";
 import { isArmed, waitDrawSettled, scrollThroughDrawing } from "./helpers/drawing.mjs";
-
-// スクリーンショットの出力先。runSuite の shots（PAGEVIZ_OUT_DIR を指定したときだけ残る。#23）。
-let OUT = "";
 
 // 画素の最大の「色み」（R, G, B の最大値 − 最小値）の許容値。
 // 文字のアンチエイリアスの端で生じる、わずかな誤差だけを許す。
@@ -34,7 +32,6 @@ const SCREEN_ARTIFACT = fs.readFileSync(new URL("./fixtures/screen-artifact.html
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>t</title><style>html,body{margin:0;background:#fff}</style></head><body><main><h1>見出し</h1><p>${"検証用の本文です。".repeat(30)}</p></main></body></html>`;
 // ライト・ダークのそれぞれで、別の Chromium を起動する（colorScheme は、起動の設定）。
 await runSuite("theme", { serve: serveHtml(ARTICLE), launch: false }, async ({ launch, check, url, shots }) => {
-OUT = shots;
 for (const scheme of ["light", "dark"]) {
   const { context, sw, id } = await launch({
     colorScheme: scheme,
@@ -52,7 +49,7 @@ for (const scheme of ["light", "dark"]) {
     const { countTints, maxChroma, pixelAt, regionOf } = await createPixelReader(context);
 
     const verify = async (page, name) => {
-      const file = path.join(OUT, `${scheme}-${name}.png`);
+      const file = path.join(shots, `${scheme}-${name}.png`);
       const buf = await page.screenshot({ path: file, fullPage: true });
       const chroma = await maxChroma(buf);
       check(`[${scheme}] ${name}: 画素に色がない`, chroma <= MAX_CHROMA, `最大の色み=${chroma}`);
@@ -114,7 +111,7 @@ for (const scheme of ["light", "dark"]) {
         }),
       }),
     );
-    await sw.evaluate(() => chrome.storage.local.set({ apiKey: "dummy-key", settings: { model: "gemini-flash-latest" } }));
+    await setStorage(sw, { apiKey: "dummy-key", settings: { model: "gemini-flash-latest" } });
     const options = await context.newPage();
     await options.setViewportSize({ width: 760, height: 700 });
     await options.goto(`chrome-extension://${id}/options.html`);
@@ -126,7 +123,7 @@ for (const scheme of ["light", "dark"]) {
     await verify(options, "設定画面");
 
     // ---- AI が生成する図解が、ブラウザのライト/ダークに追従するか（サンドボックスの iframe の中）----
-    await sw.evaluate((value) => chrome.storage.local.set({ consent: value }), consentValue());
+    await setStorage(sw, { consent: consentValue() });
     await mockGemini(sw, MOCK_ARTIFACT);
     const { page: article, tabId: articleTab } = await openArticlePage(context, sw, url("/"), {
       viewport: { width: 1280, height: 800 },
@@ -145,7 +142,7 @@ for (const scheme of ["light", "dark"]) {
     check(`[${scheme}] 図解: 描画が完了している（隠れた状態が残らない）`, !!viewerFrame
       && (!(await isArmed(viewerFrame))));
 
-    const shotBuf = await article.screenshot({ path: path.join(OUT, `${scheme}-図解（ページ上）.png`) });
+    const shotBuf = await article.screenshot({ path: path.join(shots, `${scheme}-図解（ページ上）.png`) });
     // 部品集の色の値は、厳しく比べる（許容の差 2。pixels.mjs の near の既定は 14）
     const nearExact = (a, b) => near(a, b, 2);
     const expected = ARTIFACT_PALETTE[scheme];
@@ -172,7 +169,7 @@ for (const scheme of ["light", "dark"]) {
     const screenViewer = findViewerFrame(article);
     if (screenViewer) await waitDrawSettled(screenViewer).catch(() => {});
     check(`[${scheme}] 1 画面の図解: 描画が完了している`, !!screenViewer && !(await isArmed(screenViewer)));
-    const tints = await countTints(await article.screenshot({ path: path.join(OUT, `${scheme}-1画面の図解.png`) }));
+    const tints = await countTints(await article.screenshot({ path: path.join(shots, `${scheme}-1画面の図解.png`) }));
     check(`[${scheme}] 1 画面の図解: 赤以外の色味がない`, tints.other === 0, JSON.stringify(tints));
     check(`[${scheme}] 1 画面の図解: 赤は使われていて、画面の 1 割に満たない`, tints.red > 100 && tints.red < tints.total * 0.1, JSON.stringify(tints));
     await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
@@ -192,7 +189,7 @@ for (const scheme of ["light", "dark"]) {
     if (noticeViewer) await waitDrawSettled(noticeViewer).catch(() => {});
     const notice = await overlayElement(article, "notice");
     check(`[${scheme}] 通知: 打ち切りの通知が、オーバーレイに表示される`, notice.found && !notice.hidden && /ここで打ち切られました/.test(notice.text ?? ""), JSON.stringify(notice));
-    const noticeShot = await article.screenshot({ path: path.join(OUT, `${scheme}-打ち切りの通知.png`) });
+    const noticeShot = await article.screenshot({ path: path.join(shots, `${scheme}-打ち切りの通知.png`) });
     const noticeChroma = await maxChroma(noticeShot);
     check(`[${scheme}] 通知と閉じるボタン: 画素に色がない`, noticeChroma <= MAX_CHROMA, `最大の色み=${noticeChroma}`);
 

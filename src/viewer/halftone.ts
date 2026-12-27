@@ -8,13 +8,46 @@
 //
 // 生成物が書いた要素の構造は、変えない。文書の操作は、natives.ts の保持した関数で行う。
 import { DOT_PITCH_PX } from "../shared/constants";
-import { attributeOf, createElementIn, createSvgElementIn, docRoot, elementByIdIn, queryAllOf, rectOf, setStyleProperty } from "./natives";
+import {
+  appendTo,
+  attributeOf,
+  createElementIn,
+  createSvgElementIn,
+  docRoot,
+  queryAllOf,
+  rectOf,
+  setAttributeOf,
+  setStyleProperty,
+} from "./natives";
+import { stringCharCodeAt, stringSlice, toNumber, toText } from "./primordials";
 
 /** 矢じりの id と大きさ。viz-head は網点の太い矢印、viz-head-s は点線の細い矢印（kit.ts が marker-end で参照する）。 */
 const HEADS = [
   { id: "viz-head", size: 22, refX: 5 },
   { id: "viz-head-s", size: 10, refX: 8 },
 ] as const;
+
+// viewBox の数の区切り（ASCII の空白）と、コンマ。
+const isSpace = (code: number): boolean => code === 32 || (code >= 9 && code <= 13);
+const isSeparator = (code: number): boolean => code === 44 || isSpace(code);
+
+/**
+ * viewBox の、position 番目（0 から）の数。なければ 0、数でなければ NaN。
+ * String.prototype の trim・split は、生成物が差し替えられるので、1 文字ずつ読む（primordials.ts。#265）。
+ */
+function viewBoxNumber(viewBox: string, position: number): number {
+  const { length } = viewBox;
+  let from = 0;
+  while (from < length && isSpace(stringCharCodeAt(viewBox, from))) from += 1;
+  for (let index = 0; from < length; index += 1) {
+    let to = from;
+    while (to < length && !isSeparator(stringCharCodeAt(viewBox, to))) to += 1;
+    if (index === position) return toNumber(stringSlice(viewBox, from, to));
+    while (to < length && isSeparator(stringCharCodeAt(viewBox, to))) to += 1;
+    from = to;
+  }
+  return 0;
+}
 
 /**
  * 図の座標での、点の間隔を求める（DOM に触れない計算。単体テストの対象）。
@@ -23,9 +56,10 @@ const HEADS = [
  * @returns 求められない（viewBox がない・大きさが 0）ときは null（部品集の既定の間隔のままにする）
  */
 export function dotPitchFor(viewBox: string | null, width: number, height: number): number | null {
-  const [, , boxWidth = 0, boxHeight = 0] = (viewBox ?? "").trim().split(/[\s,]+/).map(Number);
+  const boxWidth = viewBoxNumber(viewBox ?? "", 2);
+  const boxHeight = viewBoxNumber(viewBox ?? "", 3);
   const scale = Math.min(width / boxWidth, height / boxHeight);
-  if (!(boxWidth > 0 && boxHeight > 0 && scale > 0 && Number.isFinite(scale))) return null;
+  if (!(boxWidth > 0 && boxHeight > 0 && scale > 0 && scale < Infinity)) return null;
   return Math.round((DOT_PITCH_PX / scale) * 100) / 100;
 }
 
@@ -38,29 +72,44 @@ export function fitDots(doc: Document): void {
   }
 }
 
-/** 矢じりの定義を、文書に置く。すでにあれば、何もしない。文書を開き直すたびに呼ぶ。 */
+/**
+ * 矢じりの定義を、文書に置く。すでにある <marker> は、置かない。文書を開き直すたびに呼ぶ。
+ * あるかどうかは、矢じりごとに、<marker> で判断する（生成物が、ほかの要素に id="viz-head" を付けていると、id だけの判断では、
+ * もう一方の矢じりまで置かれなかった。#265）。
+ */
 export function installArrowHeads(doc: Document): void {
-  if (elementByIdIn(doc, HEADS[0].id) !== null) return;
-  // display:none の SVG の中の marker は、描かれないことがあるので、大きさ 0 で置く。
-  const holder = createElementIn(doc, "div");
-  holder.setAttribute("aria-hidden", "true");
-  holder.style.cssText = "position:absolute;width:0;height:0;overflow:hidden";
+  const root = docRoot(doc);
   const svg = createSvgElementIn(doc, "svg");
-  svg.setAttribute("width", "0");
-  svg.setAttribute("height", "0");
+  let added = false;
   for (const { id, size, refX } of HEADS) {
+    if (queryAllOf(root, `svg marker#${id}`).length > 0) continue;
     const marker = createSvgElementIn(doc, "marker");
-    const attributes = {
-      id, viewBox: "0 0 10 10", refX: String(refX), refY: "5", orient: "auto",
-      markerUnits: "userSpaceOnUse", markerWidth: String(size), markerHeight: String(size),
-    };
-    for (const [name, value] of Object.entries(attributes)) marker.setAttribute(name, value);
+    setAttributeOf(marker, "id", id);
+    setAttributeOf(marker, "viewBox", "0 0 10 10");
+    setAttributeOf(marker, "refX", toText(refX));
+    setAttributeOf(marker, "refY", "5");
+    setAttributeOf(marker, "orient", "auto");
+    setAttributeOf(marker, "markerUnits", "userSpaceOnUse");
+    setAttributeOf(marker, "markerWidth", toText(size));
+    setAttributeOf(marker, "markerHeight", toText(size));
     const path = createSvgElementIn(doc, "path");
-    path.setAttribute("d", "M0 0L10 5L0 10z");
-    path.setAttribute("fill", "context-stroke"); // 矢印の線と同じ色（Chrome 124 以降。manifest の最低は 140）
-    marker.append(path);
-    svg.append(marker);
+    setAttributeOf(path, "d", "M0 0L10 5L0 10z");
+    setAttributeOf(path, "fill", "context-stroke"); // 矢印の線と同じ色（Chrome 124 以降。manifest の最低は 140）
+    appendTo(marker, path);
+    appendTo(svg, marker);
+    added = true;
   }
-  holder.append(svg);
-  docRoot(doc).append(holder);
+  if (!added) return;
+
+  // display:none の SVG の中の marker は、描かれないことがあるので、大きさ 0 で置く。
+  setAttributeOf(svg, "width", "0");
+  setAttributeOf(svg, "height", "0");
+  const holder = createElementIn(doc, "div");
+  setAttributeOf(holder, "aria-hidden", "true");
+  setStyleProperty(holder, "position", "absolute");
+  setStyleProperty(holder, "width", "0");
+  setStyleProperty(holder, "height", "0");
+  setStyleProperty(holder, "overflow", "hidden");
+  appendTo(holder, svg);
+  appendTo(root, holder);
 }

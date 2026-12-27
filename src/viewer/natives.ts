@@ -29,7 +29,7 @@
 
 // プロトタイプのアクセサは accessorOf<T> で取り出す。なければ（この環境にない）、対象のプロパティを、直接読む
 // （src/shared/intrinsics.ts）。型は、取り出すときに付ける（src/content/dom.ts と同じ使い方。#117）。
-import { accessorOf, getterOf, listToArray, reflectApply, stringToLowerCase, toText, uncurryThis } from "./primordials";
+import { accessorOf, getterOf, listToArray, reflectApply, stringToLowerCase, toNumber, toText, uncurryThis } from "./primordials";
 
 // ---------- 文書 ----------
 
@@ -80,6 +80,13 @@ export function addListener(target: EventTarget, type: string, listener: EventLi
 }
 export function removeListener(target: EventTarget, type: string, listener: EventListener, capture = false): void {
   nativeRemoveListener(target, type, listener, capture);
+}
+
+// scrollTo は、window の自分のプロパティ（代入で差し替えられる）なので、読み込み時のものを保持する（#265）。
+const nativeScrollTo = uncurryThis(window.scrollTo as (this: Window, x: number, y: number) => void);
+/** 文書を、(x, y) の位置へスクロールする。 */
+export function scrollToOf(view: Window, x: number, y: number): void {
+  nativeScrollTo(view, x, y);
 }
 
 // ---------- イベントと、親とのポート（#37） ----------
@@ -135,6 +142,8 @@ const nodeListItem = uncurryThis(NodeList.prototype.item as (this: NodeList, ind
 
 const nativeClosest = uncurryThis(Element.prototype.closest as (this: Element, selector: string) => Element | null);
 const nativeGetAttribute = uncurryThis(Element.prototype.getAttribute);
+const nativeSetAttribute = uncurryThis(Element.prototype.setAttribute);
+const nativeAppendChild = uncurryThis(Node.prototype.appendChild as (this: Node, child: Node) => Node);
 const nativeGetAttributeNS = uncurryThis(Element.prototype.getAttributeNS);
 const nativeQueryAll = uncurryThis(Element.prototype.querySelectorAll as (this: Element, selector: string) => NodeListOf<Element>);
 const nativeScrollIntoView = uncurryThis(Element.prototype.scrollIntoView as (this: Element) => void);
@@ -155,6 +164,14 @@ export const textOf = (node: Node): string => getTextContent(node) ?? "";
 
 export const closestOf = (el: Element, selector: string): Element | null => nativeClosest(el, selector);
 export const attributeOf = (el: Element, name: string): string | null => nativeGetAttribute(el, name);
+/** 属性を設定する（置き換える前の setAttribute。hints.ts の検査を通らないので、生成物の値を渡さないこと）。 */
+export function setAttributeOf(el: Element, name: string, value: string): void {
+  nativeSetAttribute(el, name, value);
+}
+/** parent の末尾に、child を足す。 */
+export function appendTo(parent: Node, child: Node): void {
+  nativeAppendChild(parent, child);
+}
 /** 名前空間つきの属性（SVG の xlink:href など）。 */
 export const attributeNsOf = (el: Element, namespace: string, name: string): string | null =>
   nativeGetAttributeNS(el, namespace, name);
@@ -186,9 +203,9 @@ const getClientWidth = accessorOf<number>(Element.prototype, "clientWidth");
  * 要素の内側の高さ。文書のルート（html）なら、画面の高さ（スクロールバーを除く）。
  * window.innerHeight は、生成物のスクリプトが代入で差し替えられるため（[Replaceable]）、こちらを使う。
  */
-export const clientHeightOf = (el: Element): number => Number(getClientHeight(el)) || 0;
+export const clientHeightOf = (el: Element): number => toNumber(getClientHeight(el)) || 0;
 /** 要素の内側の幅。文書のルート（html）なら、画面の幅（スクロールバーを除く）。window.innerWidth の代わり（#117）。 */
-export const clientWidthOf = (el: Element): number => Number(getClientWidth(el)) || 0;
+export const clientWidthOf = (el: Element): number => toNumber(getClientWidth(el)) || 0;
 export function scrollIntoViewOf(el: Element): void {
   nativeScrollIntoView(el);
 }

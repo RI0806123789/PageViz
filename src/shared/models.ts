@@ -35,11 +35,13 @@ export class ModelListError extends Error {
 
 // 図解の生成（テキストを返す generateContent）に向かないモデルを除く。
 // API の応答には「出力の種類」の情報がないため、名前で判断する（完全ではない）。
-const NOT_FOR_TEXT = /(tts|image|live|audio|embedding|aqa|imagen|veo|lyria|robotics|computer-use|deep-research|antigravity)/i;
+// 単語の途中（delivery の live 等）に誤一致しないよう、区切り（先頭・末尾・ハイフン・ドット）単位で判定する（#270）。
+const NOT_FOR_TEXT =
+  /(?:^|[-.])(?:tts|image|live|audio|embedding|aqa|imagen|veo|lyria|robotics|computer-use|deep-research|antigravity)(?:$|[-.\d])/i;
 
 // 並び順: 別名（-latest: 自動で最新に切り替わる）→ 安定版 → プレビュー・実験版。
 // それぞれの中では、新しい版が上（数字を数として比べる）。
-// 単語の途中（express 等）に誤一致しないよう、区切り（先頭・末尾・ハイフン・ドット）単位で判定する。
+// NOT_FOR_TEXT と同じく、単語の途中（express 等）に誤一致しないよう、区切り単位で判定する。
 const PREVIEW_SEGMENT = /(?:^|[-.])(?:preview|exp|experimental)(?:$|[-.\d])/i;
 
 function groupRank(id: string): number {
