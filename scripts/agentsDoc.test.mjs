@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 // vitest は、リポジトリの直下で動く（drawio.test.mjs と同じく、cwd から探す）。
 // 改行コード（作業コピーの CRLF）と先頭の BOM は、内容の違いとして扱わない。
 const read = (name) =>
-  fs.readFileSync(path.join(process.cwd(), name), "utf8").replace(/^﻿/, "").replace(/\r\n/g, "\n");
+  fs.readFileSync(path.join(process.cwd(), name), "utf8").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 
 /** 最初に違う行（1 始まり）と、その行の両方の内容。同じなら null。 */
 function firstDifference(expected, actual) {

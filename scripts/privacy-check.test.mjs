@@ -414,7 +414,7 @@ describe("decodeText（文字コードを BOM で判断して読む）", () => {
 
   it("UTF-16BE・BOM つき UTF-8・BOM なし UTF-8 も読む（先頭の BOM は、文字列に残さない）", () => {
     expect(decodeText(utf16be("宛先 abc"))).toBe("宛先 abc");
-    expect(decodeText(Buffer.from("﻿宛先", "utf8"))).toBe("宛先");
+    expect(decodeText(Buffer.from("\uFEFF宛先", "utf8"))).toBe("宛先");
     expect(decodeText(Buffer.from("宛先", "utf8"))).toBe("宛先");
     expect(decodeText(Buffer.alloc(0))).toBe("");
   });

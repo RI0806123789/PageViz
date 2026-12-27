@@ -21,6 +21,15 @@ describe("loadTsModule", () => {
     expect(loaded.takeSseEvents(sample)).toEqual(takeSseEvents(sample));
   }, 30_000);
 
+  it("一括ビルドに失敗しても、有効なファイルを再試行でき、成功した結果を共有する（#260）", async () => {
+    const file = "src/shared/models.ts";
+    await expect(loadTsModules([file, "src/shared/missing.ts"])).rejects.toThrow();
+
+    const [first, concurrent] = await Promise.all([loadTsModule(file), loadTsModule(file)]);
+    expect(concurrent).toBe(first);
+    expect(await loadTsModule(file)).toBe(first);
+  }, 30_000);
+
   it("同じファイルは、2 回目からビルドせず、同じモジュールを返す。複数のファイルを、まとめて読み込める（#124）", async () => {
     const first = await loadTsModule("src/shared/text.ts");
     const [again, guards] = await loadTsModules(["src/shared/text.ts", "src/shared/guards.ts"]);

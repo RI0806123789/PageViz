@@ -4,6 +4,7 @@ import { flushSseEvents } from "../src/background/sse";
 import {
   collectArtifactInPage,
   colorUsage,
+  formatAverage,
   median,
   outputFilePrefix,
   parseResponse,
@@ -83,6 +84,16 @@ describe("colorUsage（色の使い方）", () => {
     expect(colorUsage(html, palette).outsidePalette.sort((a, b) => a.localeCompare(b))).toEqual(["#ff00aa", "rgb(1, 2, 3)"]);
   });
 
+  it("color-mix の中の var() で色の値を切らない", () => {
+    const mix = "color-mix(in srgb, var(--accent) 20%, transparent)";
+    expect(colorUsage(`<div style="color:${mix}"></div>`, palette).outsidePalette).toEqual([mix]);
+  });
+
+  it("フォールバック付きの変数を数え、名前の前方一致は除く", () => {
+    const html = `<style>.a{color:var(--accent, #d91c1c);fill:var(--primary , var(--accent-dark))}</style>`;
+    expect(colorUsage(html, palette).vars).toEqual({ primary: 1, accent: 1 });
+  });
+
   it("本文中の「#123」や、コメント・url() の中は、色として数えない", () => {
     const html = `<p>項目 #123 と #cafe</p><style>/* #abcdef */ .a{background:url(#ffffff)}</style>`;
     expect(colorUsage(html, palette).outsidePalette).toEqual([]);
@@ -92,6 +103,11 @@ describe("colorUsage（色の使い方）", () => {
     const html = `<div style="color:#111111"></div><rect fill='#222222'/><g stroke=#333333></g>`;
     expect(colorUsage(html, palette).outsidePalette.sort((a, b) => a.localeCompare(b))).toEqual(["#111111", "#222222", "#333333"]);
   });
+});
+
+it("平均は実測の 0 を含め、欠測を除き、全て欠測なら - を表示する", () => {
+  expect(formatAverage([null, 0, 11], "ms")).toBe("6 ms");
+  expect(formatAverage([null, null], "ms")).toBe("-");
 });
 
 describe("styleChars・median・round", () => {
@@ -143,6 +159,11 @@ describe("summarizeLog（記録から、表示の方式と時間）", () => {
   it("一括: RENDER の時刻が、最初の表示", () => {
     const result = summarizeLog(log(["start", 0], ["RENDER", 900], ["done", 1000]), true);
     expect(result).toMatchObject({ mode: "一括", units: 0, ms: { firstDisplay: 900, done: 1000, firstByte: null } });
+  });
+
+  it("開始時刻がなければ、各イベントがあっても経過時間は null", () => {
+    const result = summarizeLog(log(["first-byte", 1], ["RENDER", 2], ["body-end", 3], ["done", 4]), true);
+    expect(result.ms).toEqual({ firstByte: null, firstDisplay: null, generateEnd: null, done: null });
   });
 
   it("表示の送信がなければ「表示なし」", () => {

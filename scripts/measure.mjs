@@ -45,6 +45,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { DIST, createOutputDir, createWorkspace, prepareExtension, startServer } from "../e2e/helpers/suite.mjs";
 import { readGeminiKey, resolveEnvPath } from "./env.mjs";
 import { loadTsModules } from "./loadTs.mjs";
+import { formatAverage } from "./measureAnalyze.mjs";
 import { hostPatternOf, parseMeasureArgs } from "./measureArgs.mjs";
 import { checkMeasureResults } from "./measureCheck.mjs";
 import { holdMeasureResources } from "./measureResources.mjs";
@@ -113,9 +114,11 @@ function reportResults({ out, results, redact, check }) {
   console.log(`\n${results.length} 回の計測（保存先: ${out}）`);
   const ok = results.filter((r) => r.status === "done");
   if (ok.length) {
-    const avg = (pick) => Math.round(ok.reduce((sum, r) => sum + (pick(r) ?? 0), 0) / ok.length);
+    const firstDisplay = formatAverage(ok.map((r) => r.ms.firstDisplay), "ms");
+    const done = formatAverage(ok.map((r) => r.ms.done), "ms");
+    const output = formatAverage(ok.map((r) => r.outputChars), "文字");
     console.log(
-      `完了 ${ok.length}/${results.length}、平均: 最初の表示 ${avg((r) => r.ms.firstDisplay)} ms・完了 ${avg((r) => r.ms.done)} ms・出力 ${avg((r) => r.outputChars)} 文字`,
+      `完了 ${ok.length}/${results.length}、平均: 最初の表示 ${firstDisplay}・完了 ${done}・出力 ${output}`,
     );
   }
   if (check) {
