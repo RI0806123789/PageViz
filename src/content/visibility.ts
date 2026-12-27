@@ -3,19 +3,24 @@
 // 生きた DOM の要素には、./dom の関数を使う（DOM Clobbering。#46）。ここで作った複製（PrunedClone）だけを、
 // serialize.ts が Markdown にする。
 import {
+  appendNodes,
   childNodesOf,
   clearChildren,
   cloneDeep,
   createElementIn,
   docView,
   elAttribute,
+  elClosest,
   elMatches,
   elRemove,
+  htmlStyleOf,
+  insertNodesBefore,
   nodeTypeOf,
   ownerDocumentOf,
   parentElementOf,
   queryAllUnder,
   removeChildOf,
+  replaceNodeWith,
   tagOf,
 } from "./dom";
 
@@ -102,9 +107,9 @@ function pruneWrappers(root: Element): void {
       elRemove(el);
     } else if (isForm) {
       // 名前つきの子が組み込みを覆い隠せる form を serialize に渡さない。
-      const wrapper = createElementIn(root.ownerDocument, "div");
-      for (const child of childNodesOf(el)) wrapper.appendChild(child);
-      Element.prototype.replaceWith.call(el, wrapper);
+      const wrapper = createElementIn(ownerDocumentOf(root)!, "div");
+      for (const child of childNodesOf(el)) appendNodes(wrapper, child);
+      replaceNodeWith(el, wrapper);
     }
   }
 }
@@ -328,7 +333,7 @@ function pruneHidden(live: Element, clone: Element, opacity = 1, textBackground 
     const style = computedStyleOf(el);
     // 複製ではスタイルシートを参照できないので、カスタム要素の表示種別だけを写す。
     if (style?.display && tagOf(el).includes("-") && cloneNode instanceof HTMLElement) {
-      cloneNode.style.display = style.display;
+      htmlStyleOf(cloneNode).display = style.display;
     }
     const childOpacity = style ? opacity * opacityOf(style) : opacity;
     if (style && hidesSubtree(el, style, childOpacity)) {
@@ -363,13 +368,13 @@ export function cleanClone(root: Element, insideArticle = false): PrunedClone | 
     });
   }
   for (const button of queryAllUnder(clone, "button")) {
-    for (const child of childNodesOf(button)) button.before(child);
-    button.remove();
+    for (const child of childNodesOf(button)) insertNodesBefore(button, child);
+    elRemove(button);
   }
   // header は記事の見出しを含むことがあるため、記事の外にあるものだけ除く。
   const rootIsArticle = insideArticle || tagOf(clone) === "article";
-  clone.querySelectorAll("header").forEach((el) => {
-    if (!rootIsArticle && !el.closest("article")) el.remove();
+  queryAllUnder(clone, "header").forEach((el) => {
+    if (!rootIsArticle && !elClosest(el, "article")) elRemove(el);
   });
   pruneWrappers(clone);
   return clone as PrunedClone;
@@ -378,6 +383,6 @@ export function cleanClone(root: Element, insideArticle = false): PrunedClone | 
 /** 取り除き済みの複製を、doc の新しい <div> にまとめる（まとめた結果も、取り除き済み）。 */
 export function combinePruned(doc: Document, clones: PrunedClone[]): PrunedClone {
   const wrapper = createElementIn(doc, "div");
-  wrapper.append(...clones);
+  appendNodes(wrapper, ...clones);
   return wrapper as Element as PrunedClone;
 }

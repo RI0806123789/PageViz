@@ -2,7 +2,7 @@
 // overlay.ts から分けた（#51）。chrome.* にも状態にも触れないので、jsdom で単体テストできる（overlayDom.test.ts）。
 // 配色はグレースケールだけ（src/ui/theme.test.ts が、このファイルの色リテラルを検査する）。
 import { ARTIFACT_PALETTE, EASE_CURVE, TRUNCATED_NOTICE_TEXT } from "../shared/constants";
-import { createElementIn } from "./dom";
+import { createElementIn, htmlStyleOf } from "./dom";
 
 export const HOST_ID = "pageviz-root";
 // ホストの inline style。ページの CSS で、隠したり、大きさを 0 にしたりできないよう、すべて !important にする。
@@ -242,11 +242,9 @@ function readDocumentOverflow(docStyle: CSSStyleDeclaration): PreviousOverflow {
   };
 }
 
-// form の名前付き要素による style の上書きを避ける。XML の汎用要素には style がない。
+// form の名前付き要素による style の上書きを避ける（./dom の htmlStyleOf）。XML の汎用要素には style がない。
 function rootStyle(root: Element): CSSStyleDeclaration | undefined {
-  if (root instanceof HTMLElement) {
-    return Object.getOwnPropertyDescriptor(HTMLElement.prototype, "style")?.get?.call(root);
-  }
+  if (root instanceof HTMLElement) return htmlStyleOf(root);
   return root instanceof SVGElement ? root.style : undefined;
 }
 
