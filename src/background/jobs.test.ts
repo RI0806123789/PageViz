@@ -132,11 +132,11 @@ describe("ジョブ制御の非同期競合", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
-    const state = await startJob(60);
+    const state = await startJob(80);
 
     expect(state).toMatchObject({ status: "error", code: "UNSUPPORTED_PAGE" });
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(sessionData["job:60"]).toMatchObject({ status: "error", code: "UNSUPPORTED_PAGE" });
+    expect(sessionData["job:80"]).toMatchObject({ status: "error", code: "UNSUPPORTED_PAGE" });
   });
 
   it("Gemini へ送る本文に、URL の認証情報とフラグメントを含めない（コンテンツスクリプトが整えていなくても）", async () => {
@@ -160,7 +160,7 @@ describe("ジョブ制御の非同期競合", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    const job = startJob(61);
+    const job = startJob(81);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     const sent = typeof init.body === "string" ? init.body : "";
@@ -169,7 +169,7 @@ describe("ジョブ制御の非同期競合", () => {
     expect(sent).not.toContain("pw-SECRET");
     expect(sent).not.toContain("TOKEN-SECRET");
 
-    await cancelJob(61);
+    await cancelJob(81);
     await job;
   });
 
@@ -315,6 +315,25 @@ describe("ジョブ制御の非同期競合", () => {
       new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "<p>ok</p>" }] }, finishReason: "STOP" }] })),
     );
   const typesOf = (sent: { msg: unknown }[]): (string | undefined)[] => sent.map((m) => (m.msg as { type?: string }).type);
+
+  it.each([
+    { tabId: 82, reply: null, reason: "ページから応答がありませんでした。" },
+    { tabId: 83, reply: undefined, reason: "ページから応答がありませんでした。" },
+    { tabId: 84, reply: { ok: "true" }, reason: "ページからの応答の形式が正しくありません。" },
+  ])("表示依頼の異常応答 $reply を区別する", async ({ tabId, reply, reason }) => {
+    setupChromeMock({
+      onSendMessage: async (_, msg) => {
+        if ((msg as { type: string }).type === "RENDER") return reply;
+        return { ok: true, page: { title: "題", url: "https://example.com/page", text: "あ".repeat(150), truncated: false } };
+      },
+    });
+    vi.stubGlobal("fetch", okFetch());
+    expect(await startJob(tabId)).toMatchObject({
+      status: "error",
+      code: "RENDER_FAILED",
+      message: expect.stringContaining(reason),
+    });
+  });
 
   // 実際の Chromium の通知の形（e2e で観測）: #hash・pushState は {status: "loading", url}、
   // 同じ URL への pushState / replaceState とリロードは、どちらも {status: "loading"}（url なし）→ {status: "complete"}。

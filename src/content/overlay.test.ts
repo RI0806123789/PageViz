@@ -507,8 +507,9 @@ describe("overlay（上書き表示）", () => {
       reduceMotion = false;
       await startStreamOverlay(STREAM_ID, "<main>", onClosed);
       const { notice } = built();
-      endStream(STREAM_ID, "", false); // 終わりまで受け取った後に、
       hideOverlay(true); // 引き戻しが始まる
+      expect(isOverlayShown()).toBe(true);
+      expect(endStream(STREAM_ID, "", true)).toBe(false);
       expect(notice.hidden).toBe(true);
     });
 
