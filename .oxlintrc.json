@@ -50,7 +50,9 @@
         "no-restricted-globals": [
           "error",
           { "name": "chrome", "message": "viewer と shell は、マニフェストの sandbox.pages にある sandbox のページで、拡張機能 API に届かない（CSP とマニフェストの sandbox）。親との連携は postMessage・MessageChannel だけ。" },
-          { "name": "browser", "message": "viewer と shell は sandbox のページで、拡張機能 API に届かない。" }
+          { "name": "browser", "message": "viewer と shell は sandbox のページで、拡張機能 API に届かない。" },
+          { "name": "localStorage", "message": "viewer と shell は不透明なオリジンの sandbox のページで、localStorage を読むと SecurityError になる。状態は、親が MessagePort で渡す。" },
+          { "name": "sessionStorage", "message": "viewer と shell は不透明なオリジンの sandbox のページで、sessionStorage を読むと SecurityError になる。状態は、親が MessagePort で渡す。" }
         ]
       }
     },

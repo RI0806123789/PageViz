@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DOT_PITCH_PX } from "../shared/constants";
 import { dotPitchFor, fitDots, installArrowHeads } from "./halftone";
 import * as natives from "./natives";
+import { withReplaced } from "./replaceForTest";
 
 // 図の大きさ（rectOf）だけを差し替える。natives.ts は、読み込み時に取り出した関数を使うので、プロトタイプの差し替えは効かない。
 vi.mock("./natives", async (original) => ({ ...(await original<typeof natives>()), rectOf: vi.fn() }));
@@ -27,6 +28,19 @@ describe("dotPitchFor（図の座標での、点の間隔）", () => {
 
   it.each([null, "", "0 0", "0 0 0 0", "a b c d", "0 0 -1 5"])("viewBox が %s なら null（既定の間隔のまま）", (viewBox) => {
     expect(dotPitchFor(viewBox, 480, 240)).toBeNull();
+  });
+
+  it("前後の空白・改行・空白つきのコンマの区切りも読む", () => {
+    expect(dotPitchFor(" 0 , 0,\n480\t240 ", 480, 240)).toBe(DOT_PITCH_PX);
+  });
+
+  it("String.prototype の trim・split、グローバルの Number を差し替えても、変わらない（#265）", () => {
+    const pitch = withReplaced(String.prototype, "trim", { value: () => "" }, () =>
+      withReplaced(String.prototype, "split", { value: () => [] }, () =>
+        withReplaced(globalThis, "Number", { value: () => 1, writable: true }, () => dotPitchFor("0 0 480 240", 960, 480)),
+      ),
+    );
+    expect(pitch).toBe(DOT_PITCH_PX / 2);
   });
 
   it("表示されていない図（大きさ 0）は null", () => {
@@ -60,5 +74,30 @@ describe("installArrowHeads", () => {
       expect(head.querySelector("path")?.getAttribute("fill")).toBe("context-stroke");
       expect(head.closest("[aria-hidden='true']")).not.toBeNull();
     }
+  });
+
+  it("生成物が、ほかの要素に id=\"viz-head\" を付けていても、両方の矢じりを 1 組だけ置く（#265）", () => {
+    document.body.innerHTML = `<section id="viz-head">x</section>`;
+    installArrowHeads(document);
+    installArrowHeads(document);
+    expect(Array.from(document.querySelectorAll("marker"), (el) => el.id)).toEqual(["viz-head", "viz-head-s"]);
+  });
+
+  it("生成物が、自分の <marker id=\"viz-head\"> を持っていれば、足りない矢じりだけを置く（#265）", () => {
+    document.body.innerHTML = `<svg><defs><marker id="viz-head"></marker></defs></svg>`;
+    installArrowHeads(document);
+    const heads = Array.from(document.querySelectorAll("marker"));
+    expect(heads.map((el) => el.id)).toEqual(["viz-head", "viz-head-s"]);
+    expect(document.body.contains(heads[0]!)).toBe(true);
+    expect(document.body.contains(heads[1]!)).toBe(false);
+  });
+
+  it("Element.prototype の setAttribute・append を差し替えても、矢じりを置く（#265）", () => {
+    withReplaced(Element.prototype, "setAttribute", { value: () => undefined }, () =>
+      withReplaced(Element.prototype, "append", { value: () => undefined }, () => installArrowHeads(document)),
+    );
+    const heads = Array.from(document.querySelectorAll("marker"));
+    expect(heads.map((el) => el.getAttribute("markerWidth"))).toEqual(["22", "10"]);
+    expect(heads[0]?.closest("div")?.style.getPropertyValue("overflow")).toBe("hidden");
   });
 });

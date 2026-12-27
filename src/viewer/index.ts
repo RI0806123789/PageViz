@@ -56,6 +56,7 @@ import {
   preventDefaultOf,
   queryAllOf,
   scrollIntoViewOf,
+  scrollToOf,
 } from "./natives";
 
 // 接続のトークン。親が、iframe の URL のフラグメントに入れた。ホストページは、cross-origin の iframe の URL を読めない。
@@ -92,7 +93,7 @@ function findAnchorElement(name: string): Element | null {
 
 function scrollToAnchor({ raw, decoded }: AnchorTarget): void {
   if (raw === "") {
-    window.scrollTo(0, 0);
+    scrollToOf(window, 0, 0);
     return;
   }
   const target = findAnchorElement(raw) ?? (decoded === raw ? null : findAnchorElement(decoded));
@@ -100,7 +101,7 @@ function scrollToAnchor({ raw, decoded }: AnchorTarget): void {
     scrollIntoViewOf(target);
     return;
   }
-  if (equalsAsciiIgnoreCase(decoded, 0, decoded.length, "top")) window.scrollTo(0, 0);
+  if (equalsAsciiIgnoreCase(decoded, 0, decoded.length, "top")) scrollToOf(window, 0, 0);
 }
 
 // リンクのクリック。生成物の中では、リンクによる移動を、すべて止める（スクリプトが起こした a.click() も）。
@@ -236,11 +237,12 @@ function onInit(event: MessageEvent): void {
   port = received;
   port.onmessage = onPortMessage;
   window.removeEventListener("message", onInit);
-  // トークンは、使い終わった。URL から消す（できなくても、接続には影響しない）。
+  // トークンは、使い終わった。リスナーを外し、port も決まったので、読まれても、接続のやり直しには使えない。
+  // 念のため、URL からも消す。sandbox の不透明なオリジンで、ブラウザに拒否されても（SecurityError）、守りも接続も変わらない（#265）。
   try {
     window.history.replaceState(null, "", window.location.href.split("#")[0]);
   } catch {
-    // 無視する
+    // 無視する（上のとおり、残っていても使えない）
   }
   postToPort(port, { type: VIEWER_READY } satisfies ViewerReadyMessage);
 }

@@ -11,6 +11,7 @@ import {
   stringCharCodeAt,
   stringIndexOf,
   stringSlice,
+  toNumber,
   toText,
   uncurryThis,
   listToArray,
@@ -150,6 +151,19 @@ describe("toText", () => {
       Object.defineProperty(globalThis, "String", { value: original, configurable: true, writable: true });
     }
     expect(result).toBe("5");
+  });
+});
+
+describe("toNumber", () => {
+  it("Number(value) と同じ規則で、数にする", () => {
+    expect(toNumber("12.5")).toBe(12.5);
+    expect(toNumber("")).toBe(0);
+    expect(toNumber("a")).toBeNaN();
+  });
+
+  it("グローバルの Number を差し替えても、読み込み時のものを使う（#265）", () => {
+    const result = withReplaced(globalThis, "Number", { value: () => 999 }, () => toNumber("5"));
+    expect(result).toBe(5);
   });
 });
 

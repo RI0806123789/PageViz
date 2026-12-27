@@ -6,9 +6,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   addClass,
   addListener,
+  appendTo,
   attributeOf,
   baseUriOf,
   childrenOf,
+  clientHeightOf,
+  clientWidthOf,
   closestOf,
   createElementIn,
   docBody,
@@ -33,6 +36,8 @@ import {
   removeListener,
   removeStyleProperty,
   scrollIntoViewOf,
+  scrollToOf,
+  setAttributeOf,
   setStyleProperty,
   textOf,
 } from "./natives";
@@ -337,7 +342,38 @@ describe("scrollIntoViewOf", () => {
   });
 });
 
+describe("scrollToOf（#265）", () => {
+  it("window.scrollTo を差し替えても、差し替えを呼ばない", () => {
+    let stolen = 0;
+    const replacement = {
+      value: () => {
+        stolen += 1;
+      },
+    };
+    withReplaced(window, "scrollTo", replacement, () => scrollToOf(window, 0, 0));
+    expect(stolen).toBe(0);
+  });
+});
+
+describe("setAttributeOf・appendTo（#265）", () => {
+  it("フォームの setAttribute・appendChild が覆い隠されても、属性を設定し、子を足せる", () => {
+    const form = document.createElement("form");
+    clobber(form, ["setAttribute", "appendChild"]);
+    setAttributeOf(form, "data-x", "1");
+    appendTo(form, document.createElement("p"));
+    expect(attributeOf(form, "data-x")).toBe("1");
+    expect(childrenOf(form).map((el) => el.localName)).toEqual(["p"]);
+  });
+});
+
 describe("組み込みの差し替えへの備え（#117）", () => {
+  it("グローバルの Number を差し替えても、要素の内側の大きさが変わらない（#265）", () => {
+    // jsdom は配置をしないので、本来の値は 0。差し替えた Number を呼ぶと、999 になる。
+    const el = document.createElement("div");
+    const size = withReplaced(globalThis, "Number", { value: () => 999 }, () => [clientWidthOf(el), clientHeightOf(el)]);
+    expect(size).toEqual([0, 0]);
+  });
+
   it("HTMLElement・SVGElement の [Symbol.hasInstance] を差し替えても、インラインのスタイルを扱える", () => {
     const html = document.createElement("div");
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
