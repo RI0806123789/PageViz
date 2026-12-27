@@ -30,6 +30,14 @@ describe("normalizeModels", () => {
     expect(normalizeModels(names.map((n) => raw(n))).map((m) => m.id)).toEqual(["gemini-3.1-flash-lite"]);
   });
 
+  it("除く語（live 等）を、単語の一部に含むだけのモデル（delivery 等）は残す（#270）", () => {
+    const kept = ["gemini-3.5-delivery", "gemini-3.5-imagery"];
+    const removed = ["gemini-3.5-live", "gemini-3.5-flash-live-001", "gemini-3.5-flash-tts2", "gemini-embedding-2", "gemini-3.5-image.1"];
+    const ids = normalizeModels([...kept, ...removed].map((n) => raw(n))).map((m) => m.id);
+    expect(ids).toHaveLength(kept.length);
+    for (const id of kept) expect(ids).toContain(id);
+  });
+
   it("重複と、名前のないものを除く", () => {
     const list = normalizeModels([raw("gemini-3.5-flash"), raw("gemini-3.5-flash"), { supportedGenerationMethods: gen }]);
     expect(list).toHaveLength(1);
