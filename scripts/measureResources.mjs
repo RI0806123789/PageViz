@@ -21,32 +21,46 @@ export function holdMeasureResources({ onInterrupted }) {
     /** @type {{ dir: string, cleanup: () => void } | null} */
     workspace: null,
   };
-  let cleaning = null;
-  // 後片付け（何度呼んでも、1 回だけ）。ブラウザ・サーバー・作業用のコピーとプロファイル（API キーを含む）を消す。
-  // 計測の結果（保存先のフォルダ）は、消さない。起動の途中なら、起動が終わるのを待ってから閉じる（Windows では、動いている
-  // Chromium が、プロファイルのファイルを掴んだままで、消せない）。
-  const cleanup = () => {
-    cleaning ??= (async () => {
-      const launched = await held.launching?.catch(() => null);
-      await launched?.context.close().catch(() => {});
+  let closing;
+  // 中断時は進行中の計測を止める。起動中なら起動を待ち、finally と同じ終了処理を共有する。
+  function closeBrowser() {
+    if (!held.launching) return;
+    closing ??= held.launching.then(({ context }) => context.close()).catch(() => {});
+    return closing;
+  }
+
+  let interrupted = 0;
+  const handlers = new Map();
+  for (const [signal, code] of INTERRUPTS) {
+    const interrupt = () => {
+      if (interrupted) return;
+      interrupted = code;
+      console.error(`\n中断しました（${signal}）。作業用のプロファイルを消して、終了します。`);
+      void closeBrowser();
+    };
+    handlers.set(signal, interrupt);
+    process.on(signal, interrupt);
+  }
+
+  // 資源を作る途中の中断でも、呼び出し側が held に格納してから片付ける。
+  async function finish() {
+    try {
+      await closeBrowser();
       await held.server?.close().catch(() => {});
       held.workspace?.cleanup();
-    })();
-    return cleaning;
-  };
-  // 中断（Ctrl+C・SIGTERM・コンソールを閉じる）でも、後片付けをしてから終わる（finally は、シグナルでは走らない）。
-  for (const [signal, code] of INTERRUPTS) {
-    process.once(signal, () => {
-      console.error(`\n中断しました（${signal}）。作業用のプロファイルを消して、終了します。`);
-      void cleanup().finally(() => {
+      if (interrupted) {
         try {
           onInterrupted();
         } catch {
-          // 保存できなくても、終了する
+          // 結果の保存に失敗しても中断の終了コードを保つ。
         }
-        process.exit(code);
-      });
-    });
+        process.exitCode = interrupted;
+      }
+    } finally {
+      for (const [signal, handler] of handlers) process.off(signal, handler);
+    }
   }
-  return { held, cleanup };
+  let cleaning;
+  const cleanup = () => (cleaning ??= finish());
+  return { held, cleanup, isInterrupted: () => interrupted !== 0 };
 }

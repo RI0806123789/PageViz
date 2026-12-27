@@ -144,7 +144,7 @@ export async function main(argv = process.argv.slice(2)) {
   /** @type {string | undefined} 計測の結果の保存先（後片付けでは、消さない） */
   let out;
   const results = [];
-  const { held, cleanup } = holdMeasureResources({
+  const { held, cleanup, isInterrupted } = holdMeasureResources({
     // 中断のときも、終えた分の結果は、残す
     onInterrupted: () => {
       if (!out || results.length === 0) return;
@@ -159,27 +159,37 @@ export async function main(argv = process.argv.slice(2)) {
         r.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         r.end(ARTICLE);
       });
+      if (isInterrupted()) return;
       urls.push(held.server.url("/"));
     }
     // ---- 拡張機能の検証用コピー（activeTab の付与を再現できないため、ホスト権限を足す。e2e/helpers/suite.mjs と共通）----
     // 足すのは、計測するページのホストだけ（<all_urls> は与えない。#23）。
     held.workspace = createWorkspace("measure-work");
+    if (isInterrupted()) return;
     const extPath = prepareExtension(held.workspace.dir, { hostPermissions: [...new Set(urls.map(hostPatternOf))] });
+    if (isInterrupted()) return;
     out = createOutputDir("measure");
 
+    if (isInterrupted()) return;
     const { context, ...browser } = await startMeasureBrowser(held, { extPath, scheme, apiKey, model, mockText });
     for (const [urlIndex, url] of urls.entries()) {
       for (let run = 1; run <= runs; run += 1) {
+        if (isInterrupted()) return;
         const page = await context.newPage();
+        if (isInterrupted()) return;
         const result = await measureOnce(page, { url, urlIndex, run, scheme }, { ...browser, out, redact, flushSseEvents });
         results.push(result);
         console.log(redact(JSON.stringify(result, null, 2)));
         await page.close();
       }
     }
+  } catch (error) {
+    // 中断時は、ブラウザを閉じたことで進行中の操作が失敗することがある。
+    if (!isInterrupted()) throw error;
   } finally {
-    await cleanup(); // 作業用のコピーとプロファイルを消す（計測の結果（out）は、消さない）
+    await cleanup();
   }
+  if (isInterrupted()) return;
 
   reportResults({ out, results, redact, check });
 }

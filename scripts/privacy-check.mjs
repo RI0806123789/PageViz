@@ -43,13 +43,13 @@ export * from "./privacyPatterns.mjs";
  */
 export function loadTerms(file) {
   if (!file) return [];
-  if (!fs.existsSync(file)) throw new Error(`個人の語のファイルが見つかりません: ${file}`);
-  if (fs.statSync(file).isDirectory()) throw new Error(`個人の語のファイルが、ディレクトリです: ${file}`);
+  if (!fs.existsSync(file)) throw new Error("個人の語のファイルが見つかりません。");
+  if (fs.statSync(file).isDirectory()) throw new Error("個人の語のファイルが、ディレクトリです。");
   let text;
   try {
     text = decodeText(fs.readFileSync(file));
   } catch (error) {
-    throw new Error(`個人の語のファイルを読めません（${error.message}）: ${file}`);
+    throw new Error("個人の語のファイルを読めません。", { cause: error });
   }
   return text
     .split(/\r?\n/)
@@ -79,15 +79,17 @@ export function parseArgs(argv, env = {}) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (FLAGS.has(arg)) {
+      if (all) throw new Error("--all が重複しています。");
       all = true;
       continue;
     }
     const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
     const name = eq >= 0 ? arg.slice(0, eq) : arg;
-    if (FLAGS.has(name)) throw new Error(`${name} は、値を取りません: ${arg}`);
+    if (FLAGS.has(name)) throw new Error(`${name} は、値を取りません。`);
     if (!OPTIONS.has(name)) {
-      throw new Error(arg.startsWith("--") ? `知らないオプションです: ${arg}` : `知らない引数です: ${arg}（--terms <ファイル>・--base <ref>・--all だけ使えます）`);
+      throw new Error(arg.startsWith("--") ? "知らないオプションです。" : "知らない引数です（--terms <ファイル>・--base <ref>・--all だけ使えます）。");
     }
+    if (Object.hasOwn(values, name)) throw new Error(`${name} が重複しています。`);
     let value;
     if (eq >= 0) {
       value = arg.slice(eq + 1);
@@ -128,12 +130,31 @@ export function summarize(findings, limit = 60) {
 
 // ---- コマンドとして実行したとき ----
 
+// リンク先のファイルは開かず、Git に記録されるパスそのものを読む。
+function readWorkingFile(repo, file) {
+  let fullPath = repo;
+  const parts = file.split("/");
+  for (const part of parts.slice(0, -1)) {
+    fullPath = path.join(fullPath, part);
+    // 追跡中のディレクトリがリンクに置き換わった場合も、その先をたどらない。
+    if (!fs.lstatSync(fullPath).isDirectory()) throw new Error("親がディレクトリではありません");
+  }
+  fullPath = path.join(fullPath, parts.at(-1));
+  const stat = fs.lstatSync(fullPath);
+  if (stat.isSymbolicLink()) return fs.readlinkSync(fullPath, { encoding: "buffer" });
+  if (!stat.isFile()) throw new Error("通常ファイルではありません");
+  return fs.readFileSync(fullPath);
+}
+
 function main() {
   const repo = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
   // git の失敗は、黙らせず、標準エラーの内容を添えて、投げる（以前は、捨てていて、原因が見えなかった）。
   const run = (encoding, gitArgs, input) => {
     try {
-      const settings = ["core.quotePath=false", "color.ui=false", "color.branch=false", "diff.noprefix=false", "diff.mnemonicPrefix=false"];
+      const settings = [
+        "core.quotePath=false", "color.ui=false", "color.branch=false", "diff.noprefix=false", "diff.mnemonicPrefix=false",
+        "log.showRoot=true", "i18n.logOutputEncoding=utf-8",
+      ];
       const options = settings.flatMap((setting) => ["-c", setting]);
       return execFileSync("git", ["-C", repo, ...options, ...gitArgs], {
         encoding,
@@ -159,11 +180,11 @@ function main() {
       try {
         git("rev-parse", "--verify", "--quiet", "--end-of-options", `${args.base}^{commit}`);
       } catch {
-        throw new Error(`--base の値が、commit を指していません: ${redact(args.base, terms)}`);
+        throw new Error("--base の値が、commit を指していません。");
       }
     }
   } catch (error) {
-    console.error(`引数のエラー: ${error.message}`);
+    console.error(`引数のエラー: ${redact(error.message, terms ?? [])}`);
     process.exitCode = 2;
     return;
   }
@@ -194,8 +215,7 @@ function main() {
     const [mode, oid] = record.slice(0, tab).split(" ");
     return { path: record.slice(tab + 1), mode, oid };
   });
-  const indexFiles = [...new Set(indexEntries.map((entry) => entry.path))];
-  const files = [...new Set([...headEntries.map((entry) => entry.path), ...indexFiles])];
+  const files = [...new Set([...headEntries, ...indexEntries].map((entry) => entry.path))];
   scanNames(files, "[ファイル名]");
   const sameLineEndings = (text) => text.replace(/\r\n?/g, "\n");
   // 1-a. push される HEAD の中身
@@ -216,10 +236,11 @@ function main() {
   }
   // 1-b. 作業ツリーの中身（HEAD と同じもの・改行コードだけが違うものは、二重に調べない）
   const working = new Map();
+  const indexFiles = new Set(indexEntries.filter(({ mode }) => mode !== "160000").map((entry) => entry.path));
   for (const file of indexFiles) {
     if (isSkippedFile(file)) continue;
     try {
-      const bytes = fs.readFileSync(path.join(repo, file));
+      const bytes = readWorkingFile(repo, file);
       if (committed.get(file)?.bytes?.equals(bytes)) continue;
       const text = decodeText(bytes);
       if (sameLineEndings(text) === committed.get(file)?.text) continue;

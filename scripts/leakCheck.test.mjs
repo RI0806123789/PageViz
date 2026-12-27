@@ -17,6 +17,30 @@ describe("leakKindsOf", () => {
     expect(leakKindsOf(`const k = "${devKey}";`, [devKey])).toEqual(["キーの値"]);
   });
 
+  it("前後の空白を除いたキーの URL エンコード形も検出する（#224）", () => {
+    const key = [devKey, "/+ %"].join("");
+    for (const encode of [encodeURIComponent, encodeURI]) {
+      expect(leakKindsOf(`?key=${encode(key)}`, [` ${key} `])).toEqual(["キーの値"]);
+    }
+    expect(leakKindsOf(encodeURIComponent("++++"), ["++++"])).toEqual([]);
+  });
+
+  it("孤立サロゲートを含むキーは生の値だけを調べ、後続の検査も続ける", () => {
+    const invalid = devKey + "\ud800";
+    expect(leakKindsOf(invalid, [invalid])).toEqual(["キーの値"]);
+    expect(leakKindsOf(devKey, [invalid, devKey])).toEqual(["キーの値"]);
+  });
+
+  it("アンダースコアはトークンの区切りとして扱い、英数字に続く形は除く（#216）", () => {
+    const aws = ["AK", "IA", "A".repeat(16)].join("");
+    const prefixes = ["gh" + "p_", "github_" + "pat_", "xox" + "b-", "s" + "k-"];
+    for (const token of [...prefixes.map((prefix) => prefix + "a".repeat(24)), aws]) {
+      expect(leakKindsOf(`backup_${token}_old`, [])).toEqual(["トークン類の形"]);
+      expect(leakKindsOf(`a${token} 1${token}`, [])).toEqual([]);
+    }
+    expect(leakKindsOf(`${aws}a ${aws}1`, [])).toEqual([]);
+  });
+
   it("値が分からなくても、Google API キー・トークン・秘密鍵の形を検出する（別のキーが書き込まれていた場合）", () => {
     expect(leakKindsOf(`x = "${googleKey()}"`, [])).toEqual(["Google API キーの形"]);
     expect(leakKindsOf(["gh", "p_", "a".repeat(30)].join(""), [])).toEqual(["トークン類の形"]);
@@ -73,6 +97,17 @@ describe("scanBuildOutput", () => {
       { file: path.join("assets", "chunk.js"), kinds: ["Google API キーの形"] },
       { file: "background.js", kinds: ["キーの値"] },
     ]);
+  });
+
+  it("ディレクトリへのリンクは、リンク先を読まずに検出する（#224）", () => {
+    const file = path.join("assets", "parent");
+    fs.symlinkSync(dir, path.join(dir, file), "junction");
+    expect(scanBuildOutput(dir, [])).toEqual([{ file, kinds: ["シンボリックリンク"] }]);
+  });
+
+  it.skipIf(process.platform === "win32")("リンク先が存在しないファイルも検出する（#224）", () => {
+    fs.symlinkSync("missing", path.join(dir, "link"));
+    expect(scanBuildOutput(dir, [])).toEqual([{ file: "link", kinds: ["シンボリックリンク"] }]);
   });
 
   it("混入がなければ、空", () => {

@@ -74,6 +74,14 @@ describe("電話番号・秘密情報", () => {
     expect(cats("2026-11-14 と v1.2.3 と 0.1.0 と 1234-5678-9012")).toEqual([]);
   });
 
+  it("下線直後のトークンを検出し、英数字直後は除く（#216）", () => {
+    const tokens = ["ghp_" + "a".repeat(24), "sk-" + "a".repeat(24), "AK" + "IA" + "A".repeat(16)];
+    for (const token of tokens) {
+      expect(cats(`prefix_${token}_suffix`)).toEqual(["トークン類"]);
+      expect(cats(`prefix9${token}`)).toEqual([]);
+    }
+  });
+
   it("Google API キー・トークン・秘密鍵を検出する", () => {
     expect(cats(["AIza", "Sy", "A".repeat(33)].join(""))).toEqual(["Google API キー"]);
     expect(cats(["ghp", "_", "a".repeat(30)].join(""))).toEqual(["トークン類"]);
@@ -608,6 +616,87 @@ function createRepo() {
 }
 
 describe("コマンド全体（使い捨ての git リポジトリで実行する）", () => {
+  it("重複指定は終了コード 2 にし、引数のエラーに個人の語のファイル名や入力値を出さない", () => {
+    const repo = createRepo();
+    try {
+      for (const args of [["--all", "--all"], ["--terms=a", "--terms", "b"], ["--base", "a", "--base=b"]]) {
+        expect(() => parseArgs(args)).toThrow(/重複/);
+        const result = repo.run(...args);
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain("重複");
+      }
+      const missing = path.join(repo.root, "fixture (1)", unixHome("dummy-user"));
+      for (const args of [["--terms", missing], [missing], [`--all=${missing}`]]) {
+        const result = repo.run(...args);
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain("引数のエラー");
+        expect(result.stderr).not.toContain("dummy-user");
+      }
+    } finally {
+      repo.remove();
+    }
+  });
+
+  it("git の表示設定にかかわらず、最初の commit の追加行と日本語の件名を調べる", () => {
+    const repo = createRepo();
+    try {
+      repo.write("old.txt", fakeToken());
+      repo.commit(fakeName());
+      fs.rmSync(path.join(repo.dir, "old.txt"));
+      repo.commit();
+      repo.git("config", "log.showRoot", "false");
+      repo.git("config", "i18n.logOutputEncoding", "CP932");
+      const terms = path.join(repo.root, "terms.txt");
+      fs.writeFileSync(terms, fakeName());
+      const result = repo.run("--all", "--terms", terms);
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stdout).toMatch(/^\[履歴 \w+\]:1  トークン類/m);
+      expect(result.stdout).toMatch(/^\[コミットメッセージ\]:\d+  登録した個人の語/m);
+    } finally {
+      repo.remove();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("壊れたリンクも実在するリンクも、リンク先のパスだけを検査する", () => {
+    const repo = createRepo();
+    try {
+      const broken = path.join(repo.dir, "broken");
+      fs.symlinkSync("old", broken);
+      repo.write("existing", "元のファイル");
+      repo.commit();
+      fs.unlinkSync(broken);
+      fs.unlinkSync(path.join(repo.dir, "existing"));
+      // home の直前を英数字にすると、通常のサブディレクトリとして検出対象から外れる。
+      const target = path.join(repo.root, "fixture (1)", unixHome("dummy-user"));
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, fakeToken());
+      fs.symlinkSync(target, path.join(repo.dir, "existing"));
+      fs.symlinkSync(target + ".missing", broken);
+      const result = repo.run("--base", "HEAD");
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stdout).toContain("[作業ツリー] broken:1  ユーザー名つきのパス");
+      expect(result.stdout).toContain("[作業ツリー] existing:1  ユーザー名つきのパス");
+      expect(result.stdout).not.toContain("トークン類");
+    } finally {
+      repo.remove();
+    }
+  });
+
+  it("サブモジュールのディレクトリを読めなかったファイルに数えない", () => {
+    const repo = createRepo();
+    try {
+      repo.write("a.txt", "本文");
+      repo.commit();
+      repo.git("update-index", "--add", "--cacheinfo", "160000", repo.git("rev-parse", "HEAD"), "module");
+      fs.mkdirSync(path.join(repo.dir, "module"));
+      const result = repo.run("--all");
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).not.toContain("読めなかったファイル");
+    } finally {
+      repo.remove();
+    }
+  });
+
   // コミットの件名・ファイル名・UTF-16 の README.md・改行をまたぐ語を、履歴に入れて、実際に実行する。
   it("UTF-16 の README.md の履歴と、改行をまたぐ語を検出し、件名・ファイル名の中の値を、標準出力に出さない", () => {
     const repo = createRepo();

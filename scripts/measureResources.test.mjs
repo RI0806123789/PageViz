@@ -10,26 +10,15 @@ function fill(held, order) {
 }
 
 describe("holdMeasureResources", () => {
-  let handlers;
-  let mocks;
-  /** process.exit が呼ばれると、終了コードで解決する。 */
-  let exited;
-
+  let exitCode;
   beforeEach(() => {
-    handlers = new Map();
-    exited = new Promise((resolve) => {
-      mocks = [
-        // 本物のシグナルの処理は、登録しない（テストのプロセスに残さない）
-        vi.spyOn(process, "once").mockImplementation((signal, handler) => {
-          handlers.set(signal, handler);
-          return process;
-        }),
-        vi.spyOn(process, "exit").mockImplementation((code) => resolve(code)),
-        vi.spyOn(console, "error").mockImplementation(() => undefined),
-      ];
-    });
+    exitCode = process.exitCode;
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
-  afterEach(() => mocks.forEach((mock) => mock.mockRestore()));
+  afterEach(() => {
+    process.exitCode = exitCode;
+    vi.restoreAllMocks();
+  });
 
   it("後片付けは、ブラウザ → サーバー → 作業用のフォルダの順に、何度呼んでも 1 回だけ", async () => {
     const order = [];
@@ -61,36 +50,39 @@ describe("holdMeasureResources", () => {
 
   it.each([["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]])("%s: 後片付け → 結果の保存 → 終了コード %d の順", async (signal, code) => {
     const order = [];
-    const { held } = holdMeasureResources({ onInterrupted: () => void order.push("save") });
+    const { held, cleanup } = holdMeasureResources({ onInterrupted: () => void order.push("save") });
     fill(held, order);
-    handlers.get(signal)();
-    expect(await exited).toBe(code);
+    process.emit(signal);
+    await cleanup();
+    expect(process.exitCode).toBe(code);
     expect(order).toEqual(["browser", "server", "workspace", "save"]);
   });
 
   it("起動の途中の中断は、起動が終わるのを待って、閉じてから、作業用のフォルダを消す", async () => {
     const order = [];
-    const { held } = holdMeasureResources({ onInterrupted: () => {} });
+    const { held, cleanup } = holdMeasureResources({ onInterrupted: () => {} });
     fill(held, order);
     let launch;
     held.launching = new Promise((resolve) => {
       launch = resolve;
     });
-    handlers.get("SIGINT")();
+    process.emit("SIGINT");
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(order).toEqual([]);
     launch({ context: { close: async () => void order.push("browser") } });
-    expect(await exited).toBe(130);
+    await cleanup();
+    expect(process.exitCode).toBe(130);
     expect(order).toEqual(["browser", "server", "workspace"]);
   });
 
   it("結果の保存に失敗しても、終了する", async () => {
-    holdMeasureResources({
+    const { cleanup } = holdMeasureResources({
       onInterrupted: () => {
         throw new Error("書き込めない");
       },
     });
-    handlers.get("SIGTERM")();
-    expect(await exited).toBe(143);
+    process.emit("SIGTERM");
+    await cleanup();
+    expect(process.exitCode).toBe(143);
   });
 });
