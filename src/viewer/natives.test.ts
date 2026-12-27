@@ -36,6 +36,7 @@ import {
   setStyleProperty,
   textOf,
 } from "./natives";
+import { withReplaced } from "./replaceForTest";
 
 // 要素の上の、組み込みのプロパティを、別の値で覆い隠す。
 function clobber(target: object, names: string[]): void {
@@ -136,18 +137,6 @@ describe("文書（document の組み込みのプロパティが覆い隠され�
 // 生成物は、同じ Realm で、MessageEvent の data の getter・MessagePort の postMessage・Function.prototype.call を差し替え、
 // viewer が呼んだ瞬間に、this（イベント・ポート・保持した関数）を奪おうとする。保持した関数は、差し替えを呼ばない。
 // 実 Chromium での、実際の攻撃は、e2e/security.mjs の F が確かめる。
-
-/** target[key] を、差し替えて action を実行し、必ず元に戻す。 */
-function withReplaced(target: object, key: PropertyKey, replacement: PropertyDescriptor, action: () => void): void {
-  const original = Object.getOwnPropertyDescriptor(target, key);
-  if (!original) throw new Error(`プロパティがない: ${String(key)}`);
-  Object.defineProperty(target, key, { ...replacement, configurable: true });
-  try {
-    action();
-  } finally {
-    Object.defineProperty(target, key, original);
-  }
-}
 
 describe("messageDataOf", () => {
   it("event.data を読む", () => {
@@ -349,18 +338,6 @@ describe("scrollIntoViewOf", () => {
 });
 
 describe("組み込みの差し替えへの備え（#117）", () => {
-  // 差し替えは、測る処理の間だけ行い、確かめる（expect）前に戻す（テストの道具も、同じ組み込みを使うため）。
-  function withReplaced<T>(target: object, key: PropertyKey, descriptor: PropertyDescriptor, run: () => T): T {
-    const original = Object.getOwnPropertyDescriptor(target, key);
-    Object.defineProperty(target, key, { configurable: true, ...descriptor });
-    try {
-      return run();
-    } finally {
-      if (original) Object.defineProperty(target, key, original);
-      else delete (target as Record<PropertyKey, unknown>)[key];
-    }
-  }
-
   it("HTMLElement・SVGElement の [Symbol.hasInstance] を差し替えても、インラインのスタイルを扱える", () => {
     const html = document.createElement("div");
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "rect");

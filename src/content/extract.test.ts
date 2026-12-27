@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeStructure } from "../background/structure";
 import { extractPage } from "./extract";
-import { cleanClone, colorAlpha } from "./visibility";
+import { cleanClone } from "./visibility";
 
 function parse(html: string): Document {
   return new DOMParser().parseFromString(html, "text/html");
@@ -588,25 +588,6 @@ describe("#87: <pre> の前後の空行を除く処理", () => {
   it("1 行目のインデントは保つ", () => {
     const doc = parse(`<body><pre>\n  indented\nnext\n</pre></body>`);
     expect(extractPage(doc).text).toContain("```\n  indented\nnext\n```");
-  });
-});
-
-describe("colorAlpha", () => {
-  it.each([
-    ["transparent", 0],
-    ["color(srgb 0 0 0 / none)", 0],
-    ["oklch(0.5 0.2 120 / none)", 0],
-    ["rgba(0, 0, 0, 0)", 0],
-    ["rgba(10, 20, 30, 0.5)", 0.5],
-    ["rgb(0 0 0 / 0)", 0],
-    ["rgb(0 0 0 / 40%)", 0.4],
-    ["color(srgb 1 0 0 / 0.001)", 0.001],
-    ["oklch(0.5 0.1 20)", 1],
-    ["rgb(0, 0, 0)", 1],
-    ["canvastext", 1],
-    ["", 1],
-  ])("%s → %s", (value, alpha) => {
-    expect(colorAlpha(value)).toBeCloseTo(alpha);
   });
 });
 

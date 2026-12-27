@@ -15,18 +15,7 @@ import {
   uncurryThis,
   listToArray,
 } from "./primordials";
-
-/** target[key] を、差し替えて action を実行し、必ず元に戻す。 */
-function withReplaced(target: object, key: PropertyKey, replacement: unknown, action: () => void): void {
-  const original = Object.getOwnPropertyDescriptor(target, key);
-  if (!original) throw new Error(`プロパティがない: ${String(key)}`);
-  Object.defineProperty(target, key, { ...original, value: replacement });
-  try {
-    action();
-  } finally {
-    Object.defineProperty(target, key, original);
-  }
-}
+import { withReplaced } from "./replaceForTest";
 
 describe("uncurryThis", () => {
   it("最初の引数を this として、関数を呼ぶ", () => {
@@ -47,9 +36,11 @@ describe("uncurryThis", () => {
     withReplaced(
       Function.prototype,
       "call",
-      function (this: unknown) {
-        received.push(this); // 差し替えが呼ばれたら、元の関数（this）が、ここに入る
-        return "tampered";
+      {
+        value(this: unknown) {
+          received.push(this); // 差し替えが呼ばれたら、元の関数（this）が、ここに入る
+          return "tampered";
+        },
       },
       () => {
         result = call({});
@@ -65,8 +56,8 @@ describe("uncurryThis", () => {
     }
     const call = uncurryThis(upper);
     let result = "";
-    withReplaced(Function.prototype, "apply", () => "tampered", () => {
-      withReplaced(Function.prototype, "bind", () => "tampered", () => {
+    withReplaced(Function.prototype, "apply", { value: () => "tampered" }, () => {
+      withReplaced(Function.prototype, "bind", { value: () => "tampered" }, () => {
         result = call("abc");
       });
     });
@@ -81,7 +72,7 @@ describe("reflectApply", () => {
 
   it("Reflect.apply を差し替えても、読み込み時のものを使う", () => {
     let result = 0;
-    withReplaced(Reflect, "apply", () => -1, () => {
+    withReplaced(Reflect, "apply", { value: () => -1 }, () => {
       result = reflectApply(Math.max, undefined, [1, 5, 3]) as number;
     });
     expect(result).toBe(5);
@@ -121,7 +112,7 @@ describe("getterOf", () => {
 
   it("Reflect.getOwnPropertyDescriptor を差し替えても、取り出せる", () => {
     let getter: ((self: unknown) => unknown) | null = null;
-    withReplaced(Reflect, "getOwnPropertyDescriptor", () => undefined, () => {
+    withReplaced(Reflect, "getOwnPropertyDescriptor", { value: () => undefined }, () => {
       getter = getterOf(Box.prototype, "size");
     });
     // 読み込み時に取り出した関数を使うので、差し替えの影響を受けない
@@ -175,9 +166,9 @@ describe("stringIndexOf・stringSlice・stringCharCodeAt", () => {
 
   it("String.prototype を差し替えても（偽の結果を返しても）、正しい結果を返す", () => {
     const results: unknown[] = [];
-    withReplaced(String.prototype, "indexOf", () => -1, () => {
-      withReplaced(String.prototype, "slice", () => "tampered", () => {
-        withReplaced(String.prototype, "charCodeAt", () => 0, () => {
+    withReplaced(String.prototype, "indexOf", { value: () => -1 }, () => {
+      withReplaced(String.prototype, "slice", { value: () => "tampered" }, () => {
+        withReplaced(String.prototype, "charCodeAt", { value: () => 0 }, () => {
           results.push(stringIndexOf("xxlink", "link"), stringSlice("abcdef", 1, 3), stringCharCodeAt("A", 0));
         });
       });
@@ -232,8 +223,8 @@ describe("equalsAsciiIgnoreCase", () => {
   it("toLowerCase・charCodeAt を差し替えても、正しく判定する", () => {
     let same = false;
     let different = true;
-    withReplaced(String.prototype, "toLowerCase", () => "link", () => {
-      withReplaced(String.prototype, "charCodeAt", () => 0, () => {
+    withReplaced(String.prototype, "toLowerCase", { value: () => "link" }, () => {
+      withReplaced(String.prototype, "charCodeAt", { value: () => 0 }, () => {
         same = equalsAsciiIgnoreCase("LINK", 0, 4, "link");
         different = equalsAsciiIgnoreCase("LANK", 0, 4, "link");
       });
