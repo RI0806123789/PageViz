@@ -87,6 +87,9 @@ export async function overlayLayerState(page) {
   }
 }
 
+// 結果の iframe（.frame。CDP の木のノード）が、塗り替えの終わった状態（clip-path: none）か。
+const isRevealedFrame = (frame) => /(^|;)\s*clip-path:\s*none\b/.test(attributesOf(frame).style ?? "");
+
 /**
  * オーバーレイの塗り替えが終わったか。START の応答は、塗り替えの終わりを待たずに返る。終わると、結果の iframe
  * （.frame）の clip-path が none になる（src/content/overlay.ts の settle。「視覚効果を減らす」設定では、すぐ none）。
@@ -95,7 +98,32 @@ export async function overlayRevealed(page) {
   const session = await page.context().newCDPSession(page);
   try {
     const frame = await findInOverlay(session, "frame");
-    return frame !== null && /(^|;)\s*clip-path:\s*none\b/.test(attributesOf(frame).style ?? "");
+    return frame !== null && isRevealedFrame(frame);
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}
+
+/**
+ * オーバーレイの塗り替えが終わるまで待つ（interval ミリ秒ごとに、tries 回まで）。終わったら true、時間切れなら false。
+ * CDP のセッションは 1 つを使い回し、結果の iframe が見つかった後は、その属性だけを読む（#268。以前は、調べるたびに
+ * セッションを開閉し、ページ全体の DOM を転送していたので、大きいページでは、計測の負荷になった）。
+ */
+export async function waitOverlayRevealed(page, { tries = 150, interval = 200 } = {}) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    let frame = null;
+    for (let i = 0; i < tries; i += 1) {
+      if (frame) {
+        // 要素が入れ替わっていたら、ノードの番号が無効になって失敗するので、探し直す。
+        const { nodeId } = frame;
+        frame = await session.send("DOM.getAttributes", { nodeId }).then(({ attributes }) => ({ nodeId, attributes }), () => null);
+      }
+      frame ??= await findInOverlay(session, "frame");
+      if (frame && isRevealedFrame(frame)) return true;
+      await page.waitForTimeout(interval);
+    }
+    return false;
   } finally {
     await session.detach().catch(() => {});
   }
