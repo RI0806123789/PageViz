@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ARTIFACT_PALETTE,
+  MAX_PAGE_TITLE_CHARS,
   SCREEN_CLASS,
   SCREEN_FIGURE_WIDTH,
   SCREEN_HEIGHT,
@@ -433,5 +434,21 @@ describe("buildUserText", () => {
     expect(buildUserText({ ...page, title: "" })).toContain("タイトル: （なし）");
     expect(buildUserText({ ...page, title: "  \n  " })).toContain("タイトル: （なし）");
     expect(buildUserText({ ...page, title: "  題  " })).toContain("タイトル: 題\n");
+  });
+
+  it("未整形の長いタイトルが来ても、上限（MAX_PAGE_TITLE_CHARS）までに切る。文字列でなければ「（なし）」（#261）", () => {
+    const titleOf = (title: unknown): string => {
+      const out = buildUserText({ ...page, title: title as string });
+      const line = out.split("\n").find((text) => text.startsWith("タイトル: "));
+      if (line === undefined) throw new Error("タイトルの行が見つからない");
+      return line.slice("タイトル: ".length);
+    };
+
+    const clipped = titleOf("あ".repeat(MAX_PAGE_TITLE_CHARS + 100));
+    expect(clipped.length).toBeLessThanOrEqual(MAX_PAGE_TITLE_CHARS);
+    expect(clipped).toMatch(/^あ+…$/);
+    expect(titleOf("い".repeat(MAX_PAGE_TITLE_CHARS))).toBe("い".repeat(MAX_PAGE_TITLE_CHARS));
+    expect(titleOf(undefined)).toBe("（なし）");
+    expect(titleOf(123)).toBe("（なし）");
   });
 });
