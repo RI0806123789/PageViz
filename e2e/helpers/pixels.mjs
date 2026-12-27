@@ -92,5 +92,8 @@ export async function createPixelReader(context) {
       return result;
     }, png.toString("base64"));
 
-  return { pixel, pixelAt, countTints, regionOf, maxChroma };
+  /** 読み取り用のページを閉じる（以後は、読み取れない） */
+  const close = () => decoder.close();
+
+  return { pixel, pixelAt, countTints, regionOf, maxChroma, close };
 }

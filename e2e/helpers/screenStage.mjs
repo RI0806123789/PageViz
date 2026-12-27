@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { loadTsModule } from "../../scripts/loadTs.mjs";
-import { createPixelReader, hexToRgb, near } from "./pixels.mjs";
+import { hexToRgb, near } from "./pixels.mjs";
 import { ARTIFACT_PALETTE, SCREEN_HEIGHT, SCREEN_WIDTH } from "./shared.mjs";
 
 const { prepareDocument } = await loadTsModule("src/viewer/kit.ts");
@@ -68,10 +68,12 @@ const measureInPage = () => {
   };
 };
 
-export async function runStageChecks({ check, context }) {
+/**
+ * @param {object} env draw.mjs のスイートの文脈（check, context と、createPixelReader の pixelAt, regionOf）
+ */
+export async function runStageChecks({ check, context, pixelAt, regionOf }) {
   const page = await context.newPage();
   await page.setViewportSize({ width: SCREEN_WIDTH, height: SCREEN_HEIGHT });
-  const { pixelAt, regionOf } = await createPixelReader(context);
   const show = async (count, main, tiles) => {
     await page.setContent(prepareDocument(compose(count, main, tiles)));
     return page.evaluate(measureInPage);
