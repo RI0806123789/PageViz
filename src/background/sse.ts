@@ -44,6 +44,46 @@ export function flushSseEvents(rest: string): { events: string[]; incomplete: bo
   return { events, incomplete: meaningful && events.length === 0 };
 }
 
+export interface SseBufferResult {
+  /** 完結したイベントの data。status が "ok" でなければ空 */
+  events: string[];
+  /**
+   * "too-large": 区切りの空行が届かないまま、残りが上限を超えた。
+   * "incomplete": 終端に、書きかけの行だけが残った（flushSseEvents）。
+   */
+  status: "ok" | "too-large" | "incomplete";
+}
+
+/**
+ * 少しずつ届く文字列をためて、完結したイベントを順に取り出す（#262。以前は、gemini.ts の読み込みの中にあった）。
+ * 区切りの空行が届かないまま、大きなデータが続くと、毎回、全体を走査し直すことになる（二乗の時間）。上限で止める。
+ */
+export class SseEventBuffer {
+  private readonly maxPendingChars: number;
+  private pending = "";
+
+  /** @param maxPendingChars 未完結のイベント（区切りが届いていない部分）の上限（文字数） */
+  constructor(maxPendingChars: number) {
+    this.maxPendingChars = maxPendingChars;
+  }
+
+  /** 届いた文字列を足し、完結したイベントを取り出す。 */
+  push(text: string): SseBufferResult {
+    const { events, rest } = takeSseEvents(this.pending + text);
+    this.pending = rest;
+    return rest.length > this.maxPendingChars ? { events: [], status: "too-large" } : { events, status: "ok" };
+  }
+
+  /** ストリームの終端。最後の文字列を足し、残りからイベントを取り出す。 */
+  finish(text: string): SseBufferResult {
+    const rest = this.pending + text;
+    this.pending = "";
+    if (rest.length > this.maxPendingChars) return { events: [], status: "too-large" };
+    const { events, incomplete } = flushSseEvents(rest);
+    return { events, status: incomplete ? "incomplete" : "ok" };
+  }
+}
+
 // 先頭の UTF-8 BOM（\uFEFF）を取り除き（1 行目の "data:" の一致を妨げないため）、改行を \n にそろえる。
 // 改行は、\r\n・\r・\n のいずれでもよい。
 // ストリームの途中では、末尾が単独の \r のとき次に \n が続いて 1 つの \r\n になるかもしれないので残すが、
