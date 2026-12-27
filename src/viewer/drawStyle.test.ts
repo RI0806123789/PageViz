@@ -18,4 +18,13 @@ describe("描画の CSS", () => {
     expect(hidden.some((selector) => selector.includes("html.pv-armed .pv-draw"))).toBe(true);
     style.remove();
   });
+
+  it("網点の面は、点の大きさを 0 からふくらませ、描画前は隠す（#206）", () => {
+    expect(STYLE).toContain("@keyframes pv-swell { from { --viz-r: 0px; } }");
+    expect(STYLE).toContain("html.pv-armed .pv-swell:not(.pv-on),");
+  });
+
+  it("網点の矢印は、描き終わりに変形が変わるようにする（Chromium が、マスクの範囲に矢じりを入れ直すように。#206）", () => {
+    expect(STYLE).toMatch(/\.viz-arrow\.pv-on\.pv-draw \{ translate: 0 0\.01px; \}/);
+  });
 });

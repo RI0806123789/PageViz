@@ -27,6 +27,22 @@ export async function createPixelReader(context) {
       { b64: png.toString("base64"), x, y },
     );
 
+  /** PNG の長方形の範囲の、すべての画素の色 [[r, g, b], …]（網点のように、1 画素では判定できない面を調べる） */
+  const regionOf = (png, { x, y, width, height }) =>
+    decoder.evaluate(
+      async ({ b64, x, y, width, height }) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await img.decode();
+        const canvas = new OffscreenCanvas(img.width, img.height);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const d = ctx.getImageData(x, y, width, height).data;
+        return Array.from({ length: width * height }, (_, i) => [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]]);
+      },
+      { b64: png.toString("base64"), x, y, width, height },
+    );
+
   /** ページを撮って、1 画素の色 [r, g, b] */
   const pixel = async (page, x, y) => pixelAt(await page.screenshot(), x, y);
 
@@ -48,5 +64,33 @@ export async function createPixelReader(context) {
       return max;
     }, png.toString("base64"));
 
-  return { pixel, pixelAt, maxChroma };
+  /**
+   * PNG 全体の、色味のある画素を数える（#206。図解は、灰色の階調と、注目点の赤だけ）。
+   * 地・補足の灰色は、わずかに青みがある（色みは 21 まで）ので、30 を超えるものだけを、色味とみなす。
+   * 赤は、R が最大で、G と B がほぼ等しい色（地の色との中間の色を含む）。
+   */
+  const countTints = (png) =>
+    decoder.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const canvas = new OffscreenCanvas(img.width, img.height);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, img.width, img.height).data;
+      const result = { total: d.length / 4, red: 0, other: 0, sample: null };
+      for (let i = 0; i < d.length; i += 4) {
+        const [r, g, b] = [d[i], d[i + 1], d[i + 2]];
+        const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+        if (chroma <= 30) continue;
+        if (r === Math.max(r, g, b) && Math.abs(g - b) <= 12) result.red += 1;
+        else {
+          result.other += 1;
+          result.sample ??= [r, g, b];
+        }
+      }
+      return result;
+    }, png.toString("base64"));
+
+  return { pixel, pixelAt, countTints, regionOf, maxChroma };
 }

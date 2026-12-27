@@ -40,6 +40,9 @@ try {
     if (!viewer) throw new Error("viewer が見つかりません。");
     await viewer.waitForFunction(() => !document.documentElement.classList.contains("pv-armed"));
     await viewer.evaluate(() => document.fonts.ready);
+    // START の応答は、viewer の最初の描画を待たない。すぐ撮ると、図解が真っ白に写る（#206）。
+    await viewer.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await articlePage.waitForTimeout(500);
     await articlePage.screenshot({ path: path.join(out, `after-${scheme}.png`) });
     await send({ type: "RESTORE", tabId });
     await articlePage.waitForFunction(() => !document.getElementById("pageviz-root"));

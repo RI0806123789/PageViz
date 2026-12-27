@@ -1,30 +1,26 @@
-// #69: 実際の viewer で、rem の基準と、色枠・塗りつぶしの文字を確かめる。theme スイートの両モードで使う。
+// #69・#206: 実際の viewer で、rem の基準と、網点の図形とその上の文字を確かめる。theme スイートの両モードで使う。
 import path from "node:path";
-import { ARTIFACT_COLOR_ROLES, ARTIFACT_PALETTE, findViewerFrame, mockGemini, sendMessage } from "./shared.mjs";
+import { ARTIFACT_PALETTE, findViewerFrame, mockGemini, sendMessage } from "./shared.mjs";
 import { hexToRgb, near } from "./pixels.mjs";
 import { waitDrawSettled, scrollThroughDrawing } from "./drawing.mjs";
 
-const TONES = ["neutral", ...ARTIFACT_COLOR_ROLES];
-const KINDS = ["outline", "grouped-outline", "filled", "bar"];
+// 網点の図形: 箱（枠だけが網点で、中は地の色）・全面を塗った箱・棒。それぞれ、薄い・既定・ほぼ黒・赤の 4 通り。
+const KINDS = { node: "viz-node", filled: "viz-node viz-fill", bar: "viz-bar" };
+const TONES = { light: "viz-tone-1", plain: "", dense: "viz-tone-5", accent: "viz-accent" };
+const [WIDTH, HEIGHT] = [160, 64];
+const SHAPES = Object.entries(KINDS).flatMap(([kind, kindClass], row) => Object.entries(TONES).map(([tone, toneClass], col) => ({
+  id: `${kind}-${tone}`, kind, tone, className: `${kindClass} ${toneClass}`.trim(), x: col * 180 + 8, y: row * 96 + 8,
+})));
 const artifact = `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"></head><body><main><section>
-<h1>文字サイズと箱の可読性</h1><h2>節の見出し</h2><h3>小見出し</h3>
+<h1>文字サイズと網点の可読性</h1><h2>節の見出し</h2><h3>小見出し</h3>
 <p id="body-text">本文は表と同じ大きさ。</p><p class="viz-note">注記は本文より少し小さく。</p>
 <table><tr><th>項目</th><td>表の本文</td></tr></table>
 <span id="font-control" style="font-size:initial;position:absolute;visibility:hidden">ブラウザの既定文字サイズ</span>
-<svg class="viz-fig" viewBox="0 0 720 290" aria-label="色枠と塗りつぶしの文字">
-${KINDS.map((kind, row) => TONES.map((tone, col) => {
-  const id = `${kind}-${tone}`;
-  const x = col * 144 + 4;
-  const y = row * 70 + 8;
-  const toneClass = tone === "neutral" ? "" : ` viz-${tone}`;
-  const shape = `<rect id="${id}" class="${kind === "bar" ? "viz-bar" : "viz-node"}${kind === "filled" ? " viz-fill" : ""}${toneClass}" x="${x}" y="${y}" width="136" height="48" rx="8"/>`;
-  // 色枠に viz-on-color を誤用した、報告と同じ組み合わせも含む。tspan にだけ付く場合も調べる。
-  const label = `<text id="${id}-text" class="viz-label viz-on-color" x="${x + 12}" y="${y + 30}">文字</text><text class="viz-label" x="${x + 62}" y="${y + 30}"><tspan id="${id}-span" class="viz-on-color${toneClass}">注記</tspan></text>`;
-  return kind === "outline" ? shape + label : `<g>${shape}${label}</g>`;
-}).join("")).join("")}
+<svg class="viz-fig" viewBox="0 0 720 290" role="img" aria-label="網点の図形と文字">
+${SHAPES.map(({ id, tone, className, x, y }) => `<rect id="${id}" class="${className}" x="${x}" y="${y}" width="${WIDTH}" height="${HEIGHT}"/><text id="${id}-text" class="viz-value viz-mid${tone === "accent" ? " viz-accent" : ""}" x="${x + WIDTH / 2}" y="${y + 38}">■■■</text>`).join("")}
 </svg></section></main></body></html>`;
 
-export async function verifyKitReadability({ context, sw, article, sender, tabId, scheme, check, shots, pixelAt }) {
+export async function verifyKitReadability({ context, sw, article, sender, tabId, scheme, check, shots, pixelAt, regionOf }) {
   await mockGemini(sw, artifact);
   const result = await sendMessage(sender, { type: "START", tabId });
   check(`[${scheme}] 可読性: START が done を返す`, result.status === "done", JSON.stringify(result));
@@ -49,44 +45,42 @@ export async function verifyKitReadability({ context, sw, article, sender, tabId
   try {
     await cdp.send("Page.setFontSizes", { fontSizes: { standard: 10 } });
     const fonts = await viewer.evaluate(() => Object.fromEntries(
-      ["html", "body", "#body-text", "h1", "h2", "h3", ".viz-note", "th", "td", "#font-control", ".viz-label"].map(
+      ["html", "body", "#body-text", "h1", "h2", "h3", ".viz-note", "th", "td", "#font-control", ".viz-value"].map(
         (selector) => [selector, parseFloat(getComputedStyle(document.querySelector(selector)).fontSize)],
       ),
     ));
     check(`[${scheme}] 可読性: ブラウザの既定文字サイズを 10px にできている（対照）`, fonts["#font-control"] === 10, JSON.stringify(fonts));
-    for (const [selector, expected] of Object.entries({ html: 16, body: 16, "#body-text": 16, h1: 32, h2: 24, h3: 18.4, ".viz-note": 13.6, th: 16, td: 16, ".viz-label": 15 })) {
+    for (const [selector, expected] of Object.entries({ html: 16, body: 16, "#body-text": 16, h1: 32, h2: 24, h3: 18.4, ".viz-note": 13.6, th: 16, td: 16, ".viz-value": 15 })) {
       check(`[${scheme}] 可読性: 既定 10px でも ${selector} は ${expected}px`, Math.abs(fonts[selector] - expected) < 0.01, `${fonts[selector]}px`);
     }
 
-    const styles = await viewer.evaluate((ids) => Object.fromEntries(ids.map((id) => {
-      const shape = getComputedStyle(document.getElementById(id));
-      return [id, {
-        fill: shape.fill,
-        stroke: shape.stroke,
-        text: getComputedStyle(document.getElementById(`${id}-text`)).fill,
-        span: getComputedStyle(document.getElementById(`${id}-span`)).fill,
-      }];
-    })), KINDS.flatMap((kind) => TONES.map((tone) => `${kind}-${tone}`)));
-    const image = await viewer.locator("svg").screenshot({ path: path.join(shots, `${scheme}-箱と文字.png`) });
     const palette = ARTIFACT_PALETTE[scheme];
-    const rgb = (hex) => `rgb(${hexToRgb(hex).join(", ")})`;
-    for (const [row, kind] of KINDS.entries()) {
-      for (const [col, tone] of TONES.entries()) {
-        const id = `${kind}-${tone}`;
-        const filled = kind === "filled" || kind === "bar";
-        const fill = filled ? palette[tone === "neutral" ? "muted" : tone] : palette.surface;
-        const text = filled ? palette.bg : palette.text;
-        const actual = styles[id];
-        const pixel = await pixelAt(image, col * 144 + 16, row * 70 + 20);
-        check(`[${scheme}] 可読性: ${id} の地と文字（text・tspan）が読める組み合わせ`,
-          actual.fill === rgb(fill) && actual.text === rgb(text) && actual.span === rgb(text) && near(pixel, hexToRgb(fill), 2),
-          `${JSON.stringify(actual)} / 地の画素=${pixel}`);
-        if (!filled) {
-          const stroke = palette[tone === "neutral" ? "border" : tone];
-          check(`[${scheme}] 可読性: ${id} の色枠は保つ`, actual.stroke === rgb(stroke), actual.stroke);
-        }
-      }
+    const image = await viewer.locator("svg.viz-fig").screenshot({ path: path.join(shots, `${scheme}-網点と文字.png`) });
+    // 図形の左上の角の近く（文字のない所）を、点の並びより広い範囲で読み、色の付いた画素の割合（網点の濃さ）を調べる。
+    const coverage = {};
+    for (const { id, kind, tone, x, y } of SHAPES) {
+      const ink = hexToRgb(palette[tone === "accent" ? "accent" : "text"]);
+      const ground = hexToRgb(palette.bg);
+      const offset = kind === "node" ? -5 : 4; // 箱の網点は、縁を中心にした太い枠
+      const size = kind === "node" ? 10 : 24;
+      const pixels = await regionOf(image, { x: x + (kind === "node" ? 24 : 4), y: y + offset, width: 24, height: size });
+      // 地から文字の色までの、どこにあるか（0 = 地、1 = 文字の色）。
+      const depth = (px) => Math.max(...px.map((v, i) => Math.abs(v - ground[i]))) / Math.max(...ink.map((v, i) => Math.abs(v - ground[i])));
+      coverage[id] = pixels.reduce((sum, px) => sum + depth(px), 0) / pixels.length;
+      const inside = pixels.filter((px) => px.every((v, i) => v >= Math.min(ink[i], ground[i]) - 3 && v <= Math.max(ink[i], ground[i]) + 3));
+      check(`[${scheme}] 網点: ${id} は、地と${tone === "accent" ? "赤" : "文字の色"}の 2 色だけで描かれる`,
+        inside.length === pixels.length && pixels.some((px) => near(px, ink, 24)) && (tone === "dense" || pixels.some((px) => near(px, ground, 24))),
+        `範囲内=${inside.length}/${pixels.length}`);
+      // 文字（■）は網点にせず、くっきり描く。文字のまわり（■の列のすぐ左）には、地の色の台が敷かれる。
+      const text = await pixelAt(image, x + WIDTH / 2, y + 32);
+      const plate = await pixelAt(image, x + WIDTH / 2 - 23, y + 32);
+      check(`[${scheme}] 網点: ${id} の上の文字は、くっきり描かれ、地の色の台が敷かれる`, near(text, ink, 6) && near(plate, ground, 6), `文字=${text} 台=${plate}`);
     }
+    for (const kind of Object.keys(KINDS)) {
+      const [light, plain, dense] = ["light", "plain", "dense"].map((tone) => coverage[`${kind}-${tone}`]);
+      check(`[${scheme}] 網点: ${kind} は、濃さの番号が大きいほど濃い`, light + 0.05 < plain && plain + 0.05 < dense, [light, plain, dense].map((v) => v.toFixed(2)).join(" < "));
+    }
+    check(`[${scheme}] 網点: いちばん濃い段は、ほぼ塗りつぶしになる`, coverage["bar-dense"] > 0.75, coverage["bar-dense"].toFixed(2));
   } finally {
     await cdp.detach();
   }

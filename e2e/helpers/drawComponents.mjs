@@ -33,17 +33,18 @@ export async function runComponentsChecks({ context, check, send, setResult, pix
       hidden: [...document.querySelectorAll("svg *, table, tr, p, h1, h2, li, .viz-tile, .viz-pros, .viz-cons")].filter(
         (el) => getComputedStyle(el).opacity === "0",
       ).length,
-      dash: getComputedStyle(document.querySelector(".viz-grid")).strokeDasharray,
+      dash: getComputedStyle(document.querySelector(".viz-dash")).strokeDasharray,
     }));
     check("F: すべて描き終えたら、隠れた状態・描画用のクラスが残らない", !after.armed && after.leftover === 0, JSON.stringify(after));
     check("F: 描画の後、見えない要素が残らない", after.hidden === 0, `opacity 0 の要素=${after.hidden}`);
-    check("F: 部品集の点線（ガント図の目盛り）が、描画の後に元へ戻る", /4/.test(after.dash), `stroke-dasharray=${after.dash}`);
+    check("F: 部品集の点線（ガント図の待ち時間・補助の矢印）が、描画の後に元へ戻る", /5px, 4px/.test(after.dash), `stroke-dasharray=${after.dash}`);
     check("F: ページにエラーがない", errors.length === 0, errors.join(" / "));
 
     // 部品集（#16 段階 2。src/viewer/kit.ts）: 見本は <style> を持たず、クラスだけで描かれる。
     const kit = await viewer.evaluate(() => {
       const style = (sel, pseudo) => getComputedStyle(document.querySelector(sel), pseudo);
-      const icons = [...document.querySelectorAll(".viz-icon")];
+      // 数値タイルの中のアイコンは、出さない（#206）
+      const icons = [...document.querySelectorAll(".viz-icon")].filter((el) => !el.closest(".viz-tile"));
       const fig = document.querySelector("svg.viz-fig");
       return {
         injected: document.querySelectorAll("head > style#viz-kit").length,
@@ -51,6 +52,7 @@ export async function runComponentsChecks({ context, check, send, setResult, pix
         tdFont: style("td").fontSize,
         h2Bar: style("h2").borderLeftWidth,
         icons: icons.length,
+        tileIcons: [...document.querySelectorAll(".viz-tile .viz-icon")].map((el) => getComputedStyle(el).display),
         // バッジ（inline-flex）の中のアイコンは、flex の子なので display が block になる
         iconsShown: icons.filter((el) => {
           const s = getComputedStyle(el);
@@ -67,8 +69,9 @@ export async function runComponentsChecks({ context, check, send, setResult, pix
     });
     check("F: 部品集を <head> に 1 回だけ入れる", kit.injected === 1, JSON.stringify(kit));
     check("F: 本文は 16px で、表と同じ（拡張機能ページの既定 75% に負けない）", kit.bodyFont === "16px" && kit.tdFont === "16px", `${kit.bodyFont} / ${kit.tdFont}`);
-    check("F: 節の見出しに、主役の色の縦線（4px）が付く", kit.h2Bar === "4px", kit.h2Bar);
+    check("F: 節の見出しに、縦線（4px）が付く", kit.h2Bar === "4px", kit.h2Bar);
     check("F: アイコンが、すべてマスクの SVG で表示される", kit.icons > 0 && kit.iconsShown === kit.icons, `${kit.iconsShown}/${kit.icons}`);
+    check("F: 数値タイルの中のアイコンは出さない（#206）", kit.tileIcons.length > 0 && kit.tileIcons.every((d) => d === "none"), kit.tileIcons.join(","));
     check("F: 手順に、番号（カウンター）が付く", /counter\(viz-step\)/.test(kit.step), kit.step);
     check("F: 評価の点（--v:2）が、2 個分だけ塗られる", kit.rating === "28px", kit.rating);
     check("F: 長所・短所に、✓・✕ の記号が付く（色だけで区別しない）", kit.pros === '"✓"' && kit.cons === '"✕"', `${kit.pros} / ${kit.cons}`);
@@ -115,7 +118,7 @@ export async function runComponentsChecks({ context, check, send, setResult, pix
       const r = document.querySelector("#steps > li").getBoundingClientRect();
       return { badgeX: Math.round(r.x + 16), badgeY: Math.round(r.y + 16), textX: Math.round(r.x + 70), textY: Math.round(r.y + r.height - 10) };
     });
-    check("G: 白いキャンバス段階: 表の背景面（--surface）が露出しない",
+    check("G: 白いキャンバス段階: 表が露出しない",
       near(await pixel(page, tableBox.x, tableBox.y), WHITE, 3), `表=${await pixel(page, tableBox.x, tableBox.y)}`);
     check("G: 白いキャンバス段階: .viz-steps の番号丸も説明文も露出しない",
       near(await pixel(page, stepBox.badgeX, stepBox.badgeY), WHITE, 3) && near(await pixel(page, stepBox.textX, stepBox.textY), WHITE, 3),

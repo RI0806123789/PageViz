@@ -3,14 +3,14 @@
 //
 // - html・body 以外は @layer viz-kit の中に置く。層に入っていない CSS（生成物の <style>）が、順序によらず優先されるので、
 //   モデルが同じ要素を書いた場合は、モデルの指定が勝つ（部品集が、生成物の意図を壊さない）。例外は UNLAYERED を参照。
-// - 色は、限定パレット（ARTIFACT_PALETTE）の変数だけを使う。値は、ここでモードごとに宣言する
+// - 色は、ARTIFACT_PALETTE（モノクローム + 注目点の赤）の変数だけを使う。値は、ここでモードごとに宣言する
 //   （モデルは宣言しなくてよい。宣言した場合は、モデルの値が勝つ）。
 // - JavaScript で DOM を書き換えない（CSS だけ）。逐次の追記・描画アニメーション（draw.ts）と干渉しないため。
 //   アイコンは、data: の SVG を CSS のマスクにして、currentColor で塗る（サンドボックスの CSP は img-src data: を許す）。
 // - クラス名は viz- で始める（draw.ts が付け外しする pv- と分ける）。
 // - box-sizing などの全体への指定（* セレクタ）は入れない。content-box を前提に書かれた生成物の大きさが変わるため
 //   （e2e/draw.mjs の A で、幅と余白を指定したカードの右端が縮むことを確かめた）。部品は、どちらでも崩れない作りにする。
-import { ARTIFACT_COLOR_ROLES, ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE, FIGURE_WIDTH, SCREEN_CLASS, SCREEN_PALETTE } from "../shared/constants";
+import { ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE, DOT_PITCH_PX, FIGURE_WIDTH, SCREEN_CLASS } from "../shared/constants";
 import { ICON_NAMES, iconDataUrl } from "../shared/icons";
 
 const declare = (values: Record<string, string>): string =>
@@ -18,8 +18,18 @@ const declare = (values: Record<string, string>): string =>
     .map(([name, value]) => `--${name}:${value}`)
     .join(";");
 
-// 色の役割ごとの規則を、すべての役割について作る。
-const eachTone = (rule: (tone: string) => string): string => ARTIFACT_COLOR_ROLES.map(rule).join("\n");
+// 網点（#206）。塗った図形に、点を並べたマスクを重ねる。色は、図形の fill・stroke（HTML は背景）のまま。
+// SVG の <pattern> や canvas ではなく CSS のマスクにした理由: 生成物の DOM に手を加えずに済み、逐次の追記でも、書き込まれた
+// 図形にそのまま効く。点の大きさが変数（--viz-r）なので、描画アニメーションで、点をふくらませられる（drawStyle.ts）。
+// - 点は 45 度の格子に並べる: 一辺が --viz-cell（点の間隔）の √2 倍の正方形の角と中心に置く（同じ点の列を、半分ずらして 2 枚）。
+// - 点の起点は図（view-box）で共通にし、隣り合う図形の点をそろえる。矢じりが切れないよう、no-clip にする。
+// - マスクに対応しない環境では、ベタ塗りになる（内容は読める）。
+const DOT = "radial-gradient(circle,black var(--viz-r),transparent calc(var(--viz-r) + var(--viz-cell)*.08))";
+const TILE = "calc(var(--viz-cell)*1.41421)";
+const HALF_TILE = "calc(var(--viz-cell)*.7071)";
+const DOTS = `mask:${DOT} 0 0/${TILE} ${TILE} view-box no-clip,${DOT} ${HALF_TILE} ${HALF_TILE}/${TILE} ${TILE} view-box no-clip`;
+// viz-tone-1（薄い）〜 viz-tone-5（つながって、ほぼ黒）の、点の半径 ÷ 点の間隔。
+const TONES = [0.17, 0.25, 0.33, 0.42, 0.54];
 
 // html・body は、層の外に置く。Chrome は拡張機能のページ（viewer.html を含む）に、既定のスタイル
 // （body { font-size: 75% } など）を、層に入っていない作者のスタイルとして入れる。層の中の指定は、層の外の指定に
@@ -29,58 +39,69 @@ const eachTone = (rule: (tone: string) => string): string => ARTIFACT_COLOR_ROLE
 const UNLAYERED = `html{font-size:16px}body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.6 system-ui,-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif}`;
 
 const BASE = `
-:root{${declare(ARTIFACT_PALETTE.light)};color-scheme:light dark}
+:root{${declare(ARTIFACT_PALETTE.light)};color-scheme:light dark;--viz-cell:${DOT_PITCH_PX}px}
 @media (prefers-color-scheme: dark){:root{${declare(ARTIFACT_PALETTE.dark)}}}
 main{max-width:${ARTIFACT_MAX_WIDTH}px;margin:0 auto;padding:32px 20px 48px}
 section{margin:0 0 40px}
-h1{font-size:2rem;font-weight:800;line-height:1.3;margin:0 0 8px}
-h2{font-size:1.5rem;font-weight:700;line-height:1.4;margin:0 0 12px;padding-left:12px;border-left:4px solid var(--primary)}
-h3{font-size:1.15rem;font-weight:700;line-height:1.4;margin:16px 0 8px}
+h1{font-size:2rem;font-weight:900;line-height:1.3;margin:0 0 8px}
+h2{font-size:1.5rem;font-weight:800;line-height:1.4;margin:0 0 12px;padding-left:12px;border-left:4px solid var(--text)}
+h3{font-size:1.15rem;font-weight:800;line-height:1.4;margin:16px 0 8px}
 p{margin:0 0 12px}
+b,strong{font-weight:900}
+a{color:inherit}
 ul,ol{margin:0 0 12px;padding-left:1.4em}
-.viz-lead{font-size:1.25rem;font-weight:700}
+.viz-lead{font-size:1.25rem;line-height:1.7}
 .viz-note{font-size:.85rem;color:var(--muted)}
-table{width:100%;border-collapse:collapse;background:var(--surface);margin:8px 0 12px;font-size:1rem}
+table{width:100%;border-collapse:collapse;margin:8px 0 12px;font-size:1rem}
 th,td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
-th{color:var(--muted);font-weight:600}
+th{color:var(--muted);font-weight:700}
+thead th{border-bottom:2px solid var(--text)}
 .viz-num{text-align:right;font-variant-numeric:tabular-nums}
-${eachTone((t) => `.viz-${t}{color:var(--${t})}`)}
-${ARTIFACT_COLOR_ROLES.map((t) => `:is(td,th,li,span,b,strong).viz-${t}`).join(",")}{font-weight:700}
+.viz-accent{color:var(--accent);font-weight:900}
+tr.viz-accent{color:inherit}
+tr.viz-accent>:is(td,th){font-weight:900;border-bottom:3px solid var(--accent)}
+tr.viz-accent>:first-child{color:var(--accent)}
 `;
 
 const COMPONENTS = `
-.viz-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:8px 0 12px}
-.viz-tile{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px;color:var(--text);font-weight:400}
-.viz-tile>b{display:block;font-size:2.25rem;font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums}
-.viz-tile>b small{font-size:1rem;font-weight:600;margin-left:4px}
-.viz-tile>.viz-icon{width:1.5em;height:1.5em;margin-bottom:4px;color:var(--muted)}
-${eachTone((t) => `.viz-tile.viz-${t}>b,.viz-tile.viz-${t}>.viz-icon{color:var(--${t})}`)}
+.viz-tiles{display:flex;flex-wrap:wrap;gap:12px 36px;margin:8px 0 12px}
+.viz-tile{font-size:.9rem;font-weight:400;color:var(--text)}
+.viz-tile>b{display:block;font-size:2.75rem;font-weight:900;line-height:1.1;letter-spacing:-.03em;white-space:nowrap;font-variant-numeric:tabular-nums}
+.viz-tile>b small{font-size:1rem;font-weight:700;letter-spacing:0;margin-left:3px}
+.viz-tile>.viz-icon[data-icon][class]{display:none}
+.viz-tile.viz-accent>b{color:var(--accent)}
 
-.viz-badge{display:inline-flex;align-items:center;gap:4px;padding:0 8px;border:1.5px solid currentColor;border-radius:999px;color:var(--muted);font-size:.85rem;font-weight:700;line-height:1.6;white-space:nowrap;vertical-align:.1em}
-${eachTone((t) => `.viz-badge.viz-${t}{color:var(--${t})}`)}
+.viz-yes,.viz-no{display:inline-block;box-sizing:border-box;width:18px;height:18px;border-radius:50%;overflow:hidden;white-space:nowrap;text-indent:200%;vertical-align:-3px;color:var(--text)}
+.viz-yes{--viz-cell:3.6px;--viz-r:1.5px;background:currentColor;${DOTS}}
+.viz-no{border:1.5px solid currentColor}
+:is(.viz-yes,.viz-no).viz-accent{color:var(--accent)}
+
+.viz-badge{display:inline-flex;align-items:center;gap:4px;padding:0 8px;border:1.5px solid currentColor;font-size:.85rem;font-weight:700;line-height:1.6;white-space:nowrap;vertical-align:.1em}
 .viz-badge>.viz-icon{width:1em;height:1em}
 
-.viz-rating{display:inline-block;position:relative;width:70px;height:12px;vertical-align:-1px;color:var(--primary);background:radial-gradient(circle at 6px 6px,transparent 3.25px,var(--muted) 3.75px,var(--muted) 5px,transparent 5.5px) 0 0/14px 12px repeat-x}
+.viz-rating{display:inline-block;position:relative;width:70px;height:12px;vertical-align:-1px;color:var(--text);background:radial-gradient(circle at 6px 6px,transparent 3.25px,var(--muted) 3.75px,var(--muted) 5px,transparent 5.5px) 0 0/14px 12px repeat-x}
 .viz-rating::before{content:"";position:absolute;left:0;top:0;bottom:0;width:calc(min(max(var(--v,0),0),5)*14px);background:radial-gradient(circle at 6px 6px,currentColor 5px,transparent 5.5px) 0 0/14px 12px repeat-x}
-${eachTone((t) => `.viz-rating.viz-${t}{color:var(--${t})}`)}
+.viz-rating.viz-accent{color:var(--accent)}
 
-.viz-pros-cons{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin:8px 0 12px}
-.viz-pros,.viz-cons{background:var(--surface);border:1px solid var(--border);border-top:4px solid var(--positive);border-radius:8px;padding:12px 16px}
-.viz-cons{border-top-color:var(--accent)}
+.viz-pros-cons{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px 28px;margin:8px 0 12px}
+.viz-pros,.viz-cons{border-top:2px solid var(--text);padding:8px 0 0}
 .viz-pros>h3,.viz-cons>h3{margin:0 0 8px}
 .viz-pros ul,.viz-cons ul{list-style:none;margin:0;padding:0}
 .viz-pros li,.viz-cons li{position:relative;margin:4px 0;padding-left:1.6em}
-.viz-pros li::before,.viz-cons li::before{position:absolute;left:0;font-weight:800}
-.viz-pros li::before{content:"✓";color:var(--positive)}
-.viz-cons li::before{content:"✕";color:var(--accent)}
+.viz-pros li::before,.viz-cons li::before{position:absolute;left:0;font-weight:900}
+.viz-pros li::before{content:"✓"}
+.viz-cons li::before{content:"✕"}
 
 .viz-checklist{list-style:none;margin:8px 0 12px;padding:0}
-.viz-checklist>li{position:relative;margin:6px 0;padding-left:1.9em}
-.viz-checklist>li::before{content:"✓";position:absolute;left:0;top:.15em;width:1.35em;height:1.35em;border-radius:4px;background:var(--positive);color:var(--bg);font-size:.85em;font-weight:800;line-height:1.35em;text-align:center}
+.viz-checklist>li{position:relative;margin:6px 0;padding-left:1.6em}
+.viz-checklist>li::before{content:"✓";position:absolute;left:0;font-weight:900}
 
 .viz-steps{list-style:none;counter-reset:viz-step;margin:8px 0 12px;padding:0}
 .viz-steps>li{counter-increment:viz-step;position:relative;min-height:36px;padding:4px 0 16px 48px}
-.viz-steps>li::before{content:counter(viz-step);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--primary);color:var(--bg);font-weight:800;line-height:32px;text-align:center}
+.viz-steps>li::before{content:counter(viz-step);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--text);color:var(--bg);font-weight:900;line-height:32px;text-align:center}
+.viz-steps>li.viz-accent{color:inherit;font-weight:inherit}
+.viz-steps>li.viz-accent>b{color:var(--accent)}
+.viz-steps>li.viz-accent::before{background:var(--accent)}
 .viz-steps>li:not(:last-child)::after{content:"";position:absolute;left:15px;top:36px;bottom:4px;width:2px;background:var(--border)}
 .viz-steps>li>b{display:block;font-size:1.05rem}
 `;
@@ -91,45 +112,64 @@ const ICON_RULES = `
 ${ICON_NAMES.map((name) => `.viz-icon[data-icon="${name}"]{display:inline-block;--viz-icon:url("${iconDataUrl(name)}")}`).join("\n")}
 `;
 
-// 図（SVG）の部品。viewBox の幅は FIGURE_WIDTH に固定させ、最大幅も同じにする（大きな画面で 1:1、文字が本文とそろう）。
-// 箱の tone は色枠。viz-fill を足した箱と棒だけが塗りつぶしになる（#69）。
-// 反転文字は、塗りつぶした図形と同じ g の中でだけ有効。それ以外の viz-on-color は本文色に戻し、灰色の箱でも読めるようにする。
+// 背景（背景色 + マスク・グラデーション）で描く部品は、強制配色（ハイコントラスト）と、背景なしの印刷で消える。
+// 「あり」の丸が消えると、表のセルが空欄に見えるので、その場面でも描かせる（SVG の図形は、消えない）。
+const ALWAYS_PAINTED = `
+.viz-yes,.viz-rating,.viz-icon,.viz-steps{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+@media (forced-colors:active){:is(.viz-yes,.viz-rating,.viz-icon)[class]{forced-color-adjust:none;--muted:CanvasText;color:CanvasText}}
+`;
+
+// 図（SVG）の部品。クラスなしの main では、viewBox の幅を FIGURE_WIDTH に固定し、最大幅も同じにする（文字が本文とそろう）。
+// 塗りの濃さは、点の大きさ（viz-tone-1〜5 の --viz-k = 点の半径 ÷ 点の間隔）で表す。0.5 を超えると、点がつながる。
+// - viz-node（箱）: 網点の太い枠。内側は地の色のままなので、中の文字の台を兼ねる。viz-fill を足すと、全面が網点になる。
+// - viz-bar（棒・扇形・円・面）・viz-ring（太い円弧）・viz-arrow（流れの矢印）: 全体が網点。
+// - viz-line（折れ線・軸）・viz-point（折れ線や散布図の点）は、細くて網点では読めないので、ベタのまま。
+// - viz-dash を足した箱と矢印は、補助の関係・囲みを示す、細い点線になる（網点にしない）。
+// - 文字は、地の色の太い縁取り（角丸の台）を敷いて、網点の上でも読めるようにする。
+// 矢じり（#viz-head・#viz-head-s）は、viewer が文書に置く（halftone.ts）。
+const HALFTONE = ":is(.viz-node,.viz-bar,.viz-ring,.viz-arrow):not(.viz-dash)";
 const FIGURE = `
-svg.viz-fig{display:block;width:100%;max-width:${FIGURE_WIDTH}px;height:auto;margin:12px auto;color:var(--muted);overflow:visible}
-.viz-node{fill:var(--surface);stroke:var(--border);stroke-width:1.5}
-.viz-node.viz-fill{fill:var(--muted)}
-.viz-bar{fill:var(--muted);stroke:none}
-.viz-line{fill:none;stroke:currentColor;stroke-width:1.5}
-.viz-grid{fill:none;stroke:var(--border);stroke-width:1;stroke-dasharray:4 4}
-.viz-dash{stroke-dasharray:4 3}
-.viz-title{fill:var(--text);font-size:18px;font-weight:700}
+svg.viz-fig{display:block;width:100%;max-width:${FIGURE_WIDTH}px;height:auto;margin:12px auto;color:var(--text);overflow:visible}
+.viz-node{--viz-k:.25;fill:none;stroke:var(--text);stroke-width:calc(var(--viz-cell)*1.8)}
+.viz-bar{--viz-k:.33;fill:var(--text);stroke:none}
+.viz-ring{--viz-k:.33;fill:none;stroke:var(--text);stroke-width:36px}
+.viz-arrow{--viz-k:.42;fill:none;stroke:var(--text);stroke-width:8px;marker-end:url(#viz-head)}
+.viz-line{fill:none;stroke:var(--text);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.viz-point{fill:var(--text);stroke:var(--bg);stroke-width:1.5}
+.viz-grid{fill:none;stroke:var(--border);stroke-width:1}
+.viz-node.viz-fill{fill:var(--text);stroke:none}
+.viz-dash{stroke-dasharray:5 4}
+.viz-node.viz-dash{stroke:var(--muted);stroke-width:1.5}
+.viz-arrow.viz-dash{stroke-width:1.75;marker-end:url(#viz-head-s)}
+:is(.viz-node,.viz-ring,.viz-arrow,.viz-line).viz-accent{--viz-k:.42;stroke:var(--accent)}
+:is(.viz-bar,.viz-point,.viz-node.viz-fill).viz-accent{--viz-k:.42;fill:var(--accent)}
+.viz-node.viz-fill.viz-accent{stroke:none}
+.viz-line.viz-accent{stroke-width:3.5}
+${TONES.map((k, i) => `.viz-tone-${i + 1}{--viz-k:${k}}`).join("")}
+${HALFTONE}{--viz-r:calc(var(--viz-cell)*var(--viz-k));${DOTS}}
+svg.viz-fig :is(.viz-title,.viz-label,.viz-value,.viz-caption){paint-order:stroke;stroke:var(--bg);stroke-width:7px;stroke-linejoin:round}
+.viz-title{fill:var(--text);font-size:18px;font-weight:800}
 .viz-label{fill:var(--text);font-size:15px}
-.viz-value{fill:var(--text);font-size:15px;font-weight:700}
+.viz-value{fill:var(--text);font-size:15px;font-weight:800}
 .viz-caption{fill:var(--muted);font-size:12px}
 .viz-mid{text-anchor:middle}
 .viz-end{text-anchor:end}
-${eachTone((t) => `.viz-node.viz-${t}{stroke:var(--${t});stroke-width:2.5}`)}
-${eachTone((t) => `.viz-node.viz-fill.viz-${t}{fill:var(--${t})}`)}
-${eachTone((t) => `.viz-bar.viz-${t}{fill:var(--${t})}`)}
-${eachTone((t) => `.viz-line.viz-${t}{stroke:var(--${t})}`)}
-${eachTone((t) => `:is(text,tspan).viz-${t}{fill:var(--${t})}`)}
-:is(text,tspan).viz-on-color{fill:var(--text)}
-g:has(> .viz-node.viz-fill,> .viz-bar)>:is(text,tspan).viz-on-color,g:has(> .viz-node.viz-fill,> .viz-bar)>text :is(tspan).viz-on-color{fill:var(--bg)}
+:is(text,tspan).viz-accent{fill:var(--accent);font-weight:900}
 `;
 
-// 1 画面の図解（#80・#202。<main class="viz-screen">）の「ひと続きの舞台」。図解の全体を、スクロールせずに、画面の
-// 縦横いっぱいに並べる。
+// 1 画面の図解（#80・#202・#206。<main class="viz-screen">）。図解の全体を、スクロールせずに、画面の縦横いっぱいに並べる。
 // - main は 12 列の CSS グリッドで、上の行と下の行の比率は 1.3 : 1。上の行の左 4 列に 1 つ目の <section>（題名・結論・
-//   数値）、右 8 列に 2 つ目の <section>（主図）を置き、その背後に、画面の端まで続く色面（main::before）を敷く。
-//   色面は下へ 72px 伸ばし、下の行のカード（3 つ目以降の <section>）が、色面の下端に重なって見える。
+//   数値）、右 8 列に 2 つ目の <section>（主図）を置き、余白だけで分ける。下の行の区画（3 つ目以降の <section>）は、上端の
+//   太い罫線で区切る。背景の色面・カードの地・角丸・影は使わない（#206）。
 // - 行と列は、<section> が 1 個でも 5 個（図表 4 個）でも変えない。逐次の表示で <section> が順に届いても、主図が
 //   動かない。下の行の列の分け方だけを、数に応じて変える。図表が 5〜6 個届いたとき（指示は 3〜4 個）は、下を 2 行にする。
-// - 色は、SCREEN_PALETTE を、:root（地とカード）と、色面の上の 2 つの <section> に、同じ名前の変数で差し替える。
-//   部品は変数だけを使うので、色面の上でも読める。クラスなしの main（従来の縦 1 列）には、何も当てない。
 // - 段は fr（中身より小さくはしない）。中身が画面より高いと、main が画面より高くなり、viewer が全体を縮めて
 //   収める（fit.ts。最終手段）。段や section の最小の高さを 0 にすると、はみ出した中身が、下の段に重なって読めなくなる。
 // - 主図の見出しの 1 行目は、右端を空ける（float）。ページ側の「元の表示に戻す」ボタン（overlayDom.ts の .close）が、
 //   右上に重なるため。縮小の下限（0.75 倍）でも空くように、170px にしてある。
+// - 題名の区画の数値タイルは、横幅を等分し、数値が入る限り 1 段に並べる（説明は、入らなければタイルの中で折り返す）。
+//   タイルごと折り返すと、左の列が 80px 高くなり、字幅の広いフォント（Linux の DejaVu Sans・メイリオ）で、全体の縮小が
+//   発動していた。
 // - 図は、枠の残りの高さに合わせて縮む（flex。比率は viewBox のまま、preserveAspectRatio の既定で中央に収める）。
 // - main の min-height:100vh は、仮の値。viewer（fit.ts）が、横のスクロールバーを除いた画面の高さ（px）で上書きする（#93）。
 const S = `main.${SCREEN_CLASS}`;
@@ -138,64 +178,45 @@ const MAIN = `${S}>section:nth-of-type(2)`;
 const CARDS = `${S}>section:nth-of-type(n+3)`;
 // <section> が count 個（図表が count - 1 個）のときだけ当てる。
 const withSections = (count: number): string => `${S}:has(>section:nth-of-type(${count}):last-of-type)`;
-const screenColors = (mode: "light" | "dark"): string =>
-  `:root:has(>body>${S}){${declare(SCREEN_PALETTE[mode].page)}}${TITLE},${MAIN}{${declare(SCREEN_PALETTE[mode].stage)}}`;
 // 図表が 5〜6 個のときの段組み
 const CROWDED = [6, 7].map((count) => {
   const C = withSections(count);
-  return `${C}{grid-template-rows:1.25fr 1fr minmax(200px,auto);gap:12px}
-${C}>section:first-of-type,${C}>section:nth-of-type(2){padding-top:8px}
-${C}>section:nth-of-type(n+3){padding:12px 20px 8px}
-${C} h1{font-size:1.7rem;margin-bottom:6px}`;
+  return `${C}{grid-template-rows:1.25fr 1fr minmax(200px,auto);gap:12px 32px}
+${C} h1{font-size:2.1rem;margin-bottom:6px}`;
 }).join("\n");
 
 const SCREEN = `
-${screenColors("light")}
-@media (prefers-color-scheme: dark){${screenColors("dark")}}
-${S}{box-sizing:border-box;max-width:none;width:100%;min-height:100vh;margin:0;padding:14px;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-template-rows:1.3fr 1fr;grid-auto-rows:minmax(180px,auto);gap:16px 14px;font-family:"Segoe UI Variable Display","Segoe UI","BIZ UDPGothic","Yu Gothic UI",system-ui,sans-serif}
-${S}::before{content:"";grid-area:1/1/2/-1;background:var(--viz-stage);margin:-14px -14px -72px}
+${S}{box-sizing:border-box;max-width:none;width:100%;min-height:100vh;margin:0;padding:22px 28px 14px;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-template-rows:1.3fr 1fr;grid-auto-rows:minmax(180px,auto);gap:16px 32px;font-family:"Noto Sans JP","Hiragino Sans","BIZ UDPGothic","Yu Gothic UI",system-ui,sans-serif}
 ${S}>section{display:flex;flex-direction:column;min-width:0;margin:0}
-${TITLE}{grid-area:1/1/2/5;padding:20px 8px 10px 18px;color:var(--text)}
-${MAIN}{grid-area:1/5/2/13;padding:16px 10px 6px 26px;color:var(--text)}
-${CARDS}{grid-column:span 4;padding:14px 16px 12px;border-radius:24px;background:var(--surface)}
+${TITLE}{grid-area:1/1/2/5}
+${MAIN}{grid-area:1/5/2/13}
+${CARDS}{grid-column:span 4;padding:8px 0 0;border-top:2px solid var(--text)}
 ${withSections(3)}>section:nth-of-type(3){grid-column:1/-1}
 ${withSections(4)}>section:nth-of-type(n+3),${withSections(6)}>section:nth-of-type(n+3),${withSections(7)}>section:nth-of-type(n+3):nth-of-type(-n+4){grid-column:span 6}
 ${CROWDED}
-${TITLE} a,${MAIN} a{color:var(--text)}
-${S} h1{font-size:1.95rem;line-height:1.2;letter-spacing:-.02em;margin:0 0 10px;word-break:auto-phrase;text-wrap:balance}
-${S} h2{font-size:1.1rem;margin:0 0 6px;padding:0;border:0}
-${MAIN} h2{font-size:1.35rem}
+${S} h1{font-size:2.875rem;line-height:1.14;letter-spacing:-.03em;margin:0 0 12px;word-break:auto-phrase;text-wrap:balance}
+${S} h2{font-size:1.3rem;line-height:1.35;margin:0 0 6px;padding:0;border:0;word-break:auto-phrase}
 ${MAIN} h2::before{content:"";float:right;width:170px;height:1px}
 ${S} h3{font-size:1rem;margin:8px 0 4px}
 ${S} p{margin:0 0 6px}
-${S} .viz-lead{font-size:1.02rem;font-weight:400;line-height:1.7;word-break:auto-phrase;text-wrap:pretty}
-${MAIN} .viz-note{font-size:.9rem}
-${S} table{flex:1;margin:4px 0 6px;background:none}
-${S} :is(th,td){padding:3px 8px;line-height:1.4}
+${S} .viz-lead{font-size:1.125rem;line-height:1.75;word-break:auto-phrase;text-wrap:pretty}
+${S} table{flex:1;margin:2px 0 6px}
+${S} :is(th,td){padding:4px 8px;line-height:1.4}
+${S} :is(th,td):first-child{padding-left:0}
 ${S} th{font-size:.85rem}
-${MAIN} th{font-size:.9rem}
-${S} td{vertical-align:middle;border-bottom:0;border-top:1px solid var(--border)}
-${S} td:first-child{font-weight:700}
-${S} .viz-tiles{display:flex;flex-wrap:wrap;gap:10px 32px;margin:4px 0 6px}
-${TITLE}>.viz-tiles{margin:auto 0 8px}
-${S} .viz-tile{min-width:0;padding:0;border:0;border-radius:0;background:none;font-size:.85rem}
-${S} .viz-tile>b{font-size:2.3rem;letter-spacing:-.03em;line-height:1.1;white-space:nowrap}
-${TITLE} .viz-tile>b{color:var(--text)}
-${S} .viz-tile>.viz-icon{display:none}
-${S} svg.viz-fig{flex:1 1 0;min-height:120px;width:calc(100% + 16px);height:auto;max-width:none;margin:4px -8px}
+${MAIN} :is(th,.viz-note){font-size:.9rem}
+${S} td{vertical-align:middle}
+${S} tr:last-child:not(.viz-accent)>td{border-bottom:0}
+${S} .viz-tiles{gap:8px 28px;margin:4px 0 6px}
+${TITLE}>.viz-tiles{margin:auto 0 10px;gap:8px 16px}
+${TITLE}>.viz-tiles>.viz-tile{flex:1 1 0;min-width:min-content;font-size:.85rem;word-break:auto-phrase}
+${S} svg.viz-fig{flex:1 1 0;min-height:120px;width:100%;height:auto;max-width:none;margin:4px 0}
 ${TITLE} svg.viz-fig{flex:none;max-height:40vh}
 ${CARDS} .viz-caption{font-size:15px}
 ${CARDS} .viz-label,${CARDS} .viz-value{font-size:16px}
-${S} .viz-node:not(.viz-fill){fill:var(--viz-node);stroke:none;rx:14px}
-${eachTone((t) => `${S} .viz-node.viz-${t}:not(.viz-fill){fill:var(--viz-tint-${t})}`)}
-${S} .viz-node.viz-dash:not(.viz-fill){stroke:var(--border);stroke-width:1.5}
-${ARTIFACT_COLOR_ROLES.filter((t) => t !== "primary").map((t) => `${MAIN} .viz-node.viz-${t}:not(.viz-fill){stroke:var(--${t});stroke-width:2.5}`).join("\n")}
-${S} .viz-line{stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-${S} .viz-grid{stroke:var(--muted);opacity:.45}
-${S} .viz-bar{rx:6px}
 `;
 
-export const KIT_CSS = `${UNLAYERED}@layer viz-kit{${BASE}${COMPONENTS}${ICON_RULES}${FIGURE}${SCREEN}}`;
+export const KIT_CSS = `${UNLAYERED}@layer viz-kit{@property --viz-r{syntax:"<length>";inherits:false;initial-value:0px}${BASE}${COMPONENTS}${ICON_RULES}${ALWAYS_PAINTED}${FIGURE}${SCREEN}}`;
 
 export const KIT_STYLE_ID = "viz-kit";
 
