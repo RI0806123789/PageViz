@@ -47,9 +47,9 @@ try {
     await send({ type: "RESTORE", tabId });
     await articlePage.waitForFunction(() => !document.getElementById("pageviz-root"));
   }
+  await articlePage.close();
   // 同意画面を撮影。キー入力欄や API キーは写さない。
   await sw.evaluate(() => chrome.storage.local.remove("consent"));
-  await articlePage.bringToFront();
   const popup = await context.newPage();
   await popup.setViewportSize({ width: 380, height: 680 });
   await popup.goto(`chrome-extension://${id}/popup.html`);
