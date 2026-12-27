@@ -63,7 +63,7 @@ function timeoutMessage(kind: TimeoutKind, limits: GenerateTimeouts): string {
 
 /** 受信する大きさの上限（文字数）。省略した値は、constants.ts の既定値。 */
 export interface ResponseLimits {
-  /** 未完結のイベント（区切りが届いていない部分）の上限 */
+  /** SSE の各イベント（区切りの空行を除く）の上限 */
   pendingChars: number;
   /** 本文の累計の上限 */
   responseChars: number;

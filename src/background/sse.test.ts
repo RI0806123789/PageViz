@@ -100,9 +100,14 @@ describe("SseEventBuffer（少しずつ届く文字列。#262）", () => {
     expect(buffer.finish("t")).toEqual({ events: [], status: "incomplete" });
   });
 
-  it("未完結の残りが上限を超えたら too-large。完結したイベントは、大きくても数えない", () => {
+  it("区切りと一緒に届いたイベントも個別に上限を確かめる", () => {
     const whole = `data: ${"x".repeat(50)}\n\n`;
-    expect(new SseEventBuffer(10).push(whole)).toEqual({ events: ["x".repeat(50)], status: "ok" });
+    expect(new SseEventBuffer(10).push(whole)).toEqual({ events: [], status: "too-large" });
+    expect(new SseEventBuffer(10).finish(whole).status).toBe("too-large");
+    expect(new SseEventBuffer(10).push("data: 1234\n\ndata: 5678\n\n").events).toEqual(["1234", "5678"]);
+    const split = new SseEventBuffer(10);
+    expect(split.push("data: 1234").status).toBe("ok");
+    expect(split.push("5\n\n").status).toBe("too-large");
     expect(new SseEventBuffer(10).push(`${whole}data: 12345`)).toEqual({ events: [], status: "too-large" });
     expect(new SseEventBuffer(10).push("data: 1234").status).toBe("ok"); // ちょうど上限
   });
@@ -111,5 +116,13 @@ describe("SseEventBuffer（少しずつ届く文字列。#262）", () => {
     const buffer = new SseEventBuffer(10);
     expect(buffer.push("data: 123").status).toBe("ok");
     expect(buffer.finish("45")).toEqual({ events: [], status: "too-large" });
+  });
+
+  it("100 万字を 100 字ずつ受け取っても、最後の区切りで取り出せる", () => {
+    const buffer = new SseEventBuffer(1_000_000);
+    const chunk = "x".repeat(100);
+    buffer.push("data: " + chunk.slice(6));
+    for (let i = 1; i < 10_000; i++) buffer.push(chunk);
+    expect(buffer.push("\r\n\r\n").events[0]?.length).toBe(999_994);
   });
 });

@@ -3,6 +3,15 @@
 // 応答は、空行で区切られたイベントの並びで、各イベントは "data: <JSON>" の行を持つ。
 // 通信の区切りは、イベントの区切りとは無関係なので、読み込んだ文字列をためて、完結したイベントだけを取り出す。
 
+function dataOf(block: string): string | null {
+  const data: string[] = [];
+  for (const line of block.split("\n")) {
+    if (!line.startsWith("data:")) continue; // コメント（:）や、ほかのフィールドは使わない
+    data.push(line.slice(5).replace(/^ /, ""));
+  }
+  return data.length ? data.join("\n") : null;
+}
+
 export interface TakeSseOptions {
   /** ストリームの終端か。true なら、末尾の単独 \r も改行として確定させる。 */
   flush?: boolean;
@@ -19,12 +28,8 @@ export function takeSseEvents(buffer: string, options: TakeSseOptions = {}): { e
 
   const events: string[] = [];
   for (const block of blocks) {
-    const data: string[] = [];
-    for (const line of block.split("\n")) {
-      if (!line.startsWith("data:")) continue; // コメント（:）や、ほかのフィールドは使わない
-      data.push(line.slice(5).replace(/^ /, ""));
-    }
-    if (data.length > 0) events.push(data.join("\n"));
+    const event = dataOf(block);
+    if (event !== null) events.push(event);
   }
   return { events, rest };
 }
@@ -48,7 +53,7 @@ export interface SseBufferResult {
   /** 完結したイベントの data。status が "ok" でなければ空 */
   events: string[];
   /**
-   * "too-large": 区切りの空行が届かないまま、残りが上限を超えた。
+   * "too-large": イベントが上限を超えた。
    * "incomplete": 終端に、書きかけの行だけが残った（flushSseEvents）。
    */
   status: "ok" | "too-large" | "incomplete";
@@ -56,31 +61,63 @@ export interface SseBufferResult {
 
 /**
  * 少しずつ届く文字列をためて、完結したイベントを順に取り出す（#262。以前は、gemini.ts の読み込みの中にあった）。
- * 区切りの空行が届かないまま、大きなデータが続くと、毎回、全体を走査し直すことになる（二乗の時間）。上限で止める。
+ * 新しい部分だけを走査し、イベントが確定した時に一度だけ連結する（#213）。
  */
 export class SseEventBuffer {
+  private parts: string[] = [];
+  private length = 0;
+  private first = true;
+  private afterCr = false;
+  private afterNewline = false;
   private readonly maxPendingChars: number;
-  private pending = "";
 
-  /** @param maxPendingChars 未完結のイベント（区切りが届いていない部分）の上限（文字数） */
   constructor(maxPendingChars: number) {
     this.maxPendingChars = maxPendingChars;
   }
 
-  /** 届いた文字列を足し、完結したイベントを取り出す。 */
-  push(text: string): SseBufferResult {
-    const { events, rest } = takeSseEvents(this.pending + text);
-    this.pending = rest;
-    return rest.length > this.maxPendingChars ? { events: [], status: "too-large" } : { events, status: "ok" };
+  private takeBlock(): string {
+    const block = this.parts.join("");
+    this.parts = [];
+    this.length = 0;
+    return block;
   }
 
-  /** ストリームの終端。最後の文字列を足し、残りからイベントを取り出す。 */
+  push(text: string): SseBufferResult {
+    const events: string[] = [];
+    if (!text) return { events, status: "ok" };
+    if (this.first && text.startsWith("\uFEFF")) text = text.slice(1);
+    this.first = false;
+
+    // CR の時点で改行を確定し、チャンクをまたいで続く LF は読み飛ばす。
+    if (this.afterCr && text.startsWith("\n")) text = text.slice(1);
+    this.afterCr = text.endsWith("\r");
+    let chunk = text.replace(/\r\n?/g, "\n");
+    if (this.afterNewline) chunk = "\n" + chunk;
+    // 最後の改行は、次の文字が届くまで区切りかどうか分からない。
+    let start = 0;
+    for (;;) {
+      const boundary = chunk.indexOf("\n\n", start);
+      this.afterNewline = boundary === -1 && start < chunk.length && chunk.endsWith("\n");
+      const end = boundary === -1 ? chunk.length - Number(this.afterNewline) : boundary;
+      this.length += end - start;
+      if (this.length > this.maxPendingChars) return { events: [], status: "too-large" };
+      if (end > start) this.parts.push(chunk.slice(start, end));
+      if (boundary === -1) break;
+      const event = dataOf(this.takeBlock());
+      if (event !== null) events.push(event);
+      start = boundary + 2;
+    }
+    return { events, status: "ok" };
+  }
+
   finish(text: string): SseBufferResult {
-    const rest = this.pending + text;
-    this.pending = "";
-    if (rest.length > this.maxPendingChars) return { events: [], status: "too-large" };
-    const { events, incomplete } = flushSseEvents(rest);
-    return { events, status: incomplete ? "incomplete" : "ok" };
+    const result = this.push(text);
+    if (result.status !== "ok") return result;
+    const last = flushSseEvents(this.takeBlock());
+    this.afterCr = this.afterNewline = false;
+    this.first = true;
+    if (last.incomplete) return { events: [], status: "incomplete" };
+    return { events: result.events.concat(last.events), status: "ok" };
   }
 }
 

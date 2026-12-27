@@ -357,7 +357,15 @@ describe("generateArtifact（逐次）の受信の上限", () => {
   // 上限は小さくして、すばやく確かめる（既定値は constants.ts）
   const small = { pendingChars: 2_000, responseChars: 2_000 };
 
-  it("区切りの空行が届かないまま、大きなデータが続いたら、上限で中断する（二乗の時間になる前に）", async () => {
+  it("区切りも含めて一度に届いた大きなイベントは JSON の解釈前に拒否する", async () => {
+    const oversized = `data: ${"x".repeat(small.pendingChars)}\n\n`;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(oversized, { headers: sseHeaders })));
+    const { onUnit } = collect();
+    const error = await rejection(generateArtifact({ ...options, onUnit, sizeLimits: small }));
+    expect(error.message).toMatch(/大きすぎる/);
+  });
+
+  it("区切りの空行が届かないまま、大きなデータが続いたら、上限で中断する", async () => {
     // 1 つのイベントが、終わらないまま 1 万字を超える（区切りの空行が来ない）
     const endless = `data: {"candidates":[{"content":{"parts":[{"text":"${"あ".repeat(10_000)}`;
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(endless, { headers: sseHeaders })));
