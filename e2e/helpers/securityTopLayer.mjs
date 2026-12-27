@@ -1,15 +1,15 @@
 // e2e/security.mjs の E 節（最上位レイヤー）（#125 で、security.mjs から分けた）。
 // ページが popover・modal dialog で、結果の上に自分の画面を重ねても、結果が上に出ることを、画素で確かめる（#38）。
-import { COVER, GREEN, showDialogCover, showPopoverCover } from "./securityShared.mjs";
+import { COVER, GREEN, GREEN_HTML, openShownArticle, showDialogCover, showPopoverCover } from "./securityShared.mjs";
 import { focusOverlayElement, overlayLayerState } from "./shadow.mjs";
-import { mockGemini, sleep, tabIdOf } from "./shared.mjs";
+import { mockGemini, sleep } from "./shared.mjs";
 import { near } from "./pixels.mjs";
 
 /**
- * @param {object} env security.mjs のスイートの文脈（context, sw, check, url, origin, send, open, restore, pixel, settleOn）
+ * @param {object} env security.mjs のスイートの文脈（context, sw, check, url, send, restore, settleOn）
  */
 export async function runTopLayerChecks(env) {
-  const { context, sw, check, url, origin, send, open, restore, pixel, settleOn } = env;
+  const { sw, check, restore, settleOn } = env;
 
   // ---------- E. 最上位レイヤー（Top Layer）: ページが、結果の上に、自分の画面を重ねられない ----------
   // z-index が最大でも、popover・<dialog>.showModal() は、Top Layer に載るので、その下に潜る。オーバーレイは、
@@ -17,14 +17,12 @@ export async function runTopLayerChecks(env) {
   // （src/content/topLayer.ts）。
   // 画素で確かめる: 結果は緑（生成物の背景）、ページが重ねる画面は赤。
   {
-    await mockGemini(sw, `<!doctype html><html><head><title>t</title><style>html,body{margin:0;background:rgb(0,160,0)}</style></head><body><main><section><h1>結果</h1></section></main></body></html>`);
+    await mockGemini(sw, GREEN_HTML);
 
     // E1: 結果が出ている間に、ページが popover を重ねる
     {
-      const { page, tabId } = await open();
-      await send({ type: "START", tabId });
-      await sleep(2800); // 塗り替え（1.4 秒）と、描画が終わるのを待つ
-      const before = await pixel(page, 640, 600);
+      const { page, tabId } = await openShownArticle(env);
+      const before = await settleOn(page, GREEN);
       check("E: 結果が表示されている（背景の緑）", near(before, GREEN), JSON.stringify(before));
       const info = await overlayLayerState(page);
       const hostPopover = await page.evaluate(() => document.getElementById("pageviz-root")?.getAttribute("popover"));
@@ -39,9 +37,7 @@ export async function runTopLayerChecks(env) {
 
     // E2: 結果が出ている間に、ページが modal dialog を開く
     {
-      const { page, tabId } = await open();
-      await send({ type: "START", tabId });
-      await sleep(2800);
+      const { page } = await openShownArticle(env);
       await showDialogCover(page);
       await sleep(300);
       const covered = await settleOn(page, GREEN);
@@ -51,13 +47,7 @@ export async function runTopLayerChecks(env) {
 
     // E3: ページが modal dialog を開いている間に、結果を出す
     {
-      const page = await context.newPage();
-      await page.goto(url("/"));
-      await page.bringToFront();
-      await showDialogCover(page);
-      const tabId = await tabIdOf(sw, `${origin}/*`);
-      await send({ type: "START", tabId });
-      await sleep(2800);
+      const { page } = await openShownArticle(env, "/", showDialogCover);
       const covered = await settleOn(page, GREEN);
       check("E: ページが modal dialog を開いたままでも、結果は、その上に出る", near(covered, GREEN), `画素=${JSON.stringify(covered)}（赤ならページの画面が上）`);
       await page.close();
@@ -65,12 +55,6 @@ export async function runTopLayerChecks(env) {
 
     // ---- #38: ページが、載せ直しを崩す ----
     // 結果を出してから、ページの main world で、攻撃を実行する。変更前のビルドでは、E4〜E7 で、ページの画面が上に残った。
-    const shown = async () => {
-      const { page, tabId } = await open();
-      await send({ type: "START", tabId });
-      await sleep(2800);
-      return { page, tabId };
-    };
     // 窓の capture で、載せ直しの合図（toggle・fullscreenchange）を、握りつぶす（ページのスクリプトは、コンテンツスクリプトより先に登録できる）
     const swallowSignals = (page) => page.evaluate(() => {
       for (const type of ["toggle", "beforetoggle", "fullscreenchange"]) window.addEventListener(type, (e) => e.stopImmediatePropagation(), true);
@@ -78,7 +62,7 @@ export async function runTopLayerChecks(env) {
 
     // E4: popover を、15ms おきに 55 回出し入れした後、最後に出す（以前の、通算 50 回の上限を使い切る）
     {
-      const { page } = await shown();
+      const { page } = await openShownArticle(env);
       await page.evaluate(async (style) => {
         const el = document.createElement("div");
         el.setAttribute("popover", "manual");
@@ -99,7 +83,7 @@ export async function runTopLayerChecks(env) {
 
     // E5: 載せ直しの合図を握りつぶしてから、popover を出す
     {
-      const { page } = await shown();
+      const { page } = await openShownArticle(env);
       await swallowSignals(page);
       await showPopoverCover(page);
       const covered = await settleOn(page, GREEN);
@@ -109,7 +93,7 @@ export async function runTopLayerChecks(env) {
 
     // E6: 合図を握りつぶし、pointer-events: none の半透明の覆いを出す（elementFromPoint では、見逃す覆い）
     {
-      const { page } = await shown();
+      const { page } = await openShownArticle(env);
       await swallowSignals(page);
       await page.evaluate((style) => {
         const el = document.createElement("div");
@@ -125,7 +109,7 @@ export async function runTopLayerChecks(env) {
 
     // E7: ページの closed Shadow DOM の中の popover（toggle は composed でないので、Shadow DOM の外へ伝わらない）
     {
-      const { page } = await shown();
+      const { page } = await openShownArticle(env);
       await page.evaluate((style) => {
         const holder = document.createElement("div");
         document.body.append(holder);
@@ -144,7 +128,7 @@ export async function runTopLayerChecks(env) {
     // E8: 閉じるボタンにフォーカスがあるときに、載せ直しても、フォーカスが外れない（キーボードの操作の途中で、外れない）。
     // 載せ直しは、hide と show を同じ処理の中で行うので、外れない（実測）。載せ直しの作りを変えたときの、回帰の検査。
     {
-      const { page } = await shown();
+      const { page } = await openShownArticle(env);
       const focused = await focusOverlayElement(page, "close");
       const before = await page.evaluate(() => document.activeElement?.id ?? null);
       await swallowSignals(page);
@@ -158,7 +142,7 @@ export async function runTopLayerChecks(env) {
     // E9: 載せ合い。ページが、こちらが上に出るたび（elementFromPoint がホストになる）に、自分の popover を載せ直し返す。
     // 完全には防げない（最後に載せた側が上）。こちらの載せ直しが、時間あたりの上限を守り、ページを固めないことを確かめる。
     {
-      const { page } = await shown();
+      const { page } = await openShownArticle(env);
       await page.evaluate((style) => {
         const el = document.createElement("div");
         el.setAttribute("popover", "manual");

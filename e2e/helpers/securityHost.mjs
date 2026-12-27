@@ -1,15 +1,15 @@
 // e2e/security.mjs の G 節（ホストの改変・組み込みの覆い隠し・storage の読み取り）（#125 で、security.mjs から分けた）。
 // ホストページが、オーバーレイのホストを改変する・コンテンツスクリプトの組み込みを覆い隠す・storage を読む（#46）。
-import { GREEN, showPopoverCover } from "./securityShared.mjs";
+import { GREEN, GREEN_HTML, openShownArticle, showPopoverCover } from "./securityShared.mjs";
 import { overlayLayerState } from "./shadow.mjs";
-import { clickOverlayClose, hasOverlay, overlayGone, sleep, tabIdOf } from "./shared.mjs";
+import { clickOverlayClose, hasOverlay, overlayGone, sleep } from "./shared.mjs";
 import { near } from "./pixels.mjs";
 
 /**
- * @param {object} env security.mjs のスイートの文脈（context, sw, id, check, url, origin, send, open, restore, settleOn）
+ * @param {object} env security.mjs のスイートの文脈（context, sw, id, check, url, send, restore, settleOn）
  */
 export async function runHostChecks(env) {
-  const { context, sw, id, check, url, origin, send, restore, settleOn } = env;
+  const { context, sw, id, check, send, restore, settleOn } = env;
 
   // ---------- G. ホストページによる、ホストの改変・組み込みの覆い隠し・storage の読み取り（#46） ----------
   {
@@ -22,16 +22,7 @@ export async function runHostChecks(env) {
           return new Response(body);
         };
       }, JSON.stringify({ candidates: [{ content: { parts: [{ text: html }] }, finishReason: "STOP" }] }));
-    await mockRecording(`<!doctype html><html><head><title>t</title><style>html,body{margin:0;background:rgb(0,160,0)}</style></head><body><main><section><h1>結果</h1></section></main></body></html>`);
-    const shownAt = async (path = "/") => {
-      const page = await context.newPage();
-      await page.goto(url(path));
-      await page.bringToFront();
-      const tabId = await tabIdOf(sw, `${origin}/*`);
-      const started = await send({ type: "START", tabId });
-      await sleep(2800);
-      return { page, tabId, started };
-    };
+    await mockRecording(GREEN_HTML);
     const stateOf = async (tabId) => send({ type: "GET_STATE", tabId });
     const waitIdle = async (tabId, timeout = 3000) => {
       const deadline = Date.now() + timeout;
@@ -45,7 +36,7 @@ export async function runHostChecks(env) {
 
     // G1: ホストは popover ではないので、ページは hidePopover() で閉じられない（#46 では、閉じられた後の載せ直しが要った。#106）
     {
-      const { page } = await shownAt();
+      const { page } = await openShownArticle(env);
       const error = await page.evaluate(() => {
         try {
           document.getElementById("pageviz-root").hidePopover();
@@ -69,7 +60,7 @@ export async function runHostChecks(env) {
       "class を付ける（ページの CSS で隠す）": (host) => { host.className = "x"; },
     };
     for (const [name, tamper] of Object.entries(TAMPERS)) {
-      const { page } = await shownAt();
+      const { page } = await openShownArticle(env);
       await page.evaluate(`(${tamper.toString()})(document.getElementById("pageviz-root"))`);
       await showPopoverCover(page);
       const covered = await settleOn(page, GREEN);
@@ -84,7 +75,7 @@ export async function runHostChecks(env) {
 
     // G3: inert にされた後も、閉じるボタンを押せる（押すと、元のページに戻り、状態が「待機」になる）
     {
-      const { page, tabId } = await shownAt();
+      const { page, tabId } = await openShownArticle(env);
       await page.evaluate(() => { document.getElementById("pageviz-root").inert = true; });
       await sleep(200);
       await clickOverlayClose(page);
@@ -107,7 +98,7 @@ export async function runHostChecks(env) {
       "inert な要素の中へ移す": () => { const box = document.createElement("div"); box.inert = true; document.body.append(box); box.append(document.getElementById("pageviz-root")); },
     };
     for (const [name, detach] of Object.entries(DETACHES)) {
-      const { page, tabId } = await shownAt();
+      const { page, tabId } = await openShownArticle(env);
       const before = await stateOf(tabId);
       await page.evaluate(`(${detach.toString()})()`);
       const state = await waitIdle(tabId);
@@ -118,7 +109,7 @@ export async function runHostChecks(env) {
 
     // G5: 名前つきの要素で、コンテンツスクリプトの組み込みを覆い隠すページでも、抽出・表示・解除が動く
     {
-      const { page, tabId, started } = await shownAt("/clobber");
+      const { page, tabId, started } = await openShownArticle(env, "/clobber");
       const sent = await sw.evaluate(() => self.__geminiRequests.at(-1) ?? "");
       check("G: 覆い隠しのあるページでも、START は done になる（重複注入の印・抽出・表示が止まらない）", started.status === "done", JSON.stringify(started));
       check("G: 本文が抽出され、本文の中のフォーム（remove が覆い隠されている）は除かれる", sent.includes("覆い隠しの検証用の本文です。") && !sent.includes("削除") && sent.includes("本当のタイトル"), sent.slice(0, 200));
@@ -139,7 +130,7 @@ export async function runHostChecks(env) {
 
     // G7: CSS で見えない本文を、抽出しない（実 Chromium の計算済みのスタイル）。見えるグラデーションの文字は、残す。
     {
-      const { page, tabId, started } = await shownAt("/hidden");
+      const { page, tabId, started } = await openShownArticle(env, "/hidden");
       const sent = await sw.evaluate(() => self.__geminiRequests.at(-1) ?? "");
       const leaked = ["フィルター非表示", "倍率非表示", "縦倍率ゼロ", "欠損アルファ", "不可視の祖先の命令", "折りたたみの命令", "極薄の命令", "極小の命令", "透明色の命令", "隠し画像の命令"].filter((t) => sent.includes(t));
       const kept = ["見える本文です。", "グラデーションの見出し", "[画像: 見える画像]"].filter((t) => sent.includes(t));
@@ -152,7 +143,7 @@ export async function runHostChecks(env) {
     // G6: コンテンツスクリプトの文脈（Isolated World）から、storage.local の API キーを読めない（侵害されたレンダラの代わり）。
     //     拡張機能のページ（設定画面）からは、読める（対照）。
     {
-      const { page } = await shownAt();
+      const { page } = await openShownArticle(env);
       const session = await context.newCDPSession(page);
       const contexts = [];
       session.on("Runtime.executionContextCreated", (event) => contexts.push(event.context));
