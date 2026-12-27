@@ -12,6 +12,14 @@ describe("#212: 変形や文字の装飾を含む本文の可視性", () => {
   const shadow = "color: transparent; text-shadow:";
   const ink = "rgb(0, 0, 0)";
 
+  it("個別の回転後に親の縮小軸と一致する拡大だけを相殺する", () => {
+    document.body.innerHTML = `<div style="scale: 0.01 1">
+      <p style="rotate: 90deg; scale: 100 1">極小</p>
+      <p style="rotate: 90deg; scale: 1 100">本文</p>
+    </div>`;
+    expect(extractPage(document).text).toBe("本文");
+  });
+
   it.each([
     ["scale: 0.01 1", "scale: 100 1"],
     ["transform: matrix(0.01,0,0,1,0,0)", "transform: matrix(100,0,0,1,0,0)"],

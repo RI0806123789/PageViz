@@ -43,12 +43,25 @@ export function textScale([a, b, c, d]: Transform): number {
   return longest === 0 ? 0 : Math.abs(a * d - b * c) / longest;
 }
 
+// 個別の rotate は transform の行列に含まれず、scale の前に合成する。
+function rotatePlane(parent: Transform, rotate: string): Transform {
+  const match = /^(?:z\s+)?([+-]?[\d.e+-]+)(deg|turn|grad|rad)$/.exec(rotate);
+  if (!match) return parent;
+  const angle = Number(match[1]);
+  const unit = match[2];
+  const radians = unit === "rad" ? angle : angle * Math.PI / (unit === "turn" ? 0.5 : unit === "grad" ? 200 : 180);
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  return compose(parent, cos, sin, -sin, cos);
+}
+
 export function transformOf(el: Element, style: CSSStyleDeclaration, parent = IDENTITY): Transform {
   if (style.display === "contents") return parent;
   const zoom = factor(style.zoom || "1");
   const inline = style.display === "inline" && el instanceof HTMLElement && !INLINE_REPLACED.has(tagOf(el));
   const [x = 1, y = x] = !inline && style.scale ? style.scale.split(/\s+/, 2).map(factor) : [];
-  const scaled = x === 1 && y === 1 && zoom === 1 ? parent : compose(parent, x * zoom, 0, 0, y * zoom);
+  const rotated = !inline && style.rotate && style.rotate !== "none" ? rotatePlane(parent, style.rotate) : parent;
+  const scaled = x === 1 && y === 1 && zoom === 1 ? rotated : compose(rotated, x * zoom, 0, 0, y * zoom);
   const transform = style.transform;
   if (inline || !transform || transform === "none") return scaled;
   const matrix = /^matrix(3d)?\(([^()]+)\)$/.exec(transform);
