@@ -1,5 +1,6 @@
 // 設定画面（Options.tsx）の、モデル選択の判断。React にも chrome.* にも触れない純粋な関数（#51）。
 // 画面の状態（useState）・通信・storage の読み書きは Options.tsx に残し、「何を選び・何を保存し・何を知らせるか」だけをここで決める。
+import { redactSecrets } from "../shared/geminiError";
 import { DEFAULT_MODEL } from "../shared/constants";
 import { type ModelInfo, pickDefaultModel } from "../shared/models";
 
@@ -22,8 +23,9 @@ export interface ModelOption {
 }
 
 /** 処理の失敗を、利用者に見せる通知にする（例外のメッセージを添える）。 */
-export function failureNotice(prefix: string, error: unknown): Notice {
-  return { kind: "error", text: `${prefix}: ${error instanceof Error ? error.message : String(error)}` };
+export function failureNotice(prefix: string, error: unknown, secrets: string[] = []): Notice {
+  const detail = redactSecrets(error instanceof Error ? error.message : String(error), secrets);
+  return { kind: "error", text: `${prefix}: ${detail}` };
 }
 
 /**

@@ -82,8 +82,8 @@ describe("ジョブ制御の非同期競合", () => {
     let blockRemoveOnce = true;
 
     const { sessionData } = setupChromeMock({
-      onSessionRemove: async () => {
-        if (blockRemoveOnce) {
+      onSessionRemove: async (key) => {
+        if (key === "job:10" && blockRemoveOnce) {
           blockRemoveOnce = false;
           await removeGate;
         }

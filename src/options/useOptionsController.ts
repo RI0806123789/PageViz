@@ -151,7 +151,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
         if (!typedToPersist || typedToPersist === knownApiKeyRef.current) setModels(null);
         setNotice(error instanceof ModelListError
           ? { kind: "error", text: error.message }
-          : failureNotice("モデル一覧の取得に失敗しました", error));
+          : failureNotice("モデル一覧の取得に失敗しました", error, [key, knownApiKeyRef.current ?? ""]));
         return null;
       } finally {
         if (abortRef.current === controller) abortRef.current = null;
@@ -181,7 +181,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
       } catch (error) {
         if (mountedRef.current) {
           setReady(true); // 読み込めなかった場合も、操作はできるようにする（エラーを出している）
-          setNotice(failureNotice("設定の読み込みに失敗しました", error));
+          setNotice(failureNotice("設定の読み込みに失敗しました", error, [knownApiKeyRef.current ?? ""]));
         }
       }
     })();
@@ -296,7 +296,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
       setNotice({ kind: "ok", text: "保存しました。" });
     } catch (error) {
       if (!mountedRef.current) return;
-      setNotice(failureNotice("設定の保存に失敗しました", error));
+      setNotice(failureNotice("設定の保存に失敗しました", error, [keyInput, knownApiKeyRef.current ?? ""]));
     }
   }, [authenticateKey, deps, keyInput, models, mountedRef, selectedModel]);
 
@@ -308,9 +308,9 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
       applyKeyChange(null, { kind: "ok", text: "API キーを削除しました。" });
     } catch (error) {
       if (!mountedRef.current) return;
-      setNotice(failureNotice("API キーの削除に失敗しました", error));
+      setNotice(failureNotice("API キーの削除に失敗しました", error, [keyInput, knownApiKeyRef.current ?? ""]));
     }
-  }, [applyKeyChange, deps, discardRequest, mountedRef]);
+  }, [applyKeyChange, deps, discardRequest, keyInput, mountedRef]);
 
   const clearConsent = useCallback(async (): Promise<void> => {
     try {
@@ -320,9 +320,9 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
       setNotice({ kind: "ok", text: "同意を取り消しました。次回の実行時に再度確認します。" });
     } catch (error) {
       if (!mountedRef.current) return;
-      setNotice(failureNotice("同意の取り消しに失敗しました", error));
+      setNotice(failureNotice("同意の取り消しに失敗しました", error, [keyInput, knownApiKeyRef.current ?? ""]));
     }
-  }, [deps, mountedRef]);
+  }, [deps, keyInput, mountedRef]);
 
   // 返す操作。usePopupJob.ts と同じく、使う値が変わらない限り、同じ関数を返す（#263）。
   const selectModel = useCallback((model: string): void => {

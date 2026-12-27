@@ -80,7 +80,16 @@ function mayHaveOverlay(state: JobState): boolean {
 }
 
 export function createJobCoordinator(deps: JobDeps): JobCoordinator {
-  const store = createTabStateStore(deps.setJobState);
+  // 世代を確認した後、同じタブのキュー内で URL の削除まで待つ（#225）。
+  // 処理中は最初の prepare で前回の URL を消し、done の直前に保存した URL は残す。
+  async function writeStateAndClearOldUrl(tabId: number, state: JobState): Promise<void> {
+    await deps.setJobState(tabId, state);
+    if (state.status === "idle" || state.status === "error" || (state.status === "loading" && state.stage === "prepare")) {
+      await deps.removePageUrl(tabId);
+    }
+  }
+
+  const store = createTabStateStore(writeStateAndClearOldUrl);
   const lifecycle = createTabLifecycle(store, deps);
   const { enqueue, interruptJob, resetIfCurrent } = store;
 
@@ -220,7 +229,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
         }
         orphanOverlay = mayHaveOverlay(stored);
       }
-      await deps.setJobState(tabId, idleState());
+      await writeStateAndClearOldUrl(tabId, idleState());
     });
     if (orphanOverlay) await clearOrphanOverlay(tabId, { expected: rev });
     return result;
@@ -242,7 +251,7 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
       // 読んでいる間に、別の解除・新しい処理が起きていたら、それに任せる（状態を書かない）。
       if (!store.isUnchanged(tabId, rev)) return stored;
       orphanOverlay = mayHaveOverlay(stored);
-      await deps.setJobState(tabId, idleState());
+      await writeStateAndClearOldUrl(tabId, idleState());
       return idleState();
     });
     if (orphanOverlay) await clearOrphanOverlay(tabId, { expected: rev });
