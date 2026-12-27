@@ -26,25 +26,57 @@ export function opacityOf(style: CSSStyleDeclaration): number {
 }
 
 // 回転では軸の成分が 0 になりうるため、列の長さで横・縦の倍率を測る。
-function collapsed(style: CSSStyleDeclaration): boolean {
-  const nearZero = (n: number): boolean => Math.abs(n) < 1e-6;
-  const scale = style.scale;
-  if (scale && scale !== "none") {
-    const axes = scale.split(/\s+/, 2);
-    if (axes.some((axis) => nearZero(parseFloat(axis) / (axis.endsWith("%") ? 100 : 1)))) return true;
+function magnitude(value: string): number {
+  const n = parseFloat(value);
+  return Number.isFinite(n) ? Math.abs(n) / (value.endsWith("%") ? 100 : 1) : 1;
+}
+
+// 変形が効かない通常のインラインでも zoom は効く。contents には箱がない。
+export function scaleOf(el: Element, style: CSSStyleDeclaration): number {
+  if (style.display === "contents") return 1;
+  const zoom = magnitude(style.zoom || "1");
+  if (style.display === "inline" && el instanceof HTMLElement && !INLINE_REPLACED.has(tagOf(el))) return zoom;
+
+  let scale = zoom;
+  if (style.scale && style.scale !== "none") {
+    scale *= Math.min(...style.scale.split(/\s+/, 2).map(magnitude));
   }
   const transform = style.transform;
-  if (!transform || transform === "none") return false;
+  if (!transform || transform === "none") return scale;
   const matrix = /^matrix(3d)?\(([^()]+)\)$/.exec(transform);
   if (matrix) {
     const values = matrix[2]!.split(",").map(Number);
     const stride = matrix[1] ? 4 : 2;
-    return nearZero(Math.hypot(values[0]!, values[1]!)) || nearZero(Math.hypot(values[stride]!, values[stride + 1]!));
+    const a = values[0]!;
+    const b = values[1]!;
+    const c = values[stride]!;
+    const d = values[stride + 1]!;
+    // 面積倍率を長い方の辺で割ると、もう一辺の垂直成分が得られる。回転は保ち、特異行列では 0。
+    const longest = Math.max(Math.hypot(a, b), Math.hypot(c, d));
+    return longest === 0 ? 0 : scale * Math.abs(a * d - b * c) / longest;
   }
-  // jsdom など、行列に変換されない環境。
+  // jsdom では行列に変換されない。
   const raw = /^scale(?:x|y|3d)?\(([^()]+)\)$/i.exec(transform);
-  return !!raw && raw[1]!.split(",", 2).some((axis) => nearZero(parseFloat(axis)));
+  return raw ? scale * Math.min(...raw[1]!.split(",", 2).map((axis) => magnitude(axis.trim()))) : scale;
 }
+
+// 色関数の中のカンマと、影・背景レイヤー・色停止点の区切りを区別する。
+function cssList(value: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === "(") depth++;
+    if (value[i] === ")") depth--;
+    if (depth === 0 && value[i] === ",") {
+      parts.push(value.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(value.slice(start).trim());
+  return parts;
+}
+
 
 // 色のアルファ（0〜1）。計算済みの値（rgb()・rgba()・color()・oklch() などの「/ アルファ」・transparent）を読む。
 // 読めない形なら 1（見えるとみなす。読めない値で、本文を消さない）。
@@ -71,14 +103,19 @@ export function colorAlpha(value: string): number {
   return text.endsWith("%") ? number / 100 : number;
 }
 
-// text-shadow が、見える影を持つか（どれか 1 つの影の色が、透明でない）。
-const SHADOW_COLOR_PATTERN = /(?:transparent|currentcolor|[a-z-]+\([^)]*\))/gi;
-function hasVisibleShadow(shadow: string): boolean {
-  const value = shadow.trim();
-  if (value === "" || value === "none") return false;
-  const colors = value.match(SHADOW_COLOR_PATTERN);
-  if (!colors) return true; // 色を読めない（見えるとみなす）
-  return colors.some((color) => colorAlpha(color) >= MIN_VISIBLE_ALPHA);
+const MAX_SHADOW_OFFSET_EM = 64;
+const MAX_SHADOW_BLUR_EM = 4;
+
+function hasVisibleShadow(shadow: string, style: CSSStyleDeclaration): boolean {
+  if (!shadow || shadow === "none") return false;
+  const fontSize = parseFloat(style.fontSize || "16");
+  return cssList(shadow).some((layer) => {
+    const color = /\b[a-z-]+\([^)]*\)|\b[a-z]+\b/i.exec(layer)?.[0];
+    if (colorAlpha(!color || color === "currentcolor" ? style.color : color) < MIN_VISIBLE_ALPHA) return false;
+    const lengths = layer.replace(color ?? "", "").trim().split(/\s+/).map(magnitude);
+    const [x = 0, y = 0, blur = 0] = lengths;
+    return Math.max(x, y) <= fontSize * MAX_SHADOW_OFFSET_EM && blur <= fontSize * MAX_SHADOW_BLUR_EM;
+  });
 }
 
 // 文字の塗り（-webkit-text-fill-color。Chrome は、color ではなく、これで文字を塗る）・縁取り・影の、どれも見えない。
@@ -90,7 +127,7 @@ function hasTransparentText(style: CSSStyleDeclaration): boolean {
     const stroke = style.getPropertyValue("-webkit-text-stroke-color") || style.color;
     if (colorAlpha(stroke) >= MIN_VISIBLE_ALPHA) return false;
   }
-  return !hasVisibleShadow(style.getPropertyValue("text-shadow") || style.textShadow || "");
+  return !hasVisibleShadow(style.getPropertyValue("text-shadow") || style.textShadow || "", style);
 }
 
 // 背景を、文字の形に切り抜いて見せる（background-clip: text。グラデーションの見出しの定番）。文字の塗りが透明でも、
@@ -99,26 +136,34 @@ export function clipsBackgroundToText(style: CSSStyleDeclaration): boolean {
   const clip = `${style.getPropertyValue("background-clip")} ${style.getPropertyValue("-webkit-background-clip")}`;
   if (!/\btext\b/.test(clip)) return false;
   const image = style.getPropertyValue("background-image");
-  return (image !== "" && image !== "none") || colorAlpha(style.getPropertyValue("background-color")) >= MIN_VISIBLE_ALPHA;
+  if (colorAlpha(style.getPropertyValue("background-color") || "transparent") >= MIN_VISIBLE_ALPHA) return true;
+  if (!image || image === "none") return false;
+  return cssList(image).some((layer) => {
+    if (layer === "none") return false;
+    const gradient = /^[\w-]+-gradient\((.*)\)$/i.exec(layer);
+    if (!gradient) return true;
+    return cssList(gradient[1]!).some((stop) => {
+      // 方向・形・補間方法や位置だけの指定を、色名と取り違えない。
+      if (/^(?:to|from|at|in|circle|ellipse|closest-side|closest-corner|farthest-side|farthest-corner)\b/i.test(stop)) return false;
+      const token = /^(?:[a-z-]+\([^)]*\)|[a-z]+|#[\da-f]+)/i.exec(stop)?.[0];
+      return token !== undefined && colorAlpha(token === "currentcolor" ? style.color : token) >= MIN_VISIBLE_ALPHA;
+    });
+  });
 }
 
-// 要素と、その子孫のすべてが、描かれない: 箱がない（display:none）・描画の省略（content-visibility:hidden。
-// hidden="until-found" もこれになる）・透明（opacity。子孫は上書きできない。祖先の opacity との積で判断する）。
 const INLINE_REPLACED = new Set(["img", "video", "canvas", "iframe", "embed", "object", "input"]);
-export function hidesSubtree(el: Element, style: CSSStyleDeclaration, opacity: number): boolean {
+export function hidesSubtree(el: Element, style: CSSStyleDeclaration, opacity: number, scale = scaleOf(el, style)): boolean {
   if (style.display === "none" || style.contentVisibility === "hidden" || opacity < MIN_VISIBLE_ALPHA) return true;
   // ボックスのない要素と、置換要素以外の HTML インラインには変形が適用されない。
-  if (style.display === "contents") return false;
-  if (style.display === "inline" && el instanceof HTMLElement && !INLINE_REPLACED.has(tagOf(el))) return false;
-  return collapsed(style);
+  return scale < 1e-6;
 }
 
 // 要素の「直接の文字」が、描かれない: 見えない（visibility は継承するが、子孫が上書きできる）・文字が極小・透明な文字色
 // （どれも、子孫が上書きできる）。子孫は、それぞれのスタイルで、別に判断する。
 // textBackground: 自分か祖先が、背景を文字の形に切り抜いている（透明な文字でも、背景が見える）。
-export function hidesOwnText(style: CSSStyleDeclaration, textBackground = false): boolean {
+export function hidesOwnText(style: CSSStyleDeclaration, textBackground = false, scale = 1): boolean {
   if (isInvisible(style)) return true;
-  if (style.fontSize !== "" && parseFloat(style.fontSize) < MIN_VISIBLE_FONT_PX) return true;
+  if (parseFloat(style.fontSize || "16") * scale < MIN_VISIBLE_FONT_PX) return true;
   return !textBackground && hasTransparentText(style);
 }
 

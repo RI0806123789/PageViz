@@ -8,6 +8,31 @@ function parse(html: string): Document {
 }
 
 describe("extractPage", () => {
+  it("閉じた details では直下の最初の summary だけを残し、開いたものは本文も残す（#211）", () => {
+    const doc = parse(`<details>非表示の文字<div><summary>非表示の孫</summary></div>
+      <summary><strong>補足</strong></summary><p>非表示の段落</p><summary>非表示の次の要約</summary>
+      </details><details>非表示の本文</details><details open><summary>詳細</summary><p>公開中</p></details>`);
+    const { text } = extractPage(doc);
+    expect(text).toContain("補足");
+    expect(text).toContain("詳細");
+    expect(text).toContain("公開中");
+    expect(text).not.toContain("非表示");
+  });
+
+  it("閉じた details の本文から main やタイトルを選ばない（#211）", () => {
+    const body = "本文".repeat(120);
+    const doc = parse(`<details><summary>補足</summary><div><main><h1>非表示</h1>${body}</main></div></details>
+      <main>${body}表示中</main>`);
+    const page = extractPage(doc);
+    expect(page.text).toContain("表示中");
+    expect(page.title).toBe("");
+  });
+
+  it("閉じた details の最初の summary 内の見出しはタイトルに使える（#211）", () => {
+    const doc = parse(`<details><summary><h1>補足</h1></summary></details><main>${"本文".repeat(120)}</main>`);
+    expect(extractPage(doc).title).toBe("補足");
+  });
+
   it("li の先頭のコードや表の行頭を保ち、後続の見出しも数える", () => {
     const doc = parse("<ul><li><pre></pre></li><li><table><tr><td>A</td></tr></table></li></ul><h2>後続</h2>");
     doc.querySelector("pre")!.textContent = "\r\n\r\n  code";
@@ -605,6 +630,22 @@ describe("#46: ホストページの DOM Clobbering", () => {
     const { text } = extractPage(document);
     expect(text).toContain("見えている本文");
     expect(text).not.toContain("削除");
+  });
+
+  it("本文ルートの form も div に置き換え、名前つきの入力欄があっても抽出できる（#217）", () => {
+    const names = ["querySelectorAll", "ownerDocument", "textContent", "childNodes", "tagName"];
+    const inputs = names.map((name) => `<input name="${name}">`).join("");
+    const body = "本文".repeat(120);
+    document.body.innerHTML = `<form role="main">${inputs}<header>ナビ</header><h1>見出し</h1><p>${body}</p></form>`;
+    const form = document.querySelector("form")!;
+    for (const input of form.querySelectorAll("input")) {
+      Object.defineProperty(form, input.name, { value: input, configurable: true });
+    }
+    expect(cleanClone(form)?.tagName).toBe("DIV");
+    const page = extractPage(document);
+    expect(page.title).toBe("見出し");
+    expect(page.text).toContain(body);
+    expect(page.text).not.toContain("ナビ");
   });
 
   it("h1 の中のフォームが tagName などを覆い隠しても、抽出できる（#92）", () => {

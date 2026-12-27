@@ -15,6 +15,12 @@ const model = (id: string): ModelInfo => ({ id, label: id });
 const LIST = [model("gemini-flash-latest"), model("gemini-3-flash"), model("gemini-3-pro")];
 
 describe("failureNotice", () => {
+  it("予期しない例外でも入力中と保存済みのキーを伏せる", () => {
+    const keys = ["test-key/new", "test-key/old"];
+    const error = new Error(keys[0] + " " + encodeURIComponent(keys[1]!));
+    expect(failureNotice("失敗", error, keys).text).toBe("失敗: *** ***");
+  });
+
   it("接頭辞に、例外のメッセージを添えた、エラーの通知にする", () => {
     expect(failureNotice("設定の保存に失敗しました", new Error("quota"))).toEqual({
       kind: "error",

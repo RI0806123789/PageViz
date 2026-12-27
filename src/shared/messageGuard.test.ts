@@ -151,6 +151,13 @@ describe("parseContentRequest", () => {
 });
 
 describe("parseContentResponse", () => {
+  it("長いエラー文は 500 文字に収め、サロゲートペアを分断しない", () => {
+    const failure = (message: string) => parseContentResponse({ ok: false, message });
+    expect(failure("a".repeat(100_000))).toEqual({ ok: false, message: "a".repeat(500) });
+    const prefix = "a".repeat(499);
+    expect(failure(prefix + "𠮷")).toEqual({ ok: false, message: prefix });
+  });
+
   const page = { title: "題", url: "https://example.com/", text: "本文", truncated: false };
 
   it("抽出の成功・表示の成功・失敗を、正しい形で受け付ける", () => {

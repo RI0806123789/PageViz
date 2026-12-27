@@ -47,17 +47,28 @@ export function readAsText(file) {
  */
 export function leakKindsOf(content, keys) {
   const kinds = [];
-  if (keys.some((key) => key.trim().length >= MIN_KEY_CHARS && content.includes(key.trim()))) kinds.push("キーの値");
+  for (const raw of keys) {
+    const key = raw.trim();
+    if (key.length < MIN_KEY_CHARS) continue;
+    // 孤立サロゲートは URL エンコードできないため、生の値だけを調べる。
+    const forms = key.isWellFormed() ? [key, encodeURIComponent(key), encodeURI(key)] : [key];
+    if (forms.some((form) => content.includes(form))) {
+      kinds.push("キーの値");
+      break;
+    }
+  }
   for (const category of new Set(findIssues(content).map((issue) => issue.category))) {
     if (SECRET_SHAPES.has(category)) kinds.push(`${category}の形`);
   }
   return kinds;
 }
 
-function listFiles(dir) {
-  return fs
-    .readdirSync(dir, { withFileTypes: true })
-    .flatMap((entry) => (entry.isDirectory() ? listFiles(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
+function* listFiles(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) yield* listFiles(file);
+    else yield { file, isLink: entry.isSymbolicLink() };
+  }
 }
 
 /**
@@ -66,10 +77,11 @@ function listFiles(dir) {
  */
 export function scanBuildOutput(dir, keys) {
   const leaks = [];
-  for (const file of listFiles(dir)) {
+  for (const { file, isLink } of listFiles(dir)) {
     const relative = path.relative(dir, file);
     const kinds = isSecretFileName(relative) ? ["秘密情報のファイル名"] : [];
-    if (!isBinaryFile(file)) kinds.push(...leakKindsOf(readAsText(file), keys));
+    if (isLink) kinds.push("シンボリックリンク");
+    else if (!isBinaryFile(file)) kinds.push(...leakKindsOf(readAsText(file), keys));
     if (kinds.length > 0) leaks.push({ file: relative, kinds });
   }
   return leaks;

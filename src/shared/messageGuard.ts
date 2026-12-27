@@ -9,9 +9,13 @@
 //
 // 送信元の判定は、sender.tab の有無ではなく、拡張機能のオリジン（chrome-extension://<id>/）で行う。
 // popup.html は、E2E ではタブとして開かれ、sender.tab が付くため。
+import { sliceSafe } from "./text";
 import { isRecord } from "./guards";
 import { isStreamId } from "./messages";
 import type { BackgroundRequest, ContentEvent, ContentRequest, ContentResponse } from "./messages";
+
+// 失敗応答がタブ単位の保存領域を使い切らないよう、保存前に制限する。
+const MAX_CONTENT_ERROR_CHARS = 500;
 
 /** chrome.runtime.MessageSender のうち、検証に使う部分（テストで、同じ形の値を作れるように）。 */
 export interface MessageSenderLike {
@@ -122,7 +126,8 @@ export function parseContentRequest(message: unknown): ContentRequest | null {
 export function parseContentResponse(message: unknown): ContentResponse | null {
   if (!isRecord(message)) return null;
   if (message.ok === false) {
-    return typeof message.message === "string" ? { ok: false, message: message.message } : null;
+    const { message: reason } = message;
+    return typeof reason === "string" ? { ok: false, message: sliceSafe(reason, MAX_CONTENT_ERROR_CHARS) } : null;
   }
   if (message.ok !== true) return null;
   if ("page" in message) {

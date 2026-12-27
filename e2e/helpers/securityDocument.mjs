@@ -143,7 +143,7 @@ document.title = "H2:" + JSON.stringify({ ready: true });
       check("H2: START は done になる", started.status === "done", JSON.stringify(started));
       check("H2: viewer フレームが存在する", !!viewer);
       if (viewer) {
-        await resultOf(viewer, "H2:");
+        check("H2: 事前準備が完了した", (await resultOf(viewer, "H2:"))?.ready === true);
         const scrolled = async () => viewer.evaluate(() => window.scrollY).catch(() => -1);
         const toc = await press(viewer, "#toc");
         const y1 = await scrolled();
@@ -177,7 +177,7 @@ document.title = "H3:" + JSON.stringify({ ready: true });
       check("H3: START は done になる", started.status === "done", JSON.stringify(started));
       check("H3: viewer フレームが存在する", !!viewer);
       if (viewer) {
-        await resultOf(viewer, "H3:");
+        check("H3: 事前準備が完了した", (await resultOf(viewer, "H3:"))?.ready === true);
         const self = await press(viewer, "#self");
         check("H3: 生成物が、window・document の capture で、click の伝播を止めても、viewer.html 自身へのリンクは、移動しない", self.openedUrl === null && self.alive, JSON.stringify(self));
         const ext = await press(viewer, "#ext", { expectTab: true });
@@ -245,14 +245,18 @@ window.addEventListener("load", () => {
     {
       const { page, tabId, started, viewer } = await show(`<!doctype html><html><head><title>t</title></head><body><main>
 <section id="first"><h1 id="sentinel">結果</h1><p><a id="self" href="viewer.html">自分自身</a> <a id="ext" href="${target("stop")}">外部</a></p>
-<script>window.stop(); document.title = "H6:" + JSON.stringify({ stopped: true });</script></section>
+<script>
+let blocked = false;
+try { window.stop(); } catch (error) { blocked = error.name === "NotSupportedError"; }
+document.title = "H6:" + JSON.stringify({ blocked });
+</script></section>
 <section id="second"><p id="second-text">二つ目</p></section>
 <section id="third"><p id="third-text">三つ目</p></section>
 </main></body></html>`);
       check("H6: START は done になる", started.status === "done", JSON.stringify(started));
       check("H6: viewer フレームが存在する", !!viewer);
       if (viewer) {
-        await sleep(800);
+        check("H6: 読み込み停止が拒否された", (await resultOf(viewer, "H6:"))?.blocked === true);
         const state = await viewer.evaluate(() => ({
           sentinel: !!document.getElementById("sentinel"),
           second: !!document.getElementById("second-text"),
@@ -260,9 +264,7 @@ window.addEventListener("load", () => {
         })).catch(() => null);
         const head = await headOf(viewer).catch(() => null);
         check("H6: window.stop() の後も、前置き（DNS の先読みを止める meta → 部品集）が、<head> の先頭の要素のまま残る", head?.first === "x-dns-prefetch-control=off" && head?.second === "viz-kit" && head?.kits === 1, JSON.stringify({ head, state }));
-        // 解析を打ち切られた文書への書き込みは、Chromium では、無視される（仕様どおりの暗黙の open は起きない。確かめた版: 159）。
-        // 後の単位が欠けるのは、生成物自身の表示だけ。文書が消える（#sentinel がなくなる）ことは、起きてはならない。
-        check("H6: window.stop() の後も、文書は消えない（#sentinel が残る。後の単位は、書き込まれなくてよい）", state?.sentinel === true, JSON.stringify({ head, state }));
+        check("H6: 後続の単位も含めて文書が残る", state?.sentinel && state.second && state.third, JSON.stringify(state));
         const self = await press(viewer, "#self");
         check("H6: window.stop() の後も、viewer.html 自身へのリンクを押して、viewer は移動しない", self.openedUrl === null && self.alive, JSON.stringify(self));
         const ext = await press(viewer, "#ext", { expectTab: true });

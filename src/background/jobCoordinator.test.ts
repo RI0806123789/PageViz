@@ -228,6 +228,36 @@ describe("正常な流れ", () => {
     expect(saveOrder).toBeLessThan(h.deps.setJobState.mock.invocationCallOrder[doneWrite]!);
   });
 
+  it("URL を保存した直後に失敗しても、エラー状態に URL を残さない", async () => {
+    const h = makeHarness();
+    h.deps.savePageUrl.mockImplementationOnce(async (tabId, url) => {
+      h.pageUrls.set(tabId, url);
+      throw new Error("保存に失敗");
+    });
+    expect(await h.coordinator.startJob(TAB)).toMatchObject({ status: "error" });
+    expect(h.pageUrls.has(TAB)).toBe(false);
+  });
+
+  it("再実行の準備で前回の URL を消し、次の URL の保存中に中止しても残さない", async () => {
+    const h = makeHarness();
+    await h.coordinator.startJob(TAB);
+    expect(h.pageUrls.get(TAB)).toBe(PAGE_URL);
+    const saving = gate();
+    const finish = gate();
+    h.deps.savePageUrl.mockImplementationOnce(async (tabId, url) => {
+      saving.open();
+      await finish.promise;
+      h.pageUrls.set(tabId, url);
+    });
+    const next = h.coordinator.startJob(TAB);
+    await saving.promise;
+    expect(h.pageUrls.has(TAB)).toBe(false);
+    const cancel = h.coordinator.cancelJob(TAB);
+    finish.open();
+    await Promise.all([next, cancel]);
+    expect(h.pageUrls.has(TAB)).toBe(false);
+  });
+
   it("タブごとに独立している（別のタブの処理は、互いの状態を壊さない）", async () => {
     const h = makeHarness();
     await Promise.all([h.coordinator.startJob(1), h.coordinator.startJob(2)]);
@@ -615,6 +645,7 @@ describe("二重開始・中止", () => {
     // サービスワーカーの再起動の後でも同じ（保存された done を、そのまま返す）
     expect(await h.restart().cancelJob(TAB)).toEqual(done);
     expect(h.states.get(TAB)).toEqual(done);
+    expect(h.pageUrls.get(TAB)).toBe(PAGE_URL);
   });
 
   it("「元の表示に戻す」（restoreJob）は、RESTORE を送り、待機に戻す。ページへ届かなくても、状態は戻す", async () => {
@@ -623,6 +654,7 @@ describe("二重開始・中止", () => {
     expect(await h.coordinator.restoreJob(TAB)).toEqual({ status: "idle" });
     expect(h.sent.at(-1)?.request).toEqual({ type: "RESTORE" });
     expect(h.states.has(TAB)).toBe(false);
+    expect(h.pageUrls.has(TAB)).toBe(false);
 
     const unreachable = makeHarness({
       sendToTab: async (_tabId, request) => {
@@ -698,8 +730,10 @@ describe("handleOverlayClosed（ページ上の「元の表示に戻す」）", 
     await coordinator.handleOverlayClosed(TAB);
     expect(h.states.get(TAB)).toEqual(current);
     expect(h.writes).toHaveLength(writeCount);
+    expect(h.pageUrls.get(TAB)).toBe(PAGE_URL);
     await coordinator.handleOverlayClosed(TAB, `${TAB}-s2`);
     expect(h.states.has(TAB)).toBe(false);
+    expect(h.pageUrls.has(TAB)).toBe(false);
   });
 
   it("閉鎖通知が完了状態を読み込む間に始まった新しい処理を打ち切らない", async () => {
@@ -719,6 +753,7 @@ describe("handleOverlayClosed（ページ上の「元の表示に戻す」）", 
     read.open();
     await closing;
     expect(await next).toEqual({ status: "done", streamId: `${TAB}-s2` });
+    expect(h.pageUrls.get(TAB)).toBe(PAGE_URL);
   });
 
   it("識別子を持たない旧版の完了状態も閉じられる", async () => {
@@ -848,6 +883,7 @@ describe("handleTabUpdated（ページの移動・読み込み）", () => {
     await h.coordinator.handleTabUpdated(TAB, { url: "https://example.com/other" });
     expect(h.sent.at(-1)?.request).toEqual({ type: "RESTORE", streamId: `${TAB}-s1`, immediate: true });
     expect(h.states.has(TAB)).toBe(false);
+    expect(h.pageUrls.has(TAB)).toBe(false);
   });
 
   it("# 以前が同じ（同じページ内の移動）なら、状態も表示も維持する", async () => {
@@ -881,6 +917,7 @@ describe("handleTabUpdated（ページの移動・読み込み）", () => {
     const restartedAgain = h.restart();
     await restartedAgain.handleTabUpdated(TAB, { url: "https://example.com/elsewhere" });
     expect(h.states.has(TAB)).toBe(false); // 別のページ
+    expect(h.pageUrls.has(TAB)).toBe(false);
   });
 
   it.each([false, true])("送信用 URL のクエリを除いても、遷移判定はクエリを区別する（再起動: %s）", async (restart) => {

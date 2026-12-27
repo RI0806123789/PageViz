@@ -257,6 +257,7 @@ export function parseViewerOpenLink(data: unknown): ViewerOpenLinkMessage | null
   if (type !== VIEWER_OPEN_LINK || typeof url !== "string" || url.length === 0 || url.length > MAX_LINK_CHARS) return null;
   try {
     const parsed = new URL(url);
+    if (parsed.href.length > MAX_LINK_CHARS) return null;
     return parsed.protocol === "http:" || parsed.protocol === "https:" ? { type, url: parsed.href } : null;
   } catch {
     return null;

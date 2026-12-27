@@ -126,7 +126,7 @@ export function lockStackTraces(view: Window & typeof globalThis): void {
 const getChildren = accessorOf<HTMLCollection>(Element.prototype, "children");
 const getLocalName = accessorOf<string>(Element.prototype, "localName");
 const getNextElement = accessorOf<Element | null>(Element.prototype, "nextElementSibling");
-const getParentElement = accessorOf<Element | null>(Node.prototype, "parentElement");
+const getParentElementStrict = getterOf(Node.prototype, "parentElement");
 const getTextContent = accessorOf<string | null>(Node.prototype, "textContent");
 const getClassList = accessorOf<DOMTokenList>(Element.prototype, "classList");
 // style は、HTML 要素と SVG 要素で、別のプロトタイプにある。要素でない値・ほかの種類の要素に呼ぶと、ブラウザが
@@ -159,7 +159,16 @@ export function childrenOf(el: Element): Element[] {
 }
 export const localNameOf = (el: Element): string => stringToLowerCase(toText(getLocalName(el)));
 export const nextElementOf = (el: Element): Element | null => getNextElement(el);
-export const parentElementOf = (node: Node): Element | null => getParentElement(node);
+// クリックの対象には Node 以外も来る。保持した getter のブランド検査を使い、対象のプロパティは直接読まない（#210）。
+export function parentElementOf(target: EventTarget | null): Element | null {
+  if (target === null || getParentElementStrict === null) return null;
+  try {
+    return getParentElementStrict(target) as Element | null;
+  } catch {
+    return null;
+  }
+}
+
 export const textOf = (node: Node): string => getTextContent(node) ?? "";
 
 export const closestOf = (el: Element, selector: string): Element | null => nativeClosest(el, selector);

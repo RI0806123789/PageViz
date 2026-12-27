@@ -29,7 +29,7 @@
 //      前置きの meta の効果も失われうる）。生成物のスクリプトが、document.open() の後に、自分の <meta> や <a href> を書くと、
 //      3 の DNS の先読みの抑止も、viewer が登録したリンクの阻止（click リスナー）も、なくなった。閉じた文書（document.close()
 //      の後）への document.write() も、暗黙に document.open() を呼ぶので、同じ。viewer 自身は、読み込み時に保持した
-//      関数（natives.ts）を使うので、影響しない。document.write は、viewer が文書を開いてから閉じるまで（setDocumentWritable）だけ
+//      関数（natives.ts）を使うので、影響しない。document.write は、viewer の docWrite の同期実行中だけ
 //      使える（生成物の <script> が、書き込みの途中で実行されて、自分の続きを書くのは、そのまま使える）。
 //
 // 守りの処理そのものを、生成物に、迂回させない（#4・#40。実 Chromium で、変更前のビルドで、次のどれもが通った）:
@@ -73,7 +73,7 @@
 /* oxlint-disable typescript/unbound-method */
 
 import { createLinkFilter, isBlockedTagName, stripLinkTags } from "./linkFilter";
-import { domException, equalsAsciiIgnoreCase, reflectApply, stringCharCodeAt, toText } from "./primordials";
+import { domException, equalsAsciiIgnoreCase, getterOf, reflectApply, stringCharCodeAt, toText } from "./primordials";
 
 // 値を、1 回だけ文字列にして、<link> を取り除く（toString が、呼ぶたびに違う値を返しても、調べた文字列を渡す）。
 const stripValue = (value: unknown): string => stripLinkTags(toText(value));
@@ -97,11 +97,9 @@ export const resetWrites = (): void => {
   scriptWriteFilter.reset();
 };
 
-// viewer が、文書を開いてから、閉じるまでの間か（生成物の document.write が使えるのは、この間だけ。上の 4）。
-// 閉じる前に、false にする（close() の中で、DOMContentLoaded などのリスナーが動いて、document.write で、閉じた文書を
-// 暗黙に開き直せるため）。
+// 逐次表示で次の書き込みを待つ間も、暗黙の document.open() を防ぐ（#209）。
 let documentWritable = false;
-/** viewer が、文書を開いた（true）・閉じる（false）ときに呼ぶ。 */
+/** viewer の docWrite の直前に true、finally で false にする。 */
 export const setDocumentWritable = (writable: boolean): void => {
   documentWritable = writable;
 };
@@ -324,6 +322,11 @@ function guardDocumentStreams(view: Window & typeof globalThis): void {
   for (const name of ["open", "close"]) {
     replaceMethod(view.Document?.prototype, name, () => disabled(`document.${name}`));
   }
+  // パーサーを途中で止めさせない。stop の定義場所は環境によって異なる（#209）。
+  replaceMethod(view, "stop", () => disabled("window.stop"));
+  replaceMethod(view.Window?.prototype, "stop", () => disabled("window.stop"));
+  const readyStateOf = view.Document && getterOf(view.Document.prototype, "readyState");
+
   // 生成物が、自分で、document.write・writeln を呼ぶ経路。viewer 自身の書き込みとは別の流れ（scriptWriteFilter）で扱う
   // （viewer 自身は、置き換える前の関数を使い、取り除きは、filterWrite で、自分で行う）。
   // 文書が閉じた後は、使えなくする（暗黙の document.open() で、文書とリスナーが消えるため。上の 4）。
@@ -333,7 +336,9 @@ function guardDocumentStreams(view: Window & typeof globalThis): void {
   let nativeWrite: AnyFunction | undefined;
   const makeWriteWrapper = (name: "write" | "writeln", target: AnyFunction, suffix: string): AnyFunction =>
     function (this: unknown, ...texts: unknown[]) {
-      if (!documentWritable) throw domException(`document.${name} は、文書が閉じた後は、使えません。`, "InvalidStateError");
+      if (!documentWritable || this !== view.document || readyStateOf?.(this) !== "loading") {
+        throw domException(`document.${name} は、viewer が文書に書き込む間だけ使えます。`, "InvalidStateError");
+      }
       let joined = "";
       for (let i = 0; i < texts.length; i += 1) joined += toText(texts[i]);
       return reflectApply(target, this, [scriptWriteFilter.push(joined + suffix)]);

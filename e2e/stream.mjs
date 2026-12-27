@@ -116,6 +116,34 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     check("A: 続きの到着を待っている間は、描き終えた図のカーソルが消える", (await viewer.locator(".pv-cursor").count()) === 0);
     check("A: 最初の画面は、最初の単位（青）", near(await pixel(page, 640, 100), BLUE), `${await pixel(page, 640, 100)}`);
 
+    // 次の単位を保留し、viewer 自身の同期書き込みが終わった時点の保護を確認する（#209・#210）。
+    const guards = await viewer.evaluate(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const rejected = (run, name) => {
+        try {
+          run();
+          return false;
+        } catch (error) {
+          return error.name === name;
+        }
+      };
+      const writeBlocked = rejected(() => document.write(""), "InvalidStateError");
+      const stopBlocked = rejected(() => window.stop(), "NotSupportedError");
+      const anchor = document.createElement("a");
+      anchor.href = "#sa";
+      anchor.textContent = "A";
+      document.body.append(anchor);
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+      anchor.firstChild.dispatchEvent(click);
+      anchor.remove();
+      return {
+        writeBlocked, stopBlocked, linkBlocked: click.defaultPrevented,
+        dnsOff: document.querySelector('meta[http-equiv="x-dns-prefetch-control"]')?.content === "off",
+      };
+    });
+    check("A: 逐次表示の待機中は文書の書き込みと読み込み停止を拒否する", guards.writeBlocked && guards.stopBlocked);
+    check("A: テキストのリンク移動を止め、DNS 先読みの禁止を維持する", guards.linkBlocked && guards.dnsOff);
+
     await release(2);
     check("A: 2 つ目の単位が追記される", await waitSections(viewer, 2));
     const inMain = await viewer.evaluate(() => document.getElementById("sb")?.parentElement?.localName);

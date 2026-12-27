@@ -27,15 +27,17 @@ const MAX_HEADING_CHARS = 80;
 // 区画の終わりと読みうる）ので、挟まれた空白は、そのまま残して、同じように無力化する。
 // 空白の量指定子を隣り合わせない（`\s*\/?\s*` は、長い空白で 2 乗の時間がかかる。#87）。
 // 目印の内部だけで不可視文字を許容し、本文中の絵文字や異体字は変えない。
-const gap = String.raw`[\s\p{Default_Ignorable_Code_Point}]*`;
+const invisible = String.raw`\p{Default_Ignorable_Code_Point}\p{Cf}\x00-\x08\x0e-\x1f\x7f-\x9f`;
+const invisibleChar = new RegExp(`[${invisible}]`, "gu");
+const gap = String.raw`[\s${invisible}]*`;
 const sectionNames = ["page_content", "page_outline", "page_meta"]
-  .map((name) => name.split("").join(String.raw`\p{Default_Ignorable_Code_Point}*`))
+  .map((name) => name.split("").join(`[${invisible}]*`))
   .join("|");
 const SECTION_TAG = new RegExp(`<${gap}(?:/${gap})?(?:${sectionNames})`, "giu");
 
 /** ページ由来の文字列が、データ区画の終わりを偽装できないようにする。 */
 export function neutralizeSectionTags(text: string): string {
-  return text.replace(SECTION_TAG, (tag) => "＜" + tag.slice(1).replace(/\p{Default_Ignorable_Code_Point}/gu, ""));
+  return text.replace(SECTION_TAG, (tag) => "＜" + tag.slice(1).replace(invisibleChar, ""));
 }
 
 export function analyzeStructure(text: string): PageStructure {
