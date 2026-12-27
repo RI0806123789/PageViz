@@ -64,6 +64,11 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
   const [selectedModel, setSelectedModel] = useState("");
   // 認証して取得した、使えるモデルの一覧。未認証・失敗なら null
   const [models, setModels] = useState<ModelInfo[] | null>(null);
+  // 別の画面の変更の通知は、描画の外で届くので、表示中の一覧を参照できるようにする。
+  const modelsRef = useRef<ModelInfo[] | null>(null);
+  useEffect(() => {
+    modelsRef.current = models;
+  }, [models]);
   const [loading, setLoading] = useState(false);
   // 保存済みの設定の読み込みが終わった（終わる前の操作は、空の状態で認証・保存してしまうので、受け付けない。#50）
   const [ready, setReady] = useState(false);
@@ -90,6 +95,24 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
   // 閉じるときは、進行中の一覧の取得を打ち切る
   useEffect(() => cancelPendingRequest, [cancelPendingRequest]);
 
+  // 進行中の一覧の取得を破棄し、世代を進める（遅れて返った結果を反映しない）。新しい世代番号を返す。
+  // refetching には、続けて新しい取得を始めるかを渡す。
+  const discardRequest = useCallback(
+    (refetching: boolean): number => {
+      cancelPendingRequest();
+      setLoading(refetching);
+      return ++requestIdRef.current;
+    },
+    [cancelPendingRequest],
+  );
+
+  // キーが変わった（消えた）ことを画面に反映する。前のキーの一覧と通知は、残さない。
+  const applyKeyChange = useCallback((key: string | null, next: Notice | null): void => {
+    setApiKeyState(key);
+    setModels(null);
+    setNotice(next);
+  }, []);
+
   // 一覧を画面に反映する。保存済みのモデルがこのキーで使えない場合は、勝手に差し替えず、警告する。
   const applyModels = useCallback((list: ModelInfo[], saved: string | null, authenticated: boolean): string => {
     const manual = manualSelection.current && saved !== knownSavedModelRef.current;
@@ -107,11 +130,9 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
       authenticated: boolean,
       typedToPersist?: string,
     ): Promise<ModelListResult | null> => {
-      cancelPendingRequest();
-      const reqId = ++requestIdRef.current;
+      const reqId = discardRequest(true);
       const controller = new AbortController();
       abortRef.current = controller;
-      setLoading(true);
       if (authenticated) setNotice(null);
 
       try {
@@ -139,7 +160,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
         }
       }
     },
-    [deps, applyModels, cancelPendingRequest, mountedRef],
+    [deps, applyModels, discardRequest, mountedRef],
   );
 
   // 開いたとき: 保存済みの API キーがあれば、使えるモデルの一覧を取得する。
@@ -182,20 +203,23 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
               setSavedModel(saved);
               manualSelection.current = false;
               setSelectedModel(saved ?? DEFAULT_MODEL);
+              // 警告は、表示中の一覧と新しい保存済みモデルで、出し直す（前のモデルの警告は残さず、
+              // まだ当てはまる警告は消さない）。失敗と一覧の個数の通知は、そのまま残す（#263）
+              const list = modelsRef.current;
+              setNotice((current) => {
+                if (current?.kind !== "warn" || list === null) return current;
+                const { notice: next } = summarizeModelList(list, saved, false);
+                return next.kind === "warn" ? next : null;
+              });
             }
           }
           if (changed.has(STORAGE_KEYS.apiKey)) {
             const nextKey = await deps.getApiKey();
             if (!mountedRef.current || nextKey === knownApiKeyRef.current) return;
             knownApiKeyRef.current = nextKey;
-            ++requestIdRef.current;
-            cancelPendingRequest();
-            setLoading(!!nextKey);
-            setModels(null);
-            setNotice(null);
-            setApiKeyState(nextKey);
+            const revision = discardRequest(!!nextKey);
+            applyKeyChange(nextKey, null);
             if (nextKey) {
-              const revision = requestIdRef.current;
               let saved: string | null;
               try {
                 saved = await deps.getSavedModel();
@@ -213,23 +237,26 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
         }
       })();
     });
-  }, [deps, cancelPendingRequest, fetchModelsForKey, mountedRef]);
+  }, [deps, applyKeyChange, discardRequest, fetchModelsForKey, mountedRef]);
 
   // 描画前の連続操作も防ぐ。保存時の認証と書き込みは、まとめて 1 回の操作とする。
-  async function runExclusive<T>(operation: () => Promise<T>, skipped: T): Promise<T> {
-    if (busy || busyRef.current) return skipped;
-    busyRef.current = true;
-    setOperating(true);
-    try {
-      return await operation();
-    } finally {
-      busyRef.current = false;
-      if (mountedRef.current) setOperating(false);
-    }
-  }
+  const runExclusive = useCallback(
+    async <T>(operation: () => Promise<T>, skipped: T): Promise<T> => {
+      if (busy || busyRef.current) return skipped;
+      busyRef.current = true;
+      setOperating(true);
+      try {
+        return await operation();
+      } finally {
+        busyRef.current = false;
+        if (mountedRef.current) setOperating(false);
+      }
+    },
+    [busy, mountedRef],
+  );
 
   /** 入力したキー（なければ保存済みのキー）で認証し、使えるモデルを取得する。失敗したら null。 */
-  const authenticateKey = async (): Promise<ModelListResult | null> => {
+  const authenticateKey = useCallback(async (): Promise<ModelListResult | null> => {
     const typed = keyInput.trim();
     const key = typed || apiKey;
     if (!key) {
@@ -238,9 +265,9 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     }
     const preferred = chooseModelForListing(selectedModel, savedModel, manualSelection.current);
     return fetchModelsForKey(key, preferred, true, typed || undefined);
-  };
+  }, [apiKey, fetchModelsForKey, keyInput, savedModel, selectedModel]);
 
-  const save = async (): Promise<void> => {
+  const saveModel = useCallback(async (): Promise<void> => {
     // 判断に使う一覧と選択。新しいキーが入力されていれば、まず認証し（失敗したら、何も保存しない）、
     // その結果を使う。状態（models・selectedModel）は、押した時点の描画の値のままで、認証で取り直した
     // 一覧を反映していない（新規インストールなら、一覧なし・既定のモデル）。以前は、それで判断して、
@@ -271,25 +298,21 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
       if (!mountedRef.current) return;
       setNotice(failureNotice("設定の保存に失敗しました", error));
     }
-  };
+  }, [authenticateKey, deps, keyInput, models, mountedRef, selectedModel]);
 
-  const removeKey = async () => {
-    ++requestIdRef.current;
-    cancelPendingRequest();
-    setLoading(false);
+  const clearKey = useCallback(async (): Promise<void> => {
+    discardRequest(false);
     try {
       await writeWithRollback(knownApiKeyRef, null, deps.clearApiKey);
       if (!mountedRef.current) return;
-      setApiKeyState(null);
-      setModels(null);
-      setNotice({ kind: "ok", text: "API キーを削除しました。" });
+      applyKeyChange(null, { kind: "ok", text: "API キーを削除しました。" });
     } catch (error) {
       if (!mountedRef.current) return;
       setNotice(failureNotice("API キーの削除に失敗しました", error));
     }
-  };
+  }, [applyKeyChange, deps, discardRequest, mountedRef]);
 
-  const withdrawConsent = async () => {
+  const clearConsent = useCallback(async (): Promise<void> => {
     try {
       await deps.revokeConsent();
       if (!mountedRef.current) return;
@@ -299,7 +322,17 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
       if (!mountedRef.current) return;
       setNotice(failureNotice("同意の取り消しに失敗しました", error));
     }
-  };
+  }, [deps, mountedRef]);
+
+  // 返す操作。usePopupJob.ts と同じく、使う値が変わらない限り、同じ関数を返す（#263）。
+  const selectModel = useCallback((model: string): void => {
+    manualSelection.current = true;
+    setSelectedModel(model);
+  }, []);
+  const authenticate = useCallback(() => runExclusive(authenticateKey, null), [authenticateKey, runExclusive]);
+  const save = useCallback(() => runExclusive(saveModel, undefined), [runExclusive, saveModel]);
+  const removeKey = useCallback(() => runExclusive(clearKey, undefined), [clearKey, runExclusive]);
+  const withdrawConsent = useCallback(() => runExclusive(clearConsent, undefined), [clearConsent, runExclusive]);
 
   return {
     apiKey,
@@ -307,18 +340,15 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     setKeyInput,
     savedModel,
     selectedModel,
-    setSelectedModel: (model: string) => {
-      manualSelection.current = true;
-      setSelectedModel(model);
-    },
+    setSelectedModel: selectModel,
     models,
     loading,
     consented,
     notice,
     busy,
-    authenticate: () => runExclusive(authenticateKey, null),
-    save: () => runExclusive(save, undefined),
-    removeKey: () => runExclusive(removeKey, undefined),
-    withdrawConsent: () => runExclusive(withdrawConsent, undefined),
+    authenticate,
+    save,
+    removeKey,
+    withdrawConsent,
   };
 }
