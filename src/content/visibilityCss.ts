@@ -172,8 +172,9 @@ export function clipsBackgroundToText(style: CSSStyleDeclaration): boolean {
 const INLINE_REPLACED = new Set(["img", "video", "canvas", "iframe", "embed", "object", "input"]);
 export function hidesSubtree(el: Element, style: CSSStyleDeclaration, opacity: number, transform = transformOf(el, style)): boolean {
   if (style.display === "none" || style.contentVisibility === "hidden" || opacity < MIN_VISIBLE_ALPHA) return true;
-  // 逆変形で戻せない場合だけ子孫も除く。
-  return textScale(transform) === 0;
+  // 画像の代替テキストには文字サイズの判定がないため、画像自身で極小倍率を除く。
+  const scale = textScale(transform);
+  return scale === 0 || (scale < 1e-6 && tagOf(el) === "img");
 }
 
 // 要素の「直接の文字」が、描かれない: 見えない（visibility は継承するが、子孫が上書きできる）・文字が極小・透明な文字色
