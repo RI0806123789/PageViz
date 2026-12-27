@@ -39,8 +39,9 @@ function compose([a, b, c, d]: Transform, x: number, y: number, u: number, v: nu
 }
 
 export function textScale([a, b, c, d]: Transform): number {
-  const longest = Math.max(Math.hypot(a, b), Math.hypot(c, d));
-  return longest === 0 ? 0 : Math.abs(a * d - b * c) / longest;
+  // 最小特異値 = |行列式| / 最大特異値。列の長さだけでは斜め方向の縮小を見落とす。
+  const largest = (Math.hypot(a + d, b - c) + Math.hypot(a - d, b + c)) / 2;
+  return largest === 0 ? 0 : Math.abs(a * d - b * c) / largest;
 }
 
 // 個別の rotate は transform の行列に含まれず、scale の前に合成する。

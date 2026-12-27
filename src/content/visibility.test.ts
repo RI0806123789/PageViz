@@ -12,6 +12,13 @@ describe("#212: 変形や文字の装飾を含む本文の可視性", () => {
   const shadow = "color: transparent; text-shadow:";
   const ink = "rgb(0, 0, 0)";
 
+  it("斜めに回転した画像と文字も最も縮んだ方向で判定する", () => {
+    document.body.innerHTML = `本文
+      <div style="scale: 0.05 1"><p style="rotate: 45deg; font-size: 16px">極小文字</p></div>
+      <div style="scale: 0.0000008 1"><img style="rotate: 45deg" alt="極小画像"></div>`;
+    expect(extractPage(document).text).toBe("本文");
+  });
+
   it("極小の画像だけ代替テキストを除き、逆変形で戻した画像を残す", () => {
     document.body.innerHTML = `本文<div style="transform: scale(0.0000001)">
       <img alt="極小"><img alt="等倍" style="transform: scale(10000000)">
