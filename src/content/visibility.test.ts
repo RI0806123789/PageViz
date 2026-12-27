@@ -12,6 +12,23 @@ describe("#212: 変形や文字の装飾を含む本文の可視性", () => {
   const shadow = "color: transparent; text-shadow:";
   const ink = "rgb(0, 0, 0)";
 
+  it("極小の画像だけ代替テキストを除き、逆変形で戻した画像を残す", () => {
+    document.body.innerHTML = `本文<div style="transform: scale(0.0000001)">
+      <img alt="極小"><img alt="等倍" style="transform: scale(10000000)">
+    </div>`;
+    const { text } = extractPage(document);
+    expect(text).not.toContain("極小");
+    expect(text).toContain("等倍");
+  });
+
+  it("個別の回転後に親の縮小軸と一致する拡大だけを相殺する", () => {
+    document.body.innerHTML = `<div style="scale: 0.01 1">
+      <p style="rotate: 90deg; scale: 100 1">極小</p>
+      <p style="rotate: 90deg; scale: 1 100">本文</p>
+    </div>`;
+    expect(extractPage(document).text).toBe("本文");
+  });
+
   it.each([
     ["scale: 0.01 1", "scale: 100 1"],
     ["transform: matrix(0.01,0,0,1,0,0)", "transform: matrix(100,0,0,1,0,0)"],
