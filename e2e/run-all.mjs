@@ -10,7 +10,7 @@
 // --retry=<回数>: 失敗したスイートを、その回数まで、もう一度走らせる（既定 0。上限は runArgs.mjs の MAX_RETRIES）。
 //   待機のタイムアウトで、間欠的に失敗することがある（CLAUDE.md の「サービスワーカーの初期化待機」・CI の「未検証」）。
 //   再実行で通ったときは、表に「何回目で」と示すので、不安定さを隠すことはない。
-// 引数は厳格に解釈する（helpers/runArgs.mjs）。知らないオプション・整数でない値・知らないスイート名は、
+// 引数は厳格に解釈する（helpers/runArgs.mjs）。知らないオプション・重複・整数でない値・知らないスイート名は、
 //   黙って無視せず、終了コード 2 で止める。
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";

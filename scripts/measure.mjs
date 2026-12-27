@@ -19,7 +19,8 @@
 //     URL を省くと、検証用の記事のページを使う。
 //   --check: 計測の後、仕組みが壊れていないか（完了した・表示された・描き終えた・描画用の印が残っていない など。
 //     scripts/measureCheck.mjs）を調べ、問題があれば終了コード 1 にする（CI 用。図解の出来は調べない）。
-// 引数は、厳格に解釈する（知らないオプション・値の欠け・http・https 以外の URL は、エラー。scripts/measureArgs.mjs）。
+// 引数は、厳格に解釈する（知らないオプション・値の欠け・重複・http・https 以外の URL は、エラー。scripts/measureArgs.mjs）。
+// 終了コード: 使い方の誤り・前提の不足（dist/ や API キーがない）は 2、--check の不合格と、途中の例外は 1（#271）。
 // 段階の前後を比べるには、比べたい版（main など）とこのブランチで、それぞれ npm run build してから実行する。
 //
 // このファイルは、Chromium を動かす手順（main）だけを持つ（#51）。読み込んだだけでは何も動かず、
@@ -63,10 +64,10 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>優先度スケジューリング</title></head><body><main>
 <h1>優先度スケジューリング</h1><p>${"優先度の高いプロセスから CPU を割り当てる方式の説明です。".repeat(20)}</p></main></body></html>`;
 
-/** エラーを表示して、終了する（使い方の誤り・前提の不足）。 */
+/** エラーを表示して、終了する（使い方の誤り・前提の不足）。--check の不合格（1）と区別できるよう、終了コードは 2。 */
 function exitWith(message) {
   console.error(message);
-  process.exit(1);
+  process.exit(2);
 }
 
 /**
