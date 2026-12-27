@@ -131,6 +131,7 @@ for (const scheme of ["light", "dark"]) {
     // 送信専用の拡張機能ページから START を送る（画面の検査に使ったページとは分ける）
     const sender = await context.newPage();
     await sender.goto(`chrome-extension://${id}/options.html`);
+    await article.bringToFront();
     const started = await sendMessage(sender, { type: "START", tabId: articleTab });
     check(`[${scheme}] 図解: START が done を返す`, started.status === "done", JSON.stringify(started));
     // 塗り替え（1.4 秒）と、その後の図表の描画の完了を待つ。描画中は、図表が描画前の状態（隠れた状態）に

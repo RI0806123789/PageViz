@@ -76,7 +76,7 @@ function runOnce(name) {
       if (error) console.error(`${name} の起動に失敗しました`, error.message);
       clearTimeout(timer);
       const summary = parseSummary(output);
-      const ok = code === 0 && summary !== null && summary.failed === 0;
+      const ok = !timedOut && code === 0 && summary !== null && summary.total > 0 && summary.failed === 0;
       const status = ok ? "成功" : timedOut ? "タイムアウト" : summary === null ? "異常終了" : "失敗";
       resolve({ status, total: summary?.total ?? null, failed: summary?.failed ?? null, ms: Date.now() - started });
     };

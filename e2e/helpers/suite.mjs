@@ -123,7 +123,7 @@ export function createReporter() {
     /** 要約を表示し、失敗があれば終了コードを 1 にする。失敗の件数を返す。 */
     finish: () => {
       console.log(`\n${formatSummary(total, failed)}`);
-      process.exitCode = failed ? 1 : 0;
+      process.exitCode = total === 0 || failed > 0 ? 1 : 0;
       return failed;
     },
   };
