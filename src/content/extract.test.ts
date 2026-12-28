@@ -40,6 +40,13 @@ describe("extractPage", () => {
     expect(analyzeStructure(text).headings).toEqual([{ level: 3, text: "見出し" }]);
   });
 
+  it("リスト内の # で始まるコマンド例を見出しに数えない", () => {
+    const { text } = extractPage(parse("<ul><li><code># echo hello</code></li><li><h2>手順</h2><p># echo world</p></li></ul>"));
+    expect(text).toContain("# echo hello");
+    expect(text).toContain("# echo world");
+    expect(analyzeStructure(text).headings).toEqual([{ level: 2, text: "手順" }]);
+  });
+
   it("XML の table は子要素の本文を抽出する（#246）", () => {
     const doc = new DOMParser().parseFromString("<root><table><p>本文</p></table><p>続き</p></root>", "application/xml");
     expect(extractPage(doc).text).toBe("本文\n\n続き");

@@ -55,7 +55,8 @@ function walkChildren(parent: Element, out: string[], depth: number): void {
   let buffer = "";
   const flush = (): void => {
     const text = normalize(buffer);
-    if (text) out.push(text);
+    // リスト内のコマンド例など、本文の先頭の # を見出し記号と区別する。
+    if (text) out.push(depth > 0 && /^#{1,6} /.test(text) ? "\\" + text : text);
     buffer = "";
   };
 
