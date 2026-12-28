@@ -136,6 +136,39 @@ describe("connectViewer", () => {
     expect(openLink).toHaveBeenCalledWith("https://example.com/x");
   });
 
+  it.each(["事前中断", "中断", "タイムアウト"])("load 前の%sで未転送のポートを閉じる", async (cause) => {
+    vi.useFakeTimers();
+    const channel = new MessageChannel();
+    const close = vi.spyOn(channel.port2, "close");
+    vi.stubGlobal("MessageChannel", class {
+      port1 = channel.port1;
+      port2 = channel.port2;
+    });
+    try {
+      if (cause === "事前中断") controller.abort();
+      const { ready, port } = connect();
+      if (cause === "中断") controller.abort();
+      await vi.advanceTimersByTimeAsync(VIEWER_READY_TIMEOUT_MS);
+      await expect(ready).rejects.toThrow(/中断|タイムアウト/);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(port.onmessage).toBeNull();
+      frame.dispatchEvent(new Event("load"));
+      expect(postMessage).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("転送後に中断しても相手に渡したポートは閉じない", async () => {
+    const { ready, port } = connect();
+    frame.dispatchEvent(new Event("load"));
+    const close = vi.spyOn(receivedPort(), "close");
+    controller.abort();
+    await expect(ready).rejects.toThrow(/中断/);
+    expect(close).not.toHaveBeenCalled();
+    expect(port.onmessage).toBeNull();
+  });
+
   it("上限の時間（5 秒）までに準備完了が返らなければ、タイムアウトで拒否する", async () => {
     vi.useFakeTimers();
     const { ready } = connect();

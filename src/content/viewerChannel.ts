@@ -49,13 +49,13 @@ export function connectViewer(
   const port = channel.port1;
 
   const ready = new Promise<void>((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new Error("表示用ページの読み込みが中断されました。"));
-      return;
-    }
+    let transferred = false;
     const cleanup = (): void => {
       window.clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
+      frame.removeEventListener("load", onLoad);
+      port.onmessage = null;
+      if (!transferred) channel.port2.close();
     };
     const timer = window.setTimeout(() => {
       cleanup();
@@ -65,7 +65,25 @@ export function connectViewer(
       cleanup();
       reject(new Error("表示用ページの読み込みが中断されました。"));
     }
+    function onLoad(): void {
+      const target = frame.contentWindow;
+      if (!target) return;
+      // サンドボックスの origin は不透明なので "*" を使い、viewer 側でトークンを確かめる。
+      const init: ViewerInitMessage = { type: VIEWER_INIT, token };
+      try {
+        target.postMessage(init, "*", [channel.port2]);
+        transferred = true;
+      } catch (error) {
+        cleanup();
+        reject(error);
+      }
+    }
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
     signal.addEventListener("abort", onAbort, { once: true });
+    frame.addEventListener("load", onLoad, { once: true });
 
     // 準備完了の返事は、ポートの上だけで受ける。その後は、リンクの通知だけを受ける。
     port.onmessage = (event: MessageEvent) => {
@@ -78,17 +96,6 @@ export function connectViewer(
       resolve();
     };
   });
-
-  // サンドボックスページの origin は不透明なため、targetOrigin は "*" になる。トークンを知らない者の送った合図は、viewer が無視する。
-  frame.addEventListener(
-    "load",
-    () => {
-      if (signal.aborted) return;
-      const init: ViewerInitMessage = { type: VIEWER_INIT, token };
-      frame.contentWindow?.postMessage(init, "*", [channel.port2]);
-    },
-    { once: true, signal },
-  );
 
   return { port, ready };
 }
