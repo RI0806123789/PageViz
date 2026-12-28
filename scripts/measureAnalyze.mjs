@@ -62,7 +62,9 @@ export function parseResponse(raw, contentType, flushSseEvents) {
  * @param {{ roles: string[], paletteValues: Set<string> }} palette 色の役割の名前と、パレットの色の値（小文字）
  */
 export function colorUsage(html, { roles, paletteValues }) {
-  const vars = Object.fromEntries(roles.map((role) => [role, (html.match(new RegExp(`var\\(--${role}\\)`, "g")) ?? []).length]));
+  const vars = Object.fromEntries(
+    roles.map((role) => [role, (html.match(new RegExp(`var\\(\\s*--${role}\\s*[,)]`, "g")) ?? []).length]),
+  );
   const toneClasses = Object.fromEntries(roles.map((role) => [role, (html.match(new RegExp(`\\bviz-${role}\\b`, "g")) ?? []).length]));
 
   const styleSnippets = [];
@@ -77,7 +79,7 @@ export function colorUsage(html, { roles, paletteValues }) {
     .replace(/\/\*[\s\S]*?\*\//g, " ")
     .replace(/url\([^)]*\)/gi, " ");
   const literals = new Set();
-  for (const m of cleaned.matchAll(/#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|(?:rgba?|hsla?|oklch|lab|lch|color-mix)\([^)]*\)/gi)) {
+  for (const m of cleaned.matchAll(/#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|(?:rgba?|hsla?|oklch|lab|lch|color-mix)\((?:[^()]|\([^()]*\))*\)/gi)) {
     const value = m[0].toLowerCase();
     if (!paletteValues.has(value)) literals.add(value);
   }
@@ -87,6 +89,13 @@ export function colorUsage(html, { roles, paletteValues }) {
 /** 生成物の <style> の文字数（部品集で、モデルが書く CSS が短くなったかを見る。#16 段階 2）。 */
 export const styleChars = (html) =>
   [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].reduce((sum, m) => sum + m[1].length, 0);
+
+export function formatAverage(values, unit) {
+  const valid = values.filter(Number.isFinite);
+  if (valid.length === 0) return "-";
+  const sum = valid.reduce((total, value) => total + value, 0);
+  return `${Math.round(sum / valid.length)} ${unit}`;
+}
 
 export const median = (values) => {
   if (values.length === 0) return null;
@@ -112,7 +121,10 @@ export function summarizeTextPx(px) {
 export function summarizeLog(log, sendHooked) {
   const at = (ev) => log.find((entry) => entry.ev === ev)?.t;
   const t0 = at("start");
-  const since = (ev) => (at(ev) == null ? null : Math.round(at(ev) - t0));
+  const since = (ev) => {
+    const time = at(ev);
+    return t0 == null || time == null ? null : Math.round(time - t0);
+  };
   const rendered = log.filter((entry) => entry.ev.startsWith("RENDER")).map((entry) => entry.ev);
   const mode = rendered.includes("RENDER_START") ? "逐次" : rendered.includes("RENDER") ? "一括" : "表示なし";
   return {

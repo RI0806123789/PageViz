@@ -58,7 +58,7 @@ function checkAbnormalFinishReason(finishReason: string | undefined): void {
 // 入力がブロックされていたら投げる（一括・逐次の応答で共通）。
 function throwIfBlocked(body: GeminiResponseBody): void {
   const blockReason = body.promptFeedback?.blockReason;
-  if (blockReason) {
+  if (typeof blockReason === "string" && blockReason !== "" && blockReason !== "BLOCK_REASON_UNSPECIFIED") {
     throw new GeminiError("API_ERROR", `Gemini が入力を処理できませんでした（${blockReason}）。`);
   }
 }
@@ -139,7 +139,8 @@ export interface ChunkContent {
 export function readChunk(chunk: GeminiResponseBody, secrets: string[]): ChunkContent {
   // 応答の途中で返されるエラー（HTTP ステータスは 200 のまま）
   if (chunk.error) {
-    const status = typeof chunk.error.code === "number" ? chunk.error.code : 500;
+    const { code } = chunk.error;
+    const status = typeof code === "number" && Number.isInteger(code) && code >= 100 && code <= 599 ? code : 500;
     throw new GeminiError("API_ERROR", describeApiError(parseApiError(status, chunk), secrets));
   }
   throwIfBlocked(chunk);

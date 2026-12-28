@@ -10,7 +10,7 @@ import {
   API_TOTAL_TIMEOUT_MS,
   GEMINI_ENDPOINT,
 } from "../shared/constants";
-import { INVALID_API_KEY_FORMAT_MESSAGE, isValidApiKeyFormat } from "../shared/apiKey";
+import { INVALID_API_KEY_FORMAT_MESSAGE, normalizeApiKey } from "../shared/apiKey";
 import { createFetchGuard } from "../shared/fetchGuard";
 import { GEMINI_NETWORK_ERROR_MESSAGE, describeHttpError, readTextUpTo } from "../shared/geminiError";
 import { assertNever } from "../shared/guards";
@@ -177,7 +177,7 @@ async function readSseResponse(
 }
 
 export async function generateArtifact(options: GenerateOptions): Promise<ArtifactResult> {
-  const { apiKey, model, page, signal, onUnit } = options;
+  const { model, page, signal, onUnit } = options;
   const limits: GenerateTimeouts = {
     firstResponseMs: API_FIRST_RESPONSE_TIMEOUT_MS,
     idleMs: API_IDLE_TIMEOUT_MS,
@@ -192,7 +192,9 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
   if (signal?.aborted) throw new JobCancelledError();
   // 全角文字や途中の空白があるキーは、ヘッダーにできず、fetch が通信する前に TypeError を投げる。
   // それを、下の catch が「ネットワークに接続できない」と取り違えないよう、送る前に確かめる（src/shared/apiKey.ts）。
-  if (!isValidApiKeyFormat(apiKey)) throw new GeminiError("API_ERROR", INVALID_API_KEY_FORMAT_MESSAGE);
+  const apiKey = normalizeApiKey(options.apiKey);
+  if (apiKey === null) throw new GeminiError("API_ERROR", INVALID_API_KEY_FORMAT_MESSAGE);
+  const secrets = [options.apiKey, apiKey];
 
   // 待ち時間は 3 つ。全体の上限と、「最初の応答まで」→（データが届くたびに）「次のデータまで」に張り替える待ち。
   // 届き続けている間は、全体の上限まで打ち切らない。外からの中止の信号も、この通信の打ち切りにつながる。
@@ -240,7 +242,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     if (!response.ok) {
       // 本体を読む途中の時間切れは、下の catch で TIMEOUT に分ける（describeHttpError は、打ち切りを握りつぶさない）
       const message = await describeHttpError(response, {
-        secrets: [apiKey],
+        secrets,
         maxChars: sizeLimits.responseChars,
         signal: guard.signal,
       });
@@ -248,7 +250,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     }
 
     await forEachChunk(response, async (chunk) => {
-      const content = readChunk(chunk, [apiKey]);
+      const content = readChunk(chunk, secrets);
       if (content.finishReason) finishReason = content.finishReason;
       const { delta } = content;
       if (!delta) return;
@@ -258,10 +260,14 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
       }
       received += delta.length;
       if (received > sizeLimits.responseChars) throw new ResponseTooLargeError();
-      if (!splitter || splitter.emitted === 0) text += delta;
-
-      if (!splitter || !onUnit) return;
-      for (const unit of splitter.push(delta)) {
+      const units = splitter?.push(delta);
+      if (!splitter || splitter.emitted === 0) {
+        text += delta;
+        return;
+      }
+      text = "";
+      if (!units || !onUnit) return;
+      for (const unit of units) {
         try {
           await onUnit(unit, unitCount++);
         } catch (error) {

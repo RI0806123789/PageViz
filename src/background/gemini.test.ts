@@ -76,11 +76,11 @@ describe("parseGeminiResponse", () => {
 describe("generateArtifact", () => {
   const options = { apiKey: "test-key", model: "m", page };
 
-  it("API キーは URL ではなくヘッダーで送る", async () => {
+  it("API キーの前後の空白を除き、URL ではなくヘッダーで送る", async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(candidate("<p>ok</p>")));
     vi.stubGlobal("fetch", fetchMock);
 
-    const result = await generateArtifact(options);
+    const result = await generateArtifact({ ...options, apiKey: " \ttest-key\n" });
 
     expect(result).toMatchObject({ streamed: false, html: "<p>ok</p>" });
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];

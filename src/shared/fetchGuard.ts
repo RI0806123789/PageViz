@@ -26,11 +26,16 @@ export function createFetchGuard<K extends string>(external?: AbortSignal): Fetc
   const timers = new Map<K, ReturnType<typeof setTimeout>>();
   let timedOut: K | null = null;
 
-  const onExternalAbort = (): void => controller.abort();
+  const abort = (): void => {
+    for (const timer of timers.values()) clearTimeout(timer);
+    timers.clear();
+    external?.removeEventListener("abort", abort);
+    controller.abort();
+  };
   if (external?.aborted) {
     controller.abort();
   } else {
-    external?.addEventListener("abort", onExternalAbort, { once: true });
+    external?.addEventListener("abort", abort, { once: true });
   }
 
   const clearTimer = (kind: K): void => {
@@ -46,23 +51,17 @@ export function createFetchGuard<K extends string>(external?: AbortSignal): Fetc
       return timedOut;
     },
     setTimer(kind, ms) {
+      if (controller.signal.aborted) return;
       clearTimer(kind);
       timers.set(
         kind,
         setTimeout(() => {
-          timers.delete(kind);
-          // 最初に効いた時間切れを残す（打ち切りの後に、別のタイマーが続けて切れても、原因を取り違えない）。
-          timedOut ??= kind;
-          controller.abort();
+          timedOut = kind;
+          abort();
         }, ms),
       );
     },
     clearTimer,
-    dispose() {
-      for (const timer of timers.values()) clearTimeout(timer);
-      timers.clear();
-      external?.removeEventListener("abort", onExternalAbort);
-      controller.abort();
-    },
+    dispose: abort,
   };
 }

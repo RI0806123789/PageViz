@@ -67,7 +67,7 @@ describe("env.mjs", () => {
 
   it("UTF-8 の BOM つき（メモ帳などが付ける）でも、最初のキーを読める（BOM を残すと、キーの名前が崩れて、キーなしになる）", () => {
     const file = path.join(dir, ".env");
-    fs.writeFileSync(file, "﻿GEMINI_API_KEY=bom-test-value\r\nOTHER=1\r\n");
+    fs.writeFileSync(file, "\uFEFFGEMINI_API_KEY=bom-test-value\r\nOTHER=1\r\n");
     expect(readGeminiKey(file)).toBe("bom-test-value");
     expect(readEnvFile(file)).toMatchObject({ OTHER: "1" });
   });

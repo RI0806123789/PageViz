@@ -2,6 +2,18 @@ import { describe, expect, it } from "vitest";
 import { formatSeconds, formatSummary, parseSummary, renderTable } from "./report.mjs";
 
 describe("要約の書式と読み取り", () => {
+  it("要約のようなログを無視し、最後の要約行を読む", () => {
+    const log = "1 件失敗（2 件中）\r\nすべて成功（10 件）\r\nINFO 1 件失敗（2 件中）";
+    expect(parseSummary(log)).toEqual({ total: 10, failed: 0 });
+    expect(parseSummary("PASS  すべて成功（10 件）")).toBeNull();
+  });
+
+  it("検査なしを成功と表示しない", () => {
+    const summary = formatSummary(0, 0);
+    expect(summary).not.toContain("成功");
+    expect(parseSummary(summary)).toEqual({ total: 0, failed: 0 });
+  });
+
   it("すべて成功した要約を、書いたとおりに読み取れる", () => {
     expect(parseSummary(`PASS  a\n\n${formatSummary(35, 0)}\n`)).toEqual({ total: 35, failed: 0 });
   });

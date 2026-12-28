@@ -37,6 +37,10 @@ describe("parseEventChunk（SSE のイベント）", () => {
 });
 
 describe("readChunk", () => {
+  it.each([NaN, Infinity, -1, 99, 400.5, 600])("不正なエラーコード %s は HTTP 500 として扱う", (code) => {
+    expect(() => readChunk({ error: { code } }, [])).toThrow(/HTTP 500/);
+  });
+
   it("思考パートを除いた本文の差分と、finishReason を返す", () => {
     const parts = [{ text: "考え中", thought: true }, { text: "<p>" }, { text: "本文" }];
     expect(readChunk({ candidates: [{ content: { parts }, finishReason: "STOP" }] }, [])).toEqual({

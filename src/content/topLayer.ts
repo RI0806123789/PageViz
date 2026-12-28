@@ -81,6 +81,8 @@ export interface TopLayerHandle {
 /** ページが、Top Layer の要素を足したら、載せ直す（hide → show で、いちばん上に戻る）。 */
 export function keepOnTopLayer(options: TopLayerOptions): TopLayerHandle {
   const { layer, sentinel, signal } = options;
+  if (signal.aborted) return { promoteNow: () => undefined };
+
   // Top Layer に載せ直した時刻（直近の窓の中だけ。ページとの、載せ合いの頻度の上限に使う）
   const promotionTimes: number[] = [];
   let promoteTimer: number | null = null;

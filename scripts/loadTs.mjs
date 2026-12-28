@@ -40,7 +40,9 @@ export async function loadTsModules(relativePaths) {
       const loaded = built.then((modules) => modules[index]);
       cache.set(key, loaded);
       // 失敗したものは覚えない（次に呼んだとき、やり直す）
-      loaded.catch(() => cache.delete(key));
+      loaded.catch(() => {
+        if (cache.get(key) === loaded) cache.delete(key);
+      });
     });
   }
   return Promise.all(keys.map((key) => cache.get(key)));

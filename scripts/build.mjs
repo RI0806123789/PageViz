@@ -40,72 +40,76 @@ const keysToKeepOut = [devApiKey, (process.env.GEMINI_API_KEY ?? "").trim()].fil
 // --watch（npm run dev）中に UI ファイルだけを編集したときも background.js 等が消えないようにする。
 rmSync(join(root, "dist"), { recursive: true, force: true });
 
-// 1. UI ページ（public/ の manifest.json・viewer.html・shell.html もここでコピーされる）
-await build({
-  root,
-  configFile: false,
-  envPrefix,
-  base: "./",
-  plugins: [react()],
-  build: {
-    outDir: "dist",
-    emptyOutDir: false,
-    watch: watchOption,
-    rolldownOptions: {
-      input: {
-        popup: fileURLToPath(new URL("../popup.html", import.meta.url)),
-        options: fileURLToPath(new URL("../options.html", import.meta.url)),
-      },
-    },
-  },
-});
-
-// 2. スクリプト類（それぞれ独立した IIFE）
-for (const name of ["background", "content", "viewer", "shell"]) {
+try {
+  // 1. UI ページ（public/ の manifest.json・viewer.html・shell.html もここでコピーされる）
   await build({
     root,
     configFile: false,
     envPrefix,
-    publicDir: false,
-    // 開発ビルドのときだけ、キーを埋め込む（配布用は空文字）。渡すのは background だけ（#23）。
-    // content.js は一般のページに注入され、viewer.js・shell.js は web_accessible_resources で公開される。
-    // 共有のモジュールの import の形が変わっても、開発者のキーが、これらに混ざらないようにする。
-    define: { __DEV_API_KEY__: JSON.stringify(dev && name === "background" ? devApiKey : "") },
+    base: "./",
+    plugins: [react()],
     build: {
       outDir: "dist",
       emptyOutDir: false,
       watch: watchOption,
-      // "use strict" を出力の先頭に付ける。ソースは ES モジュール（strict）として書いているが、IIFE にまとめると、
-      // 既定（'auto'）では付かず、非 strict で動いていた。viewer では、生成物のスクリプトが、非 strict の関数の
-      // caller・arguments や、Error.prepareStackTrace の getThis() から、呼び出し中の引数（ポートのイベントなど）を
-      // 辿れた（#37）。strict の関数は、これらを見せない。
-      rolldownOptions: { output: { strict: true } },
-      lib: {
-        entry: fileURLToPath(new URL(`../src/${name}/index.ts`, import.meta.url)),
-        name: `PageViz_${name}`,
-        formats: ["iife"],
-        fileName: () => `${name}.js`,
+      rolldownOptions: {
+        input: {
+          popup: fileURLToPath(new URL("../popup.html", import.meta.url)),
+          options: fileURLToPath(new URL("../options.html", import.meta.url)),
+        },
       },
     },
   });
-}
 
-if (dev) {
-  if (devApiKey) {
-    console.warn("\n[開発ビルド] .env の API キーを dist/background.js に埋め込みました。dist/ は配布しないでください。");
+  // 2. スクリプト類（それぞれ独立した IIFE）
+  for (const name of ["background", "content", "viewer", "shell"]) {
+    await build({
+      root,
+      configFile: false,
+      envPrefix,
+      publicDir: false,
+      // 開発ビルドのときだけ、キーを埋め込む（配布用は空文字）。渡すのは background だけ（#23）。
+      // content.js は一般のページに注入され、viewer.js・shell.js は web_accessible_resources で公開される。
+      // 共有のモジュールの import の形が変わっても、開発者のキーが、これらに混ざらないようにする。
+      define: { __DEV_API_KEY__: JSON.stringify(dev && name === "background" ? devApiKey : "") },
+      build: {
+        outDir: "dist",
+        emptyOutDir: false,
+        watch: watchOption,
+        // "use strict" を出力の先頭に付ける。ソースは ES モジュール（strict）として書いているが、IIFE にまとめると、
+        // 既定（'auto'）では付かず、非 strict で動いていた。viewer では、生成物のスクリプトが、非 strict の関数の
+        // caller・arguments や、Error.prepareStackTrace の getThis() から、呼び出し中の引数（ポートのイベントなど）を
+        // 辿れた（#37）。strict の関数は、これらを見せない。
+        rolldownOptions: { output: { strict: true } },
+        lib: {
+          entry: fileURLToPath(new URL(`../src/${name}/index.ts`, import.meta.url)),
+          name: `PageViz_${name}`,
+          formats: ["iife"],
+          fileName: () => `${name}.js`,
+        },
+      },
+    });
+  }
+
+  if (dev) {
+    if (devApiKey) {
+      console.warn("\n[開発ビルド] .env の API キーを dist/background.js に埋め込みました。dist/ は配布しないでください。");
+    } else {
+      console.warn("\n[開発ビルド] .env の GEMINI_API_KEY が空です。設定画面から API キーを入力してください。");
+    }
   } else {
-    console.warn("\n[開発ビルド] .env の GEMINI_API_KEY が空です。設定画面から API キーを入力してください。");
+    // 配布用ビルドに、秘密情報が混入していないことを確かめる（値は出力しない。ファイルと種類だけ）。
+    //  - .env・環境変数のキーの値そのもの（8 文字以上。短いダミーは、識別子などに偶然一致するので、使わない）
+    //  - 値が分からなくても、秘密情報の形（Google API キー・各種トークン・秘密鍵）
+    //  - 秘密情報を置くファイルの名前（.env・.pem・.key・id_rsa など）
+    // 画像・フォントなどのバイナリ以外は、拡張子によらず読む（scripts/leakCheck.mjs）。
+    const leaks = scanBuildOutput(join(root, "dist"), keysToKeepOut);
+    if (leaks.length > 0) {
+      const list = leaks.map((leak) => `${leak.file}（${leak.kinds.join("・")}）`).join(", ");
+      throw new Error(`配布用ビルドに、秘密情報が含まれています: ${list}`);
+    }
   }
-} else {
-  // 配布用ビルドに、秘密情報が混入していないことを確かめる（値は出力しない。ファイルと種類だけ）。
-  //  - .env・環境変数のキーの値そのもの（8 文字以上。短いダミーは、識別子などに偶然一致するので、使わない）
-  //  - 値が分からなくても、秘密情報の形（Google API キー・各種トークン・秘密鍵）
-  //  - 秘密情報を置くファイルの名前（.env・.pem・.key・id_rsa など）
-  // 画像・フォントなどのバイナリ以外は、拡張子によらず読む（scripts/leakCheck.mjs）。
-  const leaks = scanBuildOutput(join(root, "dist"), keysToKeepOut);
-  if (leaks.length > 0) {
-    rmSync(join(root, "dist"), { recursive: true, force: true });
-    const list = leaks.map((leak) => `${leak.file}（${leak.kinds.join("・")}）`).join(", ");
-    throw new Error(`配布用ビルドに、秘密情報が含まれています: ${list}`);
-  }
+} catch (error) {
+  if (!watch) rmSync(join(root, "dist"), { recursive: true, force: true });
+  throw error;
 }

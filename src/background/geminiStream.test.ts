@@ -60,6 +60,16 @@ afterEach(() => {
 });
 
 describe("generateArtifact（逐次）", () => {
+  it.each(["BLOCK_REASON_UNSPECIFIED", "", {}])("ブロック理由が %j なら生成を続ける", async (blockReason) => {
+    const events = [{ promptFeedback: { blockReason } }, event(FIRST, "STOP")];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse(events)));
+    const { units, onUnit } = collect();
+
+    await generateArtifact({ ...options, onUnit });
+
+    expect(units).toEqual([FIRST]);
+  });
+
   it("届いた HTML を、完結した <section> の単位で順に渡す（最初の単位は、先頭から）", async () => {
     const events = [event(DOC.slice(0, 60)), event(DOC.slice(60, 140)), event(DOC.slice(140), "STOP")];
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse(events)));
@@ -450,12 +460,21 @@ describe("generateArtifact（逐次）の受信の上限", () => {
     expect(result.truncated).toBe(false);
   });
 
-  it("単位を切り出した後は、全文をためない（一括の表示に戻す必要がないため）。ためるのは、切り出せていない間だけ", async () => {
-    // 単位が 1 つもないまま終わる応答は、一括の表示のために、全文を返す（従来どおり）
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event(DOC, "STOP")])));
-    const noUnit = await generateArtifact({ ...options });
-    expect(noUnit).toMatchObject({ streamed: false });
-    expect((noUnit as { html: string }).html).toContain("二つ目");
+  it("最初の節が閉じるまでは全文を返せるようにし、閉じたら残りだけを返す", async () => {
+    const start = "<head></head><section>";
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sseResponse([event(start), event("本文", "STOP")]))
+      .mockResolvedValueOnce(sseResponse([event(start), event("本文</section>"), event(TAIL, "STOP")]));
+    vi.stubGlobal("fetch", fetchMock);
+    const { units, onUnit } = collect();
+
+    const fallback = await generateArtifact({ ...options, onUnit });
+    expect(units).toEqual([]);
+    expect(fallback).toEqual({ streamed: false, html: start + "本文" });
+
+    const streamed = await generateArtifact({ ...options, onUnit });
+    expect(units).toEqual([start + "本文</section>"]);
+    expect(streamed).toEqual({ streamed: true, tail: TAIL, truncated: false });
   });
 });
 

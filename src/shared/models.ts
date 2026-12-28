@@ -2,7 +2,7 @@
 // API キーを認証した結果として一覧を取得し、設定画面のプルダウンに出す。
 // モデル名の打ち間違い（例: 「gemini-」の付け忘れ）を防ぎ、保存済みのモデルが
 // このキーで使えるかも確認できる。
-import { INVALID_API_KEY_FORMAT_MESSAGE, isValidApiKeyFormat } from "./apiKey";
+import { INVALID_API_KEY_FORMAT_MESSAGE, normalizeApiKey } from "./apiKey";
 import { API_MAX_RESPONSE_CHARS, GEMINI_ENDPOINT } from "./constants";
 import { createFetchGuard } from "./fetchGuard";
 import { isRecord } from "./guards";
@@ -103,9 +103,9 @@ export interface ListModelsOptions {
 
 /** 認証（API キーの確認）を兼ねて、使えるモデルの一覧を取得する。 */
 export async function listModels(apiKey: string, options?: ListModelsOptions): Promise<ModelInfo[]> {
-  const key = typeof apiKey === "string" ? apiKey.trim() : "";
+  const key = normalizeApiKey(apiKey);
   // 全角文字や途中の空白があると、fetch が通信する前に TypeError を投げるため、事前に弾く（src/shared/apiKey.ts）。
-  if (!isValidApiKeyFormat(key)) {
+  if (key === null) {
     throw new ModelListError(INVALID_API_KEY_FORMAT_MESSAGE);
   }
   if (options?.signal?.aborted) {

@@ -82,6 +82,10 @@ export async function verifyKitReadability({ context, sw, article, sender, tabId
     }
     check(`[${scheme}] 網点: いちばん濃い段は、ほぼ塗りつぶしになる`, coverage["bar-dense"] > 0.75, coverage["bar-dense"].toFixed(2));
   } finally {
-    await cdp.detach();
+    try {
+      await cdp.send("Page.setFontSizes", { fontSizes: { standard: 16 } });
+    } finally {
+      await cdp.detach();
+    }
   }
 }

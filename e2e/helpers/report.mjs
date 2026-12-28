@@ -3,18 +3,24 @@
 // 同じ場所で定義して、食い違わないようにする（report.test.mjs が、書式と読み取りの対応を確かめる）。
 
 /** スイートの最後の要約の 1 行。 */
-export const formatSummary = (total, failed) =>
-  failed > 0 ? `${failed} 件失敗（${total} 件中）` : `すべて成功（${total} 件）`;
+const EMPTY_SUMMARY = "検査なし（0 件）";
+export function formatSummary(total, failed) {
+  if (total === 0) return EMPTY_SUMMARY;
+  return failed > 0 ? `${failed} 件失敗（${total} 件中）` : `すべて成功（${total} 件）`;
+}
 
 /**
  * スイートの出力から、要約を読み取る。見つからなければ null（途中で落ちた・タイムアウトしたなど）。
  * @returns {{ total: number, failed: number } | null}
  */
 export function parseSummary(text) {
-  const failedMatch = /(\d+) 件失敗（(\d+) 件中）/.exec(text);
-  if (failedMatch) return { total: Number(failedMatch[2]), failed: Number(failedMatch[1]) };
-  const okMatch = /すべて成功（(\d+) 件）/.exec(text);
-  if (okMatch) return { total: Number(okMatch[1]), failed: 0 };
+  for (const line of text.split(/\r?\n/).reverse()) {
+    if (line === EMPTY_SUMMARY) return { total: 0, failed: 0 };
+    const failedMatch = /^(\d+) 件失敗（(\d+) 件中）$/.exec(line);
+    if (failedMatch) return { total: Number(failedMatch[2]), failed: Number(failedMatch[1]) };
+    const okMatch = /^すべて成功（(\d+) 件）$/.exec(line);
+    if (okMatch) return { total: Number(okMatch[1]), failed: 0 };
+  }
   return null;
 }
 

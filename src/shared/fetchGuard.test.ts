@@ -65,6 +65,9 @@ describe("createFetchGuard", () => {
     guard.setTimer("total", 1000);
     external.abort();
 
+    guard.setTimer("idle", 100);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(1000);
     expect(guard.signal.aborted).toBe(true);
     expect(guard.timedOut).toBeNull();
     guard.dispose();
@@ -86,6 +89,8 @@ describe("createFetchGuard", () => {
 
     guard.dispose();
     guard.dispose();
+    guard.setTimer("idle", 100);
+    expect(vi.getTimerCount()).toBe(0);
     expect(guard.signal.aborted).toBe(true);
     expect(removeSpy).toHaveBeenCalledWith("abort", expect.any(Function));
 
