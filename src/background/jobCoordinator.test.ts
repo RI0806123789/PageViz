@@ -371,6 +371,17 @@ describe("失敗（元のページを壊さない）", () => {
     expect(h.types()).not.toContain("RESTORE");
   });
 
+  it("生成時に文字列化できない値が投げられても、loading をエラー状態で上書きする", async () => {
+    const h = makeHarness({
+      generateArtifact: async () => {
+        throw Object.create(null);
+      },
+    });
+    const state = await h.coordinator.startJob(TAB);
+    expect(state).toMatchObject({ status: "error", code: "UNKNOWN" });
+    expect(h.states.get(TAB)).toEqual(state);
+  });
+
   it("予期しない例外は、UNKNOWN にする", async () => {
     const h = makeHarness({
       generateArtifact: async () => {

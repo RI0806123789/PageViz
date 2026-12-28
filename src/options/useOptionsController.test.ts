@@ -131,6 +131,25 @@ describe("useOptionsController", () => {
     },
   );
 
+  it("同じキーの再認証で保存だけ失敗したら、保存エラーを通知して元の一覧を保つ", async () => {
+    const { deps } = makeDeps({ apiKey: KEY });
+    const hook = render(deps);
+    await flush();
+    hook.current().setKeyInput(KEY);
+    await flush();
+    vi.mocked(deps.listModels).mockResolvedValueOnce([]);
+    vi.mocked(deps.setApiKey).mockRejectedValueOnce(new Error("書き込みエラー"));
+
+    expect(await hook.current().authenticate()).toBeNull();
+    await flush();
+    expect(deps.setApiKey).toHaveBeenCalledWith(KEY);
+    expect(hook.current()).toMatchObject({
+      busy: false,
+      models: MODELS,
+      notice: { kind: "error", text: expect.stringContaining("API キーの保存に失敗しました") },
+    });
+  });
+
   it("保存時に新しいキーの認証に失敗したら書き込まず、再試行では取得したモデルを保存する", async () => {
     const { deps, store } = makeDeps();
     const hook = render(deps);

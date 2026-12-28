@@ -3,6 +3,7 @@
 import { redactSecrets } from "../shared/geminiError";
 import { DEFAULT_MODEL } from "../shared/constants";
 import { type ModelInfo, pickDefaultModel } from "../shared/models";
+import { safeString } from "../shared/text";
 
 /** 画面に出す通知。kind は、色ではなく、見出しの記号などで区別する（デザインの方針）。 */
 export interface Notice {
@@ -24,7 +25,7 @@ export interface ModelOption {
 
 /** 処理の失敗を、利用者に見せる通知にする（例外のメッセージを添える）。 */
 export function failureNotice(prefix: string, error: unknown, secrets: string[] = []): Notice {
-  const detail = redactSecrets(error instanceof Error ? error.message : String(error), secrets);
+  const detail = redactSecrets(safeString(error instanceof Error ? error.message : error), secrets);
   return { kind: "error", text: `${prefix}: ${detail}` };
 }
 

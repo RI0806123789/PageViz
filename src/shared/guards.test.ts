@@ -34,6 +34,12 @@ describe("assertNever", () => {
     expect(() => assertNever(undefined as never)).toThrow(/扱っていない値/);
   });
 
+  it("循環参照があり文字列化もできない値でも、文脈を残す", () => {
+    const loop: Record<string, unknown> = Object.create(null);
+    loop.self = loop;
+    expect(() => assertNever(loop as never, "テスト")).toThrow("テスト: 扱っていない値です（(表示できない値)）");
+  });
+
   it("長い値は切り詰めて、メッセージを肥大させない", () => {
     try {
       assertNever("x".repeat(10_000) as never);

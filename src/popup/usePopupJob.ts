@@ -58,15 +58,16 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
     [deps],
   );
 
-  // 処理状態を反映する。生成が始まったら前回の「API キー未設定」を消し、非 idle（loading / done / error）に
-  // 遷移したら、古い「生成を中止しました」が後の解除時に再出現しないようリセットする。
+  // 非 idle（loading / done / error）に遷移したら、前回の「API キー未設定」と「生成を中止しました」を消す。
   // 以前は、この 2 つのリセットを job.status を見る useEffect で行っていた。effect は描画の後に遅れて走るため、
   // loading の描画とその effect の間に START の応答（NO_API_KEY）が届くと、応答が立てた needsApiKey を
   // effect が消し、同意の直後に「API キーが未設定です」が出なかった（遅い環境で再現する。#34 の CI で見つかった）。
   // 状態を反映するその場で、同期して行う。
   const applyJob = useCallback((next: JobState) => {
-    if (next.status === "loading") setNeedsApiKey(false);
-    if (next.status !== "idle") setCancelled(false);
+    if (next.status !== "idle") {
+      setNeedsApiKey(false);
+      setCancelled(false);
+    }
     setJob(next);
   }, []);
 
