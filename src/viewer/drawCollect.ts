@@ -185,6 +185,7 @@ function hasBlockChild(el: Element, ctx: CollectContext): boolean {
     if (SKIP_TAGS.has(tag)) return false;
     const display = ctx.computed(child).display;
     if (display === "none") return false;
+    if (display === "contents") return hasBlockChild(child, ctx);
     return isAtomicTag(tag) || !display.startsWith("inline");
   });
 }
@@ -209,6 +210,8 @@ export function collect(el: Element, ctx: CollectContext): void {
   // 画面に入らず描画の完了も来ない（html.pv-armed が外れなくなる）ため、対象にしない（#50・#115）。
   const style = ctx.computed(el);
   if (style.display === "none") return;
+  // 自身に観測できるボックスがないため、子だけを対象にする（#231）。
+  if (style.display === "contents") return collectChildren(el, ctx);
 
   if (tag === "svg") {
     // 背景・枠線のある図は、未開始時に面が露出しないよう、図自身も先頭に入れる（表と同じ）。
