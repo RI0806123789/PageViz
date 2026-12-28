@@ -55,7 +55,8 @@ function walkChildren(parent: Element, out: string[], depth: number): void {
   let buffer = "";
   const flush = (): void => {
     const text = normalize(buffer);
-    if (text) out.push(text);
+    // リスト内のコマンド例など、本文の先頭の # を見出し記号と区別する。
+    if (text) out.push(depth > 0 && /^#{1,6} /.test(text) ? "\\" + text : text);
     buffer = "";
   };
 
@@ -199,7 +200,11 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
         const prefix = "  ".repeat(depth) + marker;
         if (first !== undefined) block.push(`${prefix} ${first}`);
         else if (rest[0] && !rest[0].startsWith("  ")) block.push(prefix);
-        block.push(...rest);
+        // 見出しと続きの段落は、同じ項目に属する行として字下げする。
+        for (const line of rest) {
+          const continuation = isPlainLine(line) || /^#{1,6} /.test(line);
+          block.push(continuation ? "  ".repeat(depth + 1) + line : line);
+        }
       }
       if (block.length > 0) out.push(block.join("\n"));
       return;
