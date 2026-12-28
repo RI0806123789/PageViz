@@ -3,6 +3,7 @@
 // 実時間に頼らず、ページ側は CDP の Animation ドメイン、viewer 側（別プロセスの iframe）は
 // Web Animations API（document.getAnimations()）で時刻を固定し、画面の画素の色を調べる。
 //   元のページ = 橙（#ffe4b5）、AI の結果の地 = 白、図表 = 濃い青（#0b3d91）
+import { holdWipe as watchWipe } from "./helpers/wipe.mjs";
 import path from "node:path";
 import { DESKTOP_LAUNCH, REVEAL_MS, VIEWER_PLAY_WAIT_MS as PLAY_WAIT_MS, mockGemini, openSender, overlayGone, seedStorage, serveHtml, openArticlePage, tallArticle, waitForViewerFrame } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
@@ -58,25 +59,7 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
   const holdWipe = async (page) => {
     const cdp = await context.newCDPSession(page);
     await cdp.send("Animation.enable");
-    const ids = [];
-    // 2 つ目が始まった時点で、すぐ止める（START の応答を待ってから止めると、負荷が高いとき、その間に塗り替えが進む。#50）。
-    cdp.on("Animation.animationStarted", (e) => {
-      if (ids.length >= 2) return;
-      ids.push(e.animation.id);
-      if (ids.length === 2) cdp.send("Animation.setPaused", { animations: ids, paused: true }).catch(() => {});
-    });
-    return {
-      ids,
-      pause: async () => {
-        for (let i = 0; i < 40 && ids.length < 2; i++) await page.waitForTimeout(50);
-        await cdp.send("Animation.setPaused", { animations: ids, paused: true });
-      },
-      seek: async (ms) => {
-        await cdp.send("Animation.seekAnimations", { animations: ids, currentTime: ms });
-        await page.waitForTimeout(150);
-      },
-      resume: () => cdp.send("Animation.setPaused", { animations: ids, paused: false }),
-    };
+    return { ...watchWipe(page, cdp), detach: () => cdp.detach() };
   };
 
   // ---------- A. 二段の流れ: 元のページ → 白いキャンバス → 描画の途中 → 完成形 ----------
@@ -181,6 +164,7 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     check("A: 例外が出ない", errors.length === 0, errors.join(" / "));
     await send({ type: "RESTORE", tabId });
     await overlayGone(page, 3000);
+    await wipe.detach();
     await page.close();
   }
 
@@ -199,6 +183,7 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     const done = [await pixel(page, 680, 50), await pixel(page, 150, 250), await pixel(page, 450, 250)];
     check("B: 合図が来なくても、完成形が見える（何も見えないまま残らない）", done.every((p) => near(p, BLUE)), JSON.stringify(done));
     await send({ type: "RESTORE", tabId });
+    await wipe.detach();
     await page.close();
   }
 
@@ -235,6 +220,7 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     check("D: 描画の途中で解除しても、元のページに戻る", near(await pixel(page, 640, 400), ORIGINAL));
     check("D: 描画の途中で解除しても、スクロール固定が解除される", (await page.evaluate(() => document.documentElement.style.overflow)) === "");
     check("D: 描画の途中で解除しても、例外が出ない", errors.length === 0, errors.join(" / "));
+    await wipe.detach();
     await page.close();
   }
 
@@ -279,6 +265,7 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     await waitDrawSettled(viewer, 3000).catch(() => {});
     check("E: すべて描き終えたら、隠れた状態が残らない", !(await isArmed(viewer)));
     await send({ type: "RESTORE", tabId });
+    await wipe.detach();
     await page.close();
   }
 

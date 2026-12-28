@@ -171,6 +171,7 @@ export async function runComponentsChecks({ context, check, send, setResult, pix
 
     await send({ type: "RESTORE", tabId });
     await overlayGone(page, 3000);
+    await wipe.detach();
     await page.close();
   }
 }

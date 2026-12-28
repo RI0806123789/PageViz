@@ -16,6 +16,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { formatSeconds, parseSummary, renderTable } from "./helpers/report.mjs";
 import { parseRunArgs } from "./helpers/runArgs.mjs";
+import { createWorkspace } from "./helpers/suite.mjs";
 
 // 実行の順。単体の確認が軽いものから、重いものへ。
 const SUITES = ["extension", "ui", "animation", "draw", "stream", "cancel", "security", "hints", "theme"];
@@ -40,7 +41,8 @@ function killTree(child) {
   if (child.pid === undefined) return;
   try {
     if (process.platform === "win32") {
-      spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+      const result = spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+      if (result.status !== 0) child.kill("SIGKILL");
     } else {
       process.kill(-child.pid, "SIGKILL"); // detached で起動したので、子が、プロセスグループの先頭
     }
@@ -53,7 +55,10 @@ function killTree(child) {
 function runOnce(name) {
   return new Promise((resolve) => {
     const started = Date.now();
+    // 中断でスイートの finally が走らなくても、親から一時ファイルを片付けられるようにする。
+    const workspace = createWorkspace("runner");
     const child = spawn(process.execPath, [fileURLToPath(new URL(`./${name}.mjs`, import.meta.url))], {
+      env: { ...process.env, TMPDIR: workspace.dir, TEMP: workspace.dir, TMP: workspace.dir },
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32", // 子孫ごと終わらせられるよう、別のプロセスグループにする
     });
@@ -65,16 +70,36 @@ function runOnce(name) {
     };
     child.stdout.setEncoding("utf8").on("data", onData);
     child.stderr.setEncoding("utf8").on("data", onData);
-    const timer = setTimeout(() => {
+    let timer = setTimeout(() => {
       timedOut = true;
       killTree(child);
     }, timeoutMs);
+    let interrupted = 0;
+    const interrupt = (signal) => {
+      if (interrupted) return;
+      interrupted = signal === "SIGINT" ? 130 : 143;
+      clearTimeout(timer);
+      if (process.platform === "win32") {
+        killTree(child);
+      } else {
+        // Chromium は別のプロセスグループにいるため、先に Playwright に閉じる機会を与える。
+        child.kill(signal);
+        timer = setTimeout(() => killTree(child), 2000);
+      }
+    };
+    process.on("SIGINT", interrupt);
+    process.on("SIGTERM", interrupt);
     let finished = false;
     const finish = (code, error) => {
       if (finished) return;
       finished = true;
       if (error) console.error(`${name} の起動に失敗しました`, error.message);
       clearTimeout(timer);
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", interrupt);
+      if (interrupted && process.platform !== "win32") killTree(child);
+      workspace.cleanup();
+      if (interrupted) process.exit(interrupted);
       const summary = parseSummary(output);
       const ok = !timedOut && code === 0 && summary !== null && summary.total > 0 && summary.failed === 0;
       const status = ok ? "成功" : timedOut ? "タイムアウト" : summary === null ? "異常終了" : "失敗";
