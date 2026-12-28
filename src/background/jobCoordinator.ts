@@ -95,11 +95,10 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
 
   /**
    * 止まった旧サービスワーカーが残した、書きかけの表示を取り除く（RESTORE の immediate）。
-   * revision を渡すと、その世代のまま（別の解除・新しい処理が起きていない）で、タブも閉じていないときだけ送る。
-   * cancelJob・getState・runJob の、孤立した表示の片付けを、ここにまとめた（#120）。
+   * cancelJob・getState では、同じタブのキュー内で待機状態を書く前に送る。
+   * 再実行が割り込んでも、runJob が待機状態を読む前に片付けが終わる（#228）。
    */
-  async function clearOrphanOverlay(tabId: number, revision?: { expected: number | undefined }): Promise<void> {
-    if (revision && !store.isUnchanged(tabId, revision.expected)) return;
+  async function clearOrphanOverlay(tabId: number): Promise<void> {
     await deps.sendToTab(tabId, { type: "RESTORE", immediate: true }).catch(() => undefined);
   }
 
@@ -208,7 +207,6 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
     // 逐次の表示の途中で止まっていると、書きかけの表示がページに残っているので、取り除く。
     const hadRunning = store.running(tabId) !== undefined;
     const rev = interruptJob(tabId);
-    let orphanOverlay = false;
     let result: JobState = idleState();
     await enqueue(tabId, async () => {
       if (store.isRemoved(tabId)) return;
@@ -227,11 +225,10 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
           result = stored;
           return;
         }
-        orphanOverlay = mayHaveOverlay(stored);
+        if (mayHaveOverlay(stored)) await clearOrphanOverlay(tabId);
       }
       await writeStateAndClearOldUrl(tabId, idleState());
     });
-    if (orphanOverlay) await clearOrphanOverlay(tabId, { expected: rev });
     return result;
   }
 
@@ -244,18 +241,15 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
    */
   async function getState(tabId: number): Promise<JobState> {
     const rev = store.revision(tabId);
-    let orphanOverlay = false;
-    const state = await enqueue(tabId, async (): Promise<JobState> => {
+    return enqueue(tabId, async (): Promise<JobState> => {
       const stored = await deps.getJobState(tabId);
       if (stored.status !== "loading" || store.running(tabId)) return stored;
       // 読んでいる間に、別の解除・新しい処理が起きていたら、それに任せる（状態を書かない）。
       if (!store.isUnchanged(tabId, rev)) return stored;
-      orphanOverlay = mayHaveOverlay(stored);
+      if (mayHaveOverlay(stored)) await clearOrphanOverlay(tabId);
       await writeStateAndClearOldUrl(tabId, idleState());
       return idleState();
     });
-    if (orphanOverlay) await clearOrphanOverlay(tabId, { expected: rev });
-    return state;
   }
 
   // ---------- 処理の本体 ----------
