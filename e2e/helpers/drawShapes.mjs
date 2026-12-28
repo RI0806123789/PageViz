@@ -92,12 +92,13 @@ export async function runShapesChecks({ check, send, setResult, pixel, openArtic
     const peek = await state();
     check("I: 画面より高い図が 60 px だけ見えている間は、描き始めない（描画前のまま）",
       peek.armed && peek.marked && !peek.started, JSON.stringify(peek));
+    await holdDrawOnStart(viewer);
     await viewer.evaluate(() => window.scrollTo(0, 220)); // 見えるのは 280 px（画面の 1/4 以上、図の 1/4 未満）
     const started = await viewer
       .waitForFunction(() => document.getElementById("t1").classList.contains("pv-on"), null, { timeout: 3000 })
       .then(() => true, () => false);
     check("I: 画面の 1/4 が見えたら、図の 1/4 に届かなくても描き始める", started);
-    await viewer.evaluate(() => document.getAnimations().forEach((a) => a.pause()));
+    await seekDrawStep(viewer, "#t1", 0.5);
     const tips = await cursorTips(viewer);
     check("I: 画面より高い図も、カーソルつきで描く", tips.length === 1, JSON.stringify(tips));
     await finishDraw(viewer);

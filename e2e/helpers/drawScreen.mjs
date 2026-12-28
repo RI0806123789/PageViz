@@ -1,13 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ARTIFACT_PALETTE, DOT_PITCH_PX, SCREEN_CLASS, SCREEN_HEIGHT, SCREEN_MIN_SCALE, SCREEN_WIDTH, overlayGone } from "./shared.mjs";
-import { finishDraw, isArmed, waitDrawSettled } from "./drawing.mjs";
+import { ARTIFACT_PALETTE, DOT_PITCH_PX, REVEAL_MS, SCREEN_CLASS, SCREEN_HEIGHT, SCREEN_MIN_SCALE, SCREEN_WIDTH, overlayGone } from "./shared.mjs";
+import { finishDraw, holdDrawOnStart, isArmed, seekDrawStep, waitDrawSettled } from "./drawing.mjs";
 import { hexToRgb, near } from "./pixels.mjs";
 import { LOW_HEIGHT, compose } from "./screenStage.mjs";
 import { overlayBox } from "./shadow.mjs";
 
-export async function runScreenChecks({ check, send, setResult, openArticle, viewerOf, regionOf, shots }) {
+export async function runScreenChecks({ check, send, setResult, openArticle, viewerOf, holdWipe, regionOf, shots }) {
   // ---------- K. 1 画面の図解（#80・#108）: 縮小しても通常フローの高さが残らず、縦スクロールと下部余白が出ない ----------
   {
     const SCREEN = fs.readFileSync(fileURLToPath(new URL("../fixtures/screen-artifact.html", import.meta.url)), "utf8");
@@ -136,38 +136,42 @@ export async function runScreenChecks({ check, send, setResult, openArticle, vie
   for (const main of ["flow", "table"]) {
     await setResult(compose(3, main, true));
     const { page, tabId, errors } = await openArticle("no-preference");
+    const wipe = await holdWipe(page);
     await send({ type: "START", tabId });
+    await wipe.pause();
+    await wipe.seek(REVEAL_MS);
     const viewer = await viewerOf(page);
-    // 主図の枠の中にカーソルの先端がある瞬間に、すべてのアニメーションを止める。
-    const held = await viewer
-      ?.waitForFunction(() => {
-        const box = document.querySelector("main>section:nth-of-type(2)")?.getBoundingClientRect();
-        const layer = [...document.documentElement.children].find((el) => el.shadowRoot);
-        if (!box || !layer) return false;
-        const inside = [...layer.shadowRoot.querySelectorAll(".pv-cursor:not([display])")].some((cursor) => {
-          const { e, f } = cursor.getScreenCTM();
-          return e >= box.left && e <= box.right && f >= box.top && f <= box.bottom;
-        });
-        if (!inside) return false;
-        document.getAnimations().forEach((animation) => animation.pause());
-        return { outline: layer.shadowRoot.querySelector(".pv-table-outline")?.getAttribute("stroke") ?? null };
-      }, null, { polling: "raf", timeout: 10_000 })
-      .then((handle) => handle.jsonValue(), () => null);
+    await holdDrawOnStart(viewer);
+    await wipe.resume();
+    const target = main === "flow" ? ".viz-arrow" : "table";
+    const selector = `main>section:nth-of-type(2) ${target}`;
+    await viewer.waitForSelector(`${selector}.pv-on`, { state: "attached", timeout: 10_000 });
+    await seekDrawStep(viewer, selector, 0.5);
+    const held = await viewer.evaluate(() => {
+      const box = document.querySelector("main>section:nth-of-type(2)").getBoundingClientRect();
+      const layer = [...document.documentElement.children].find((el) => el.shadowRoot);
+      if (!layer) return null;
+      const inside = [...layer.shadowRoot.querySelectorAll(".pv-cursor:not([display])")].some((cursor) => {
+        const { e, f } = cursor.getScreenCTM();
+        return e >= box.left && e <= box.right && f >= box.top && f <= box.bottom;
+      });
+      if (!inside) return null;
+      return { outline: layer.shadowRoot.querySelector(".pv-table-outline")?.getAttribute("stroke") ?? null };
+    });
     check(`L: [${main}] 主図に、描画のカーソルが出る`, !!held, JSON.stringify(held));
     const palette = ARTIFACT_PALETTE.light;
     if (main === "table") {
       check("L: 表の外枠カーソルは、補足の色で描く", held?.outline === palette.muted, JSON.stringify(held));
     }
     await page.screenshot({ path: path.join(shots, `stage-drawing-${main}.png`) });
-    if (viewer) {
-      for (let i = 0; i < 40 && (await isArmed(viewer)); i++) {
-        await finishDraw(viewer);
-        await page.waitForTimeout(150);
-      }
-      await waitDrawSettled(viewer, 5000).catch(() => {});
+    for (let i = 0; i < 40 && (await isArmed(viewer)); i++) {
+      await finishDraw(viewer);
+      await page.waitForTimeout(150);
     }
-    const left = await viewer?.evaluate(() => document.querySelectorAll("main [class*='pv-']").length);
-    check(`L: [${main}] 描き終えると、描画用の印が残らない`, !!viewer && !(await isArmed(viewer)) && left === 0, `残り=${left}`);
+    await waitDrawSettled(viewer, 5000);
+    const left = await viewer.evaluate(() => document.querySelectorAll("[class*='pv-']").length);
+    const cursors = await viewer.locator(".pv-cursor").count();
+    check(`L: [${main}] 描き終えると、描画用の印が残らない`, left === 0 && cursors === 0, `残り=${left} カーソル=${cursors}`);
     const card = await viewer?.evaluate(() => {
       const { left, top } = document.querySelector("main>section:nth-of-type(3)").getBoundingClientRect();
       return { x: Math.round(left) + 100, y: Math.round(top) };

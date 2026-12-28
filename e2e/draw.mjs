@@ -263,15 +263,16 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
     await page.waitForTimeout(14_000);
     const later = await state();
     check("E: 合図から 14 秒たっても、画面の外の図は描画前のまま（全体の期限で片付けない）", later.armed && later.hidden, JSON.stringify(later));
+    await holdDrawOnStart(viewer);
     await viewer.evaluate(() => window.scrollTo(0, 2300));
     const started = await viewer
       .waitForFunction(() => {
         const bar = document.querySelector("#far rect");
-        return bar.classList.contains("pv-on") || !bar.classList.contains("pv-grow-y");
+        return bar.classList.contains("pv-on");
       }, null, { timeout: 3000 })
       .then(() => true, () => false);
     check("E: 画面に入ったら、その図の描画が始まる", started);
-    await page.waitForTimeout(100);
+    await seekDrawStep(viewer, "#far rect", 0.5);
     const farTips = await cursorTips(viewer);
     check("E: 後から画面に入った図も、カーソルつきで描く", farTips.length > 0, JSON.stringify(farTips));
     await finishDraw(viewer);
