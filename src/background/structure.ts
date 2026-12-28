@@ -78,7 +78,7 @@ export function analyzeStructure(text: string): PageStructure {
         headings.push({ level: heading[1]!.length, text: sliceSafe(heading[2]!, MAX_HEADING_CHARS) });
       }
       inTable = false;
-      inList = false;
+      if (!raw.startsWith("  ")) inList = false;
       continue;
     }
 
@@ -92,7 +92,7 @@ export function analyzeStructure(text: string): PageStructure {
     } else {
       // リスト項目内のコード・表・引用をまたいでも、次の項目は同じリストに数える。
       inTable = false;
-      if (!line.startsWith(">")) inList = false;
+      if (!line || (!line.startsWith(">") && !raw.startsWith("  "))) inList = false;
     }
   }
 

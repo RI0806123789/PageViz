@@ -34,8 +34,9 @@ describe("extractPage", () => {
   });
 
   it("li 内の見出しと後続の段落を別の行に保つ（#242）", () => {
-    const { text } = extractPage(parse("<ul><li><h3>見出し</h3><p>説明</p></li></ul>"));
-    expect(text).toBe("-\n### 見出し\n説明");
+    const { text } = extractPage(parse("<ul><li><h3>見出し</h3><p>説明</p></li><li>次</li></ul>"));
+    expect(text).toBe("-\n  ### 見出し\n  説明\n- 次");
+    expect(analyzeStructure(text).listCount).toBe(1);
     expect(analyzeStructure(text).headings).toEqual([{ level: 3, text: "見出し" }]);
   });
 
