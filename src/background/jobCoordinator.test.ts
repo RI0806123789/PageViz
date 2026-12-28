@@ -929,7 +929,7 @@ describe("handleTabUpdated（ページの移動・読み込み）", () => {
     expect(h.states.has(TAB)).toBe(false);
   });
 
-  it("初回の URL 取得前に #hash 移動が届いても、処理を完了する（#238）", async () => {
+  it.each(["#hash", "?q=2", "/next"])("開始直後の URL 通知 %s ではハッシュ移動だけ継続する（#238）", async (suffix) => {
     const h = makeHarness();
     const entered = gate();
     const finish = gate();
@@ -940,11 +940,25 @@ describe("handleTabUpdated（ページの移動・読み込み）", () => {
     });
     const running = h.coordinator.startJob(TAB);
     await entered.promise;
-    h.config.tabUrl = `${PAGE_URL}#hash`;
+    h.config.tabUrl = PAGE_URL + suffix;
     await h.coordinator.handleTabUpdated(TAB, { url: h.config.tabUrl, status: "loading" });
     finish.open();
+    if (suffix !== "#hash") {
+      expect(await running).toEqual({ status: "idle" });
+      expect(h.types()).not.toContain("EXTRACT");
+      return;
+    }
     expect(await running).toMatchObject({ status: "done" });
     expect(h.types()).not.toContain("RESTORE");
+  });
+
+  it("開始時の URL 取得が解決する前に別ページへ移動したら抽出しない", async () => {
+    const h = makeHarness();
+    const running = h.coordinator.startJob(TAB);
+    h.config.tabUrl = PAGE_URL + "/next";
+    await h.coordinator.handleTabUpdated(TAB, { url: h.config.tabUrl });
+    expect(await running).toEqual({ status: "idle" });
+    expect(h.types()).not.toContain("EXTRACT");
   });
 
   it("同じページ内の #hash 移動だけでは、done を維持する（status: loading が付いても）", async () => {

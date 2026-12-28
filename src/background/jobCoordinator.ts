@@ -320,7 +320,12 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
     let apiKey: string | null = null;
 
     try {
-      const current = await enqueue(tabId, () => deps.getJobState(tabId));
+      // 初回は、設定の読み込み中に届く遷移通知と比較できるよう開始時点で URL を問い合わせる。
+      const needsUrl = lifecycle.urlOf(tabId) === undefined;
+      const [current, initialUrl] = await Promise.all([
+        enqueue(tabId, () => deps.getJobState(tabId)),
+        needsUrl ? deps.getTabUrl(tabId) : undefined,
+      ]);
       ensureActive();
       // startJob が、このサービスワーカーで実行中の処理を弾いているので、ここで状態が「処理中」なら、
       // サービスワーカーが途中で止まって残った孤立状態（生きている処理の状態ではない）。待たずに、新しく始める。
@@ -331,6 +336,14 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
         ensureActive();
       }
 
+      if (needsUrl) {
+        const notified = lifecycle.urlOf(tabId);
+        if (notified !== undefined && (!initialUrl || stripHash(initialUrl) !== stripHash(notified))) {
+          await writeState(idleState());
+          return idleState();
+        }
+        if (initialUrl && notified === undefined) lifecycle.rememberUrl(tabId, initialUrl);
+      }
       const prerequisites = await checkPrerequisites(tabId, ensureActive);
       if (!prerequisites.ok) {
         await writeState(prerequisites.persist ? prerequisites.state : idleState());
