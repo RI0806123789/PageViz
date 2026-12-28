@@ -154,7 +154,9 @@ export async function listModels(apiKey: string, options?: ListModelsOptions): P
         throw new ModelListError(GEMINI_MALFORMED_RESPONSE_MESSAGE);
       }
 
-      raw.push(...((body.models as RawModel[] | undefined) ?? []));
+      // 応答の文字数が上限内でも、引数に展開すると V8 の個数制限を超える。
+      const items = (body.models as RawModel[] | undefined) ?? [];
+      for (const item of items) raw.push(item);
       const nextToken =
         typeof body.nextPageToken === "string" && body.nextPageToken.trim() !== ""
           ? body.nextPageToken.trim()

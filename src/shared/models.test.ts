@@ -120,6 +120,13 @@ describe("pickDefaultModel", () => {
 describe("listModels", () => {
   const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
+  it("20 万件の応答でも、末尾の有効なモデルまで正規化する", async () => {
+    const models = Array.from({ length: 200_000 }, (_, i) => i === 199_999 ? raw("gemini-3.5-flash") : {});
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ok({ models })));
+    const list = await listModels("k");
+    expect(list.map((model) => model.id)).toEqual(["gemini-3.5-flash"]);
+  });
+
   it("API キーはヘッダーで送り、URL に載せない", async () => {
     const fetchMock = vi.fn().mockResolvedValue(ok({ models: [raw("gemini-3.1-flash-lite")] }));
     vi.stubGlobal("fetch", fetchMock);
