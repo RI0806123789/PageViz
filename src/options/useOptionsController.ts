@@ -9,6 +9,7 @@ import {
   getApiKey,
   getSavedModel,
   hasConsent,
+  type LocalStorageKey,
   revokeConsent,
   saveSettings,
   setApiKey,
@@ -61,7 +62,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
   const [keyInput, setKeyInput] = useState("");
   // 利用者が選んで保存したモデル。選んでいなければ null
   const [savedModel, setSavedModel] = useState<string | null>(null);
-  const [selectedModel, setSelectedModel] = useState("");
+  const [selectedModel, setSelectedModel] = useState<string>(DEFAULT_MODEL);
   // 認証して取得した、使えるモデルの一覧。未認証・失敗なら null
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   // 別の画面の変更の通知は、描画の外で届くので、表示中の一覧を参照できるようにする。
@@ -126,7 +127,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
   const fetchModelsForKey = useCallback(
     async (
       key: string,
-      saved: string | null,
+      saved: string | null | undefined,
       authenticated: boolean,
       typedToPersist?: string,
     ): Promise<ModelListResult | null> => {
@@ -151,7 +152,9 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
           setApiKeyState(typedToPersist);
           setKeyInput("");
         }
-        return { list, selected: applyModels(list, saved, authenticated) };
+        // 初回の一覧取得中にも、別の画面でモデルが変わることがある。
+        const preferred = saved === undefined ? knownSavedModelRef.current : saved;
+        return { list, selected: applyModels(list, preferred, authenticated) };
       } catch (error) {
         if (!mountedRef.current || requestIdRef.current !== reqId || isAbortError(error)) return null;
         if (!typedToPersist || typedToPersist === knownApiKeyRef.current) setModels(null);
@@ -171,19 +174,25 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
 
   // 開いたとき: 保存済みの API キーがあれば、使えるモデルの一覧を取得する。
   useEffect(() => {
+    // 初期読み込みより先に変更通知が届いた項目は、通知側の読み直しを優先する。
+    const changedKeys = new Set<LocalStorageKey>();
     void (async () => {
       try {
         const [key, saved, consent] = await Promise.all([deps.getApiKey(), deps.getSavedModel(), deps.hasConsent()]);
         if (!mountedRef.current) return;
-        knownApiKeyRef.current = key;
-        knownSavedModelRef.current = saved;
-        setApiKeyState(key);
-        setSavedModel(saved);
-        setSelectedModel(saved ?? DEFAULT_MODEL);
-        setConsented(consent);
+        if (!changedKeys.has(STORAGE_KEYS.settings)) {
+          knownSavedModelRef.current = saved;
+          setSavedModel(saved);
+          // 新しいキーの一覧からすでに選んだモデルを保つ。
+          if (saved) setSelectedModel(saved);
+        }
+        if (!changedKeys.has(STORAGE_KEYS.consent)) setConsented(consent);
         setReady(true);
+        if (changedKeys.has(STORAGE_KEYS.apiKey)) return;
+        knownApiKeyRef.current = key;
+        setApiKeyState(key);
         if (!key) return;
-        await fetchModelsForKey(key, saved, false);
+        await fetchModelsForKey(key, undefined, false);
       } catch (error) {
         if (mountedRef.current) {
           setReady(true); // 読み込めなかった場合も、操作はできるようにする（エラーを出している）
@@ -191,11 +200,10 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
         }
       }
     })();
-  }, [deps, fetchModelsForKey, mountedRef]);
 
-  // 別の画面（ポップアップでの同意や別タブの設定画面）で行われた変更に追従する。
-  useEffect(() => {
+    // 別の画面（ポップアップでの同意や別タブの設定画面）で行われた変更に追従する。
     return deps.subscribeLocalChanges((changed) => {
+      for (const key of changed) changedKeys.add(key);
       void (async () => {
         try {
           if (changed.has(STORAGE_KEYS.consent)) {
