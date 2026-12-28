@@ -169,6 +169,14 @@ describe("generateArtifact（逐次）", () => {
     expect(result).toEqual({ streamed: true, tail: "", truncated: true });
   });
 
+  it("MAX_TOKENS の後に終了理由が未指定のチャンクが届いても打ち切りを保つ", async () => {
+    const events = [event(FIRST, "MAX_TOKENS"), { candidates: [{ finishReason: "FINISH_REASON_UNSPECIFIED" }] }];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse(events)));
+    const { onUnit } = collect();
+
+    await expect(generateArtifact({ ...options, onUnit })).resolves.toMatchObject({ streamed: true, truncated: true });
+  });
+
   it("単位が 1 つもないまま MAX_TOKENS なら、従来どおりエラー", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event("<!doctype html><section><p>途中", "MAX_TOKENS")])));
     const { onUnit } = collect();
@@ -179,7 +187,7 @@ describe("generateArtifact（逐次）", () => {
   it.each(["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "SPII", "BLOCKLIST", "OTHER"])(
     "第 1 セクション送出後でも、異常な finishReason（%s）で停止したら正常完了にせず API_ERROR を投げる",
     async (reason) => {
-      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event(FIRST), event("<section><p>途中", reason)])));
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event(FIRST), event(SECOND, reason)])));
       const { units, onUnit } = collect();
 
       const error = await rejection(generateArtifact({ ...options, onUnit }));
@@ -188,6 +196,16 @@ describe("generateArtifact（逐次）", () => {
       expect(error).toMatchObject({ code: "API_ERROR", message: expect.stringContaining(reason) });
     },
   );
+
+  it.each(["FINISH_REASON_UNSPECIFIED", "STOP"])("SAFETY の後に %s が続いても API_ERROR にする", async (finishReason) => {
+    const events = [event(FIRST), event("", "SAFETY"), { candidates: [{ finishReason }] }];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse(events)));
+    const { onUnit } = collect();
+
+    await expect(generateArtifact({ ...options, onUnit })).rejects.toMatchObject({
+      code: "API_ERROR", message: expect.stringContaining("SAFETY"),
+    });
+  });
 
   it("第 1 セクション送出後に finishReason なしでストリームが閉じた（クリーン EOF）場合も、正常完了にせず API_ERROR にする", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([event(FIRST), event("<section><p>書きかけ")])));
