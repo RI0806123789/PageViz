@@ -1,6 +1,7 @@
 // 処理（jobs）のエラーと、状態の値の作り方。chrome.* に触れない。
 import { redactSecrets } from "../shared/geminiError";
 import type { ErrorCode, JobState } from "../shared/messages";
+import { safeString } from "../shared/text";
 import { GeminiError } from "./gemini";
 
 export class JobError extends Error {
@@ -26,6 +27,6 @@ export function toErrorState(error: unknown, secrets: string[] = []): JobState {
   if (error instanceof JobError || error instanceof GeminiError) {
     return errorState(error.code, redactSecrets(error.message, secrets));
   }
-  const message = error instanceof Error ? error.message : String(error);
+  const message = safeString(error instanceof Error ? error.message : error);
   return errorState("UNKNOWN", redactSecrets(`予期しないエラーが発生しました: ${message}`, secrets));
 }

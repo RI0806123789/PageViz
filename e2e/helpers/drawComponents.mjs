@@ -4,7 +4,7 @@ import { REVEAL_MS, overlayGone } from "./shared.mjs";
 import { near } from "./pixels.mjs";
 import { finishDraw, holdDrawOnStart, isArmed, waitDrawSettled } from "./drawing.mjs";
 
-export async function runComponentsChecks({ context, check, send, setResult, pixel, openArticle, viewerOf, holdWipe, WHITE }) {
+export async function runComponentsChecks({ context, check, send, setResult, pixel, openArticle, viewerOf, holdWipe, WHITE, BLUE }) {
   // ---------- F. 見本の図解（#16 の部品: 数値タイル・ガント図・記号つきの表・判断の菱形・点線）----------
   // e2e/fixtures/sample-artifact.html は、プロンプトの指示に従って手で書いた見本（実際の Gemini の出力ではない）。
   {
@@ -83,7 +83,7 @@ export async function runComponentsChecks({ context, check, send, setResult, pix
   // ---------- G. ドーナツグラフ・インライン破線・表の背景・.viz-steps の待機隠しと、#アンカー のページ内スクロール ----------
   {
     // 上半分（y=100, r=60 → 上端 (200,40) は塗られ、下端 (200,160) は円周の半分だけなので塗られない）のドーナツ円弧と、
-    // 2 番目に出るインライン破線、表の背景、.viz-steps、およびページ内 #anchor リンク。
+    // 3 番目に出るインライン破線（x=60 が線の中央になるよう x=14 から開始）、表の背景、.viz-steps、およびページ内 #anchor リンク。
     const DONUT_PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>
       html,body{margin:0;background:#fff}main{max-width:none;padding:0}section{margin:0}
     </style></head><body><main>
@@ -92,7 +92,7 @@ export async function runComponentsChecks({ context, check, send, setResult, pix
           <rect x="20" y="20" width="40" height="40" fill="#0b3d91"/>
           <circle id="arc" cx="200" cy="100" r="60" fill="none" stroke="#0b3d91" stroke-width="24"
             stroke-dasharray="188 377" transform="rotate(-180 200 100)"/>
-          <line id="delayed-dash" x1="20" y1="200" x2="380" y2="200" stroke="#0b3d91" stroke-width="10" style="stroke-dasharray: 8 6"/>
+          <line id="delayed-dash" x1="14" y1="200" x2="380" y2="200" stroke="#0b3d91" stroke-width="10" style="stroke-dasharray: 8 6"/>
         </svg>
         <table id="tbl"><tr><td>セル1</td><td>セル2</td></tr></table>
         <ol class="viz-steps" id="steps"><li><b>手順見出し</b>手順の説明文です</li></ol>
@@ -150,11 +150,15 @@ export async function runComponentsChecks({ context, check, send, setResult, pix
       }
     });
     await page.waitForTimeout(150);
+    const arcTop = await pixel(page, 200, 40);
+    check("G: アニメーション中にドーナツの上側が青く描かれる", near(arcTop, BLUE, 3), `上端=${arcTop}`);
     check("G: アニメーション中もドーナツの空隙側が 100% 円まで伸びて塗られない",
       near(await pixel(page, 200, 160), WHITE, 3), `下端=${await pixel(page, 200, 160)}`);
 
     await finishDraw(viewer);
     await waitDrawSettled(viewer, 5000).catch(() => {});
+    const dash = await pixel(page, 60, 200);
+    check("G: 描画後にインライン破線が青く描かれる", near(dash, BLUE, 3), `破線=${dash}`);
 
     // ページ内 #アンカー リンクのクリック: 新しい空タブが開かず、viewer 内で対象位置へスクロールする
     const pagesBefore = context.pages().length;

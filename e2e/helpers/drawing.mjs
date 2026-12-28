@@ -7,14 +7,13 @@ export const cursorTips = (viewer) => viewer.locator(".pv-cursor:not([display])"
 
 export const seekDrawStep = (viewer, selector, fraction) => viewer.evaluate(async ({ selector, fraction }) => {
   const step = document.querySelector(selector)?.getAnimations().find((a) => a.animationName?.startsWith("pv-"));
-  if (!step) return false;
+  if (!step) throw new Error(`描画アニメーションが見つかりません: ${selector}`);
   const { delay, duration } = step.effect.getComputedTiming();
   for (const animation of document.getAnimations()) {
     animation.pause();
     animation.currentTime = delay + duration * fraction;
   }
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  return true;
 }, { selector, fraction });
 
 // 画面の外の図表は、スクロールして画面に入るまで描き始めない（全体の期限で片付けない）。

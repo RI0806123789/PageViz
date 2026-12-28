@@ -284,6 +284,18 @@ describe("overlay（上書き表示）", () => {
       expect(host.hasAttribute("popover")).toBe(false);
     });
 
+    it("準備中にホストが外れたら表示に失敗し、終了通知は送らない", async () => {
+      let resolveReady!: () => void;
+      makeReady = () => new Promise<void>((resolve) => { resolveReady = resolve; });
+      const pending = showOverlay("<p>x</p>", onClosed, STREAM_ID);
+      built().host.remove();
+      await flush();
+      resolveReady();
+      await expect(pending).rejects.toThrow(/置き換えられました/);
+      expect(onClosed).not.toHaveBeenCalled();
+      expect(sent()).toEqual([]);
+    });
+
     it("ページがホストを取り外したら、表示を終わりにして、1 回だけ知らせる（#46）", async () => {
       await showOverlay("<p>x</p>", onClosed, STREAM_ID);
       built().host.remove();

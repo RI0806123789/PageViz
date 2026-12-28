@@ -52,10 +52,16 @@ const measureInPage = () => {
     }
   }));
   // 図（SVG の文字・表のセルと注記）の、画面上の最小の文字の大きさ
-  const fontsOf = (section) => [
-    ...[...section.querySelectorAll("svg text")].map((t) => parseFloat(getComputedStyle(t).fontSize) * t.ownerSVGElement.getScreenCTM().a),
-    ...[...section.querySelectorAll("td,th,.viz-note")].map((t) => parseFloat(getComputedStyle(t).fontSize)),
-  ];
+  const minFont = (section) => {
+    const fonts = [...section.querySelectorAll("svg text")].map((t) => {
+      const ctm = t.getScreenCTM();
+      return ctm ? parseFloat(getComputedStyle(t).fontSize) * Math.hypot(ctm.c, ctm.d) : 0;
+    });
+    for (const t of section.querySelectorAll("td,th,.viz-note")) {
+      fonts.push(parseFloat(getComputedStyle(t).fontSize));
+    }
+    return fonts.length ? Math.min(...fonts) : 0;
+  };
   const sections = [...document.querySelectorAll("section")];
   const rect = sections[1] ? box(sections[1]) : null;
   return {
@@ -63,8 +69,8 @@ const measureInPage = () => {
     fits: root.scrollHeight <= root.clientHeight + 1 && root.scrollWidth <= root.clientWidth,
     size: `${root.scrollWidth}x${root.scrollHeight}`,
     mainRect: rect && [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(","),
-    mainFont: sections[1] ? Math.min(...fontsOf(sections[1])) : 0,
-    cardFont: Math.min(Infinity, ...sections.slice(2).flatMap(fontsOf)),
+    mainFont: sections[1] ? minFont(sections[1]) : 0,
+    cardFont: sections.length > 2 ? Math.min(...sections.slice(2).map(minFont)) : 0,
   };
 };
 
@@ -78,6 +84,17 @@ export async function runStageChecks({ check, context, pixelAt, regionOf }) {
     await page.setContent(prepareDocument(compose(count, main, tiles)));
     return page.evaluate(measureInPage);
   };
+
+  // #249: 文字の欠落と、親の回転・文字自身の縦方向の縮小を検出できること。
+  await page.setContent("<section></section><section></section><section></section>");
+  const empty = await page.evaluate(measureInPage);
+  check("K: 対象の文字がない主図・下段は 0px と判定する", empty.mainFont === 0 && empty.cardFont === 0,
+    `主図 ${empty.mainFont}px・下段 ${empty.cardFont}px`);
+  await page.setContent(`<section></section><section><svg><g transform="rotate(90)">
+    <text font-size="20" transform="scale(1 .5)">文字</text></g></svg></section>`);
+  const scaled = await page.evaluate(measureInPage);
+  check("K: 回転した図の中で縦に半分に縮めた 20px の文字は 10px", Math.abs(scaled.mainFont - 10) < 0.01,
+    `主図 ${scaled.mainFont}px`);
 
   for (const scheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: scheme });

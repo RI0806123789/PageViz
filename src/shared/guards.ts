@@ -2,6 +2,8 @@
 // 境界（メッセージ・ストレージ・外部の応答）から届く値は、型の宣言だけでは信用できないので、
 // 値を読む前に、ここの部品で形を確かめる。
 
+import { safeString } from "./text";
+
 // 読み込み時に取り出して持つ。viewer（生成物のスクリプトと同じ Realm）も parseViewerMessage で isRecord を使うため、
 // 生成物が後から Array.isArray を差し替えても、判定が変わらないようにする（#96）。
 const isArray = Array.isArray;
@@ -19,9 +21,9 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export function assertNever(value: never, context = "判別共用体"): never {
   let shown: string;
   try {
-    shown = JSON.stringify(value) ?? String(value);
+    shown = JSON.stringify(value) ?? safeString(value);
   } catch {
-    shown = String(value);
+    shown = safeString(value);
   }
   throw new Error(`${context}: 扱っていない値です（${shown.slice(0, 100)}）`);
 }

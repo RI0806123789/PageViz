@@ -33,6 +33,17 @@ describe("extractPage", () => {
     expect(extractPage(doc).title).toBe("補足");
   });
 
+  it("li 内の見出しと後続の段落を別の行に保つ（#242）", () => {
+    const { text } = extractPage(parse("<ul><li><h3>見出し</h3><p>説明</p></li></ul>"));
+    expect(text).toBe("-\n### 見出し\n説明");
+    expect(analyzeStructure(text).headings).toEqual([{ level: 3, text: "見出し" }]);
+  });
+
+  it("XML の table は子要素の本文を抽出する（#246）", () => {
+    const doc = new DOMParser().parseFromString("<root><table><p>本文</p></table><p>続き</p></root>", "application/xml");
+    expect(extractPage(doc).text).toBe("本文\n\n続き");
+  });
+
   it("li の先頭のコードや表の行頭を保ち、後続の見出しも数える", () => {
     const doc = parse("<ul><li><pre></pre></li><li><table><tr><td>A</td></tr></table></li></ul><h2>後続</h2>");
     doc.querySelector("pre")!.textContent = "\r\n\r\n  code";

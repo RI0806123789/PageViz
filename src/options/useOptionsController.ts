@@ -140,7 +140,13 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
         if (!mountedRef.current || requestIdRef.current !== reqId) return null;
 
         if (typedToPersist) {
-          await writeWithRollback(knownApiKeyRef, typedToPersist, () => deps.setApiKey(typedToPersist));
+          try {
+            await writeWithRollback(knownApiKeyRef, typedToPersist, () => deps.setApiKey(typedToPersist));
+          } catch (error) {
+            if (!mountedRef.current || requestIdRef.current !== reqId) return null;
+            setNotice(failureNotice("API キーの保存に失敗しました", error, [typedToPersist, knownApiKeyRef.current ?? ""]));
+            return null;
+          }
           if (!mountedRef.current || requestIdRef.current !== reqId) return null;
           setApiKeyState(typedToPersist);
           setKeyInput("");

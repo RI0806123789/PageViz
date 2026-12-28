@@ -26,6 +26,14 @@ describe("toErrorState（API キーの伏せ字）", () => {
     expect(JSON.stringify(toErrorState(new Error("boom")))).toContain("boom");
   });
 
+  it("文字列化できない例外でも UNKNOWN の状態を返す", () => {
+    expect(toErrorState(Object.create(null))).toEqual({
+      status: "error",
+      code: "UNKNOWN",
+      message: "予期しないエラーが発生しました: (表示できない値)",
+    });
+  });
+
   it("Error でない値が投げられても、落ちない", () => {
     expect(toErrorState(`文字列 ${key}`, [key])).toMatchObject({ status: "error", code: "UNKNOWN" });
     expect(JSON.stringify(toErrorState(`文字列 ${key}`, [key]))).not.toContain(key);

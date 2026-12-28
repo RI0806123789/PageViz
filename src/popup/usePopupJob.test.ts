@@ -179,6 +179,25 @@ describe("usePopupJob", () => {
     expect(hook.current()).toMatchObject({ cancelled: false, job: { status: "done" } });
   });
 
+  it.each<JobState>([
+    { status: "done" },
+    { status: "error", code: "UNKNOWN", message: "失敗" },
+  ])("NO_API_KEY の後に $status の通知が届いたらキーの案内を消す", async (next) => {
+    const { deps, emit } = makeDeps(async (request) => request.type === "START"
+      ? { status: "error", code: "NO_API_KEY", message: "未設定" }
+      : { status: "idle" });
+    const hook = renderHookForTest(() => usePopupJob(deps));
+    unmount = hook.unmount;
+    await flush();
+    await hook.current().start();
+    await flush();
+    expect(hook.current().needsApiKey).toBe(true);
+
+    emit(next);
+    await flush();
+    expect(hook.current()).toMatchObject({ job: next, needsApiKey: false });
+  });
+
   it("START が NO_API_KEY なら、待機に戻して、キーの案内を出す。NO_CONSENT なら、同意の画面を出す", async () => {
     let code = "NO_API_KEY";
     const { deps, emit } = makeDeps(async (request) => {

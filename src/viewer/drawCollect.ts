@@ -19,6 +19,7 @@ import {
   queryAllOf,
   textOf,
 } from "./natives";
+import { accessorOf } from "./primordials";
 
 export type Step =
   | { el: SVGGeometryElement; kind: "draw"; length: number }
@@ -166,13 +167,21 @@ function hasBox(style: CSSStyleDeclaration): boolean {
   });
 }
 
+const namespaceOf = accessorOf<string | null>(Element.prototype, "namespaceURI");
+
+// MathML などの同名要素は、行を持つ表ではなく通常の入れ物としてたどる。
+function collectionTag(el: Element): string {
+  const tag = localNameOf(el);
+  return tag === "table" && namespaceOf(el) !== "http://www.w3.org/1999/xhtml" ? "" : tag;
+}
+
 // それ自体が 1 つの単位になり、子要素へ降りない要素
 const isAtomicTag = (tag: string): boolean => tag === "svg" || tag === "table" || MEDIA_TAGS.has(tag);
 
 // 子として「別の単位になるもの」（ブロック・図・表・画像）を持つか。持たなければ、文章のブロック。
 function hasBlockChild(el: Element, ctx: CollectContext): boolean {
   return childrenOf(el).some((child) => {
-    const tag = localNameOf(child);
+    const tag = collectionTag(child);
     if (SKIP_TAGS.has(tag)) return false;
     const display = ctx.computed(child).display;
     if (display === "none") return false;
@@ -191,7 +200,7 @@ export function collectChildren(parent: Element, ctx: CollectContext): void {
 /** el を、描画の単位として収集する。すでに対象にした単位・閉じた要素は、やり直さない。 */
 export function collect(el: Element, ctx: CollectContext): void {
   if (ctx.complete.has(el)) return;
-  const tag = localNameOf(el);
+  const tag = collectionTag(el);
   if (SKIP_TAGS.has(tag)) return;
   const already = ctx.known.has(el);
   if (already && isAtomicTag(tag)) return;

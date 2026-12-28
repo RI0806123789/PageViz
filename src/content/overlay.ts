@@ -270,8 +270,9 @@ async function mountOverlay(
     isActive,
     // 結果を失った。表示を終わりにして、伝える（ポップアップが「表示しています」のまま残らないように）。
     onLost: () => {
+      const wasShown = state.phase === "revealing" || state.phase === "shown";
       removeOverlay(state);
-      if (!state.closedNotified) {
+      if (wasShown && !state.closedNotified) {
         state.closedNotified = true;
         state.notifyClosed(state.streamId);
       }
