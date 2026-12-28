@@ -205,10 +205,13 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
       return;
     }
     case "table": {
-      const table = el as HTMLTableElement;
-      const caption = table.caption && normalize(extractInline(table.caption));
+      if (!(el instanceof HTMLTableElement)) {
+        walkChildren(el, out, depth);
+        return;
+      }
+      const caption = el.caption && normalize(extractInline(el.caption));
       if (caption) out.push(caption);
-      const rows = tableRows(table);
+      const rows = tableRows(el);
       if (rows) out.push(rows);
       return;
     }
@@ -236,9 +239,9 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
   }
 }
 
-// 字下げがなく、ほかの構造（リスト・表・引用・コード）でもない行（段落の文章）か。
+// 字下げがなく、ほかの構造（見出し・リスト・表・引用・コード）でもない行（段落の文章）か。
 function isPlainLine(line: string): boolean {
-  return !/^\s/.test(line) && !/^(- |-?\d+\. |\| |> |`{3})/.test(line) && !line.includes("\n");
+  return !/^\s/.test(line) && !/^(#{1,6} |- |-?\d+\. |\| |> |`{3})/.test(line) && !line.includes("\n");
 }
 
 // 引用の行は詰めて、ほかのブロック（段落・リスト・表。リストと表は、1 つで 1 ブロック）は空行で区切る。

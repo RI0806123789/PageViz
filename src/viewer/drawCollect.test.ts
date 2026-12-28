@@ -71,6 +71,19 @@ describe("文章・入れ物・表・メディア", () => {
     expect(units.map((u) => u.root.localName)).toEqual(["div", "b"]);
   });
 
+  it("MathML の table は通常の入れ物として子をたどる（#246）", () => {
+    const table = document.createElementNS("http://www.w3.org/1998/Math/MathML", "table");
+    const paragraph = document.createElement("p");
+    paragraph.textContent = "本文";
+    table.append(paragraph);
+    document.body.append(table);
+    const { context, units } = createContext();
+
+    collect(table, context);
+
+    expect(units.map((unit) => unit.root)).toEqual([paragraph]);
+  });
+
   it("表は、外枠・caption・行の順に描く", () => {
     document.body.innerHTML = "<table><caption>題</caption><tr><td>a</td></tr><tr><td>b</td></tr></table>";
     const { context, units } = createContext();

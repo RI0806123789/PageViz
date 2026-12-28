@@ -12,6 +12,26 @@ import { disableWebRtc, filterWrite, guardLinkSinks, resetWrites, setDocumentWri
 const GAP = " ";
 
 describe("書き込み元ごとのフィルター（filterWrite・生成物の document.write）", () => {
+  it("別々の文書に交互に書き込んでも、未完結のタグは同じ文書の続きとだけつながる", () => {
+    const first = fakeView();
+    const second = fakeView();
+    guardLinkSinks(first.view);
+    guardLinkSinks(second.view);
+    resetWrites();
+    setDocumentWritable(true);
+    try {
+      first.view.document.write("<div");
+      second.view.document.write("<div");
+      first.view.document.writeln(">a</div>");
+      second.view.document.write(">b</div>");
+      expect(first.calls.write).toEqual([[""], ["<div>a</div>\n"]]);
+      expect(second.calls.write).toEqual([[""], ["<div>b</div>"]]);
+    } finally {
+      setDocumentWritable(false);
+      resetWrites();
+    }
+  });
+
   it("生成物の document.write の保留は、viewer の書き込みに、巻き込まれない", () => {
     resetWrites();
     setDocumentWritable(true);

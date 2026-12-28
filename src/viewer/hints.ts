@@ -72,7 +72,7 @@
 //  - unbound-method: プロトタイプのアクセサ・メソッドを、取り出して、置き換える（this は、置き換えの中で、Reflect.apply で渡す）。
 /* oxlint-disable typescript/unbound-method */
 
-import { createLinkFilter, isBlockedTagName, stripLinkTags } from "./linkFilter";
+import { createLinkFilter, isBlockedTagName, stripLinkTags, type LinkFilter } from "./linkFilter";
 import { domException, equalsAsciiIgnoreCase, getterOf, reflectApply, stringCharCodeAt, toText } from "./primordials";
 
 // 値を、1 回だけ文字列にして、<link> を取り除く（toString が、呼ぶたびに違う値を返しても、調べた文字列を渡す）。
@@ -82,19 +82,29 @@ const stripSetterValue = (value: unknown): unknown => (value === null ? null : s
 
 // 文書に書き込むとき、書き込み元ごとに、別の流れ（フィルター）で扱う（上の、書き込みをまたぐ <link>）。
 //  - viewer 自身の書き込み（filterWrite）
-//  - 生成物の document.write・writeln（scriptWriteFilter）
+//  - 生成物の document.write・writeln（文書ごとに保留分を分ける。#245）
 // 共有すると、生成物が document.write("<lin") と書いたとき、保留した分が、後の viewer の書き込みの先頭に、
 // 巻き込まれた（#50）。保留した分は、まだ文書に書かれていないので、元の流れの続きの書き込みとだけ、つなげる。
 // 文書を開き直すとき（viewer/index.ts）に、resetWrites する。
 const writeFilter = createLinkFilter();
-const scriptWriteFilter = createLinkFilter();
+const NativeWeakMap = WeakMap;
+let scriptWriteFilters = new NativeWeakMap<Document, LinkFilter>();
+const { get: getFilter, set: setFilter } = scriptWriteFilters;
+
+function scriptWriteFilter(doc: Document): LinkFilter {
+  const existing = reflectApply(getFilter, scriptWriteFilters, [doc]);
+  if (existing) return existing;
+  const filter = createLinkFilter();
+  reflectApply(setFilter, scriptWriteFilters, [doc, filter]);
+  return filter;
+}
 
 /** 文書へ書き込む文字列から、<link> を取り除く（書き込みをまたぐ分を含む）。 */
 export const filterWrite = (html: string): string => writeFilter.push(html);
 /** 文書を開き直すときに呼ぶ（保留中の分を捨てる）。 */
 export const resetWrites = (): void => {
   writeFilter.reset();
-  scriptWriteFilter.reset();
+  scriptWriteFilters = new NativeWeakMap();
 };
 
 // 逐次表示で次の書き込みを待つ間も、暗黙の document.open() を防ぐ（#209）。
@@ -336,12 +346,13 @@ function guardDocumentStreams(view: Window & typeof globalThis): void {
   let nativeWrite: AnyFunction | undefined;
   const makeWriteWrapper = (name: "write" | "writeln", target: AnyFunction, suffix: string): AnyFunction =>
     function (this: unknown, ...texts: unknown[]) {
-      if (!documentWritable || this !== view.document || readyStateOf?.(this) !== "loading") {
+      const doc = view.document;
+      if (!documentWritable || this !== doc || readyStateOf?.(this) !== "loading") {
         throw domException(`document.${name} は、viewer が文書に書き込む間だけ使えます。`, "InvalidStateError");
       }
       let joined = "";
       for (let i = 0; i < texts.length; i += 1) joined += toText(texts[i]);
-      return reflectApply(target, this, [scriptWriteFilter.push(joined + suffix)]);
+      return reflectApply(target, this, [scriptWriteFilter(doc).push(joined + suffix)]);
     };
   replaceMethod(view.Document?.prototype, "write", (original) => {
     nativeWrite = original;
