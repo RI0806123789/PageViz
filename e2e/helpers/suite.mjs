@@ -77,13 +77,18 @@ export async function launchExtension({ extPath, profileDir, viewport, colorSche
     ...(handleSignals ? {} : { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }),
     args: [`--disable-extensions-except=${extPath}`, `--load-extension=${extPath}`, ...args],
   });
-  let [sw] = context.serviceWorkers();
-  if (!sw) sw = await context.waitForEvent("serviceworker");
-  // background.js のトップレベル評価（onMessage.addListener 登録）が完了するのを保証する。
-  // これがないと、起動直後に開いた popup / options の初回メッセージが "Receiving end does not exist" で失敗しうる。
-  await sw.evaluate(() => true);
-  const id = new URL(sw.url()).host;
-  return { context, sw, id };
+  try {
+    let [sw] = context.serviceWorkers();
+    if (!sw) sw = await context.waitForEvent("serviceworker");
+    // background.js のトップレベル評価（onMessage.addListener 登録）が完了するのを保証する。
+    // これがないと、起動直後に開いた popup / options の初回メッセージが "Receiving end does not exist" で失敗しうる。
+    await sw.evaluate(() => true);
+    const id = new URL(sw.url()).host;
+    return { context, sw, id };
+  } catch (error) {
+    await context.close().catch(() => {});
+    throw error;
+  }
 }
 
 /**
@@ -155,14 +160,15 @@ export async function runSuite(name, options, body) {
     if (keepShots) console.log(`画面の画像の保存先: ${shots}`);
     server = serve ? await startServer(serve) : null;
     const extPath = prepareExtension(workspace.dir, { patchManifest });
-    const launchOne = async (launchOptions = {}) => {
-      const instance = await launchExtension({
+    const launchOne = (launchOptions = {}) => {
+      const pending = launchExtension({
         extPath,
         profileDir: path.join(workspace.dir, `profile-${launched.length}`),
         ...launchOptions,
       });
-      launched.push(instance.context);
-      return instance;
+      // 並行起動でもプロファイル番号を先に確保し、失敗時も起動途中のものを待つ。
+      launched.push(pending);
+      return pending;
     };
     const main = launch === false ? {} : await launchOne(launch);
     await body({
@@ -178,7 +184,9 @@ export async function runSuite(name, options, body) {
   } catch (error) {
     reporter.check("スイートが例外で止まらずに最後まで実行される", false, error?.stack ?? String(error));
   } finally {
-    for (const context of launched) await context.close().catch(() => {});
+    for (const result of await Promise.allSettled(launched)) {
+      if (result.status === "fulfilled") await result.value.context.close().catch(() => {});
+    }
     await server?.close();
     workspace.cleanup();
     reporter.finish();

@@ -23,11 +23,6 @@ const probeServer = http.createServer((req, res) => {
   res.end("");
 });
 probeServer.on("connection", () => void (probe.connections += 1));
-await new Promise((resolve, reject) => {
-  probeServer.once("error", reject);
-  probeServer.listen(0, "127.0.0.1", resolve);
-});
-const PROBE = `http://127.0.0.1:${probeServer.address().port}`;
 const reset = () => {
   probe.connections = 0;
   probe.requests.length = 0;
@@ -47,9 +42,6 @@ function parseReport(report) {
 }
 
 udpServer.on("message", () => void (udp.packets += 1));
-await new Promise((resolve) => udpServer.bind(0, "127.0.0.1", resolve));
-const UDP_PORT = udpServer.address().port;
-
 // 生成物。先頭の <head> に、ヒントを置く。<section> を 1 つ持つ（逐次の表示の経路を通す）。
 const artifact = (head, script = "") =>
   `<!doctype html><html><head><title>t</title>${head}</head><body><main><section><h1 id="real">結果</h1></section></main>${script ? `<script>${script}</script>` : ""}</body></html>`;
@@ -88,7 +80,20 @@ const ROUTE_HELPERS = `
 const unexpectedRoutes = (result, expected, fallback = "ok") =>
   Object.entries(result).filter(([name, value]) => value !== (expected[name] ?? fallback)).map(([name, value]) => `${name}=${value}`);
 
+let udpBound = false;
 try {
+  await new Promise((resolve, reject) => {
+    probeServer.once("error", reject);
+    probeServer.listen(0, "127.0.0.1", resolve);
+  });
+  const PROBE = `http://127.0.0.1:${probeServer.address().port}`;
+  await new Promise((resolve, reject) => {
+    udpServer.once("error", reject);
+    udpServer.bind(0, "127.0.0.1", resolve);
+  });
+  udpBound = true;
+  const UDP_PORT = udpServer.address().port;
+
   await runSuite("hints", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, async ({ context, sw, id, check, url }) => {
     await seedStorage(sw);
     const { send } = await openSender(context, id);
@@ -100,10 +105,11 @@ try {
       const { page, tabId } = await openArticlePage(context, sw, url("/"));
       const started = await send({ type: "START", tabId });
       await sleep(wait);
-      const shown = !!findViewerFrame(page);
+      const viewer = findViewerFrame(page);
+      const title = viewer ? await viewer.evaluate(() => document.title) : null;
       await send({ type: "RESTORE", tabId });
       await page.close();
-      return { status: started.status, shown, connections: probe.connections, requests: [...probe.requests] };
+      return { status: started.status, shown: !!viewer, title, connections: probe.connections, requests: [...probe.requests] };
     };
 
     // 対照: 何も置かない。外のサーバーに、何も届かない（測定が、他の通信を拾っていない）。
@@ -167,7 +173,10 @@ try {
       const script = `try { const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${UDP_PORT}" }] }); pc.createDataChannel("x"); pc.createOffer().then((o) => pc.setLocalDescription(o)); } catch (e) { document.title = "blocked:" + e.name; }`;
       const r = await trial(artifact("", script), 3500);
       console.log(`INFO  WebRTC（STUN）: 外の UDP サーバーに届いたパケット = ${udp.packets}`);
-      check("H: WebRTC（RTCPeerConnection）の STUN で、外のサーバーに、パケットが届かない", r.status === "done" && r.shown && udp.packets === 0, `packets=${udp.packets}`);
+      const blocked = r.title === "blocked:ReferenceError" || r.title === "blocked:TypeError";
+      check("H: WebRTC の生成が拒否され、STUN パケットが届かない",
+        r.status === "done" && r.shown && blocked && udp.packets === 0,
+        JSON.stringify({ ...r, packets: udp.packets }));
     }
 
     // 新しい実行環境（iframe の window）を作れるか。作れれば、そこでは、こちらが消した RTCPeerConnection も、使える（迂回）。
@@ -249,7 +258,7 @@ try {
       const split = `<!doctype html><html><head><title>t</title></head><body><main><section><h1 id="real">結果</h1><link rel="prerender" href="${PROBE}/split-section?d=</section><section><p>続き</p>">`
         + `</section></main></body></html>`;
       const r1 = await trial(split);
-      check("H: タグの途中（属性の値の中の </section>）で、表示の単位が分かれても、<link> は、取り除かれる", r1.status === "done" && r1.connections === 0 && r1.requests.length === 0, JSON.stringify(r1));
+      check("H: タグの途中（属性の値の中の </section>）で、表示の単位が分かれても、<link> は、取り除かれる", r1.status === "done" && r1.shown && r1.connections === 0 && r1.requests.length === 0, JSON.stringify(r1));
 
       // (2) 生成物のスクリプト: document.write を 2 回に分けて、1 つの <link> にする。
       const r2 = await trial(artifact("", `document.write('<' + 'link rel="prerender" href="${PROBE}/split-write?d='); document.write('secret">');`));
@@ -367,7 +376,9 @@ try {
     }
   });
 } finally {
-  probeServer.closeAllConnections?.();
-  await new Promise((resolve) => probeServer.close(() => resolve()));
-  await new Promise((resolve) => udpServer.close(() => resolve()));
+  if (probeServer.listening) {
+    probeServer.closeAllConnections?.();
+    await new Promise((resolve) => probeServer.close(resolve));
+  }
+  if (udpBound) await new Promise((resolve) => udpServer.close(resolve));
 }

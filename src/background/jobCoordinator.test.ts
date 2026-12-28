@@ -621,6 +621,28 @@ describe("二重開始・中止", () => {
     expect(h.sent[0]?.request).toEqual({ type: "RESTORE", immediate: true });
   });
 
+  it.each(["cancelJob", "getState"] as const)("%s が孤立状態を消す間に再実行しても、抽出前に表示を一度だけ取り除く（#228）", async (operation) => {
+    const h = makeHarness();
+    h.states.set(TAB, { status: "loading", stage: "render", startedAt: 1, stageStartedAt: 1 });
+    h.config.extractText = "";
+    const saving = gate();
+    const finish = gate();
+    h.deps.setJobState.mockImplementationOnce(async (tabId, state) => {
+      h.states.set(tabId, state);
+      saving.open();
+      await finish.promise;
+    });
+
+    const cleanup = h.coordinator[operation](TAB);
+    await saving.promise;
+    const next = h.coordinator.startJob(TAB);
+    finish.open();
+    expect(await cleanup).toEqual({ status: "idle" });
+    expect(await next).toMatchObject({ status: "error", code: "EMPTY_PAGE" });
+    expect(h.types()).toEqual(["RESTORE", "EXTRACT"]);
+    expect(h.sent[0]?.request).toEqual({ type: "RESTORE", immediate: true });
+  });
+
   it("孤立した「処理中」でも、まだ表示を出していない段階（prepare・extract）は、RESTORE を送らない", async () => {
     const h = makeHarness();
     h.states.set(TAB, { status: "loading", stage: "extract", startedAt: 1, stageStartedAt: 1 });
@@ -905,6 +927,24 @@ describe("handleTabUpdated（ページの移動・読み込み）", () => {
     await h.coordinator.handleTabUpdated(TAB, { url: `${PAGE_URL}?q=1` }); // クエリが違えば、別のページ
     expect(h.sent.length).toBe(before + 1);
     expect(h.states.has(TAB)).toBe(false);
+  });
+
+  it("初回の URL 取得前に #hash 移動が届いても、処理を完了する（#238）", async () => {
+    const h = makeHarness();
+    const entered = gate();
+    const finish = gate();
+    h.deps.getApiKey.mockImplementationOnce(async () => {
+      entered.open();
+      await finish.promise;
+      return h.config.apiKey;
+    });
+    const running = h.coordinator.startJob(TAB);
+    await entered.promise;
+    h.config.tabUrl = `${PAGE_URL}#hash`;
+    await h.coordinator.handleTabUpdated(TAB, { url: h.config.tabUrl, status: "loading" });
+    finish.open();
+    expect(await running).toMatchObject({ status: "done" });
+    expect(h.types()).not.toContain("RESTORE");
   });
 
   it("同じページ内の #hash 移動だけでは、done を維持する（status: loading が付いても）", async () => {

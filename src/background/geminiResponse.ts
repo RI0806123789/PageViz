@@ -135,7 +135,7 @@ export interface ChunkContent {
   finishReason: string | undefined;
 }
 
-/** 逐次の応答の 1 チャンクを読む。途中で返されたエラーと、入力のブロックは、GeminiError にする。 */
+/** 逐次の応答の 1 チャンクを読む。エラー・入力のブロック・異常終了は本文を渡す前に GeminiError にする。 */
 export function readChunk(chunk: GeminiResponseBody, secrets: string[]): ChunkContent {
   // 応答の途中で返されるエラー（HTTP ステータスは 200 のまま）
   if (chunk.error) {
@@ -146,9 +146,11 @@ export function readChunk(chunk: GeminiResponseBody, secrets: string[]): ChunkCo
   throwIfBlocked(chunk);
 
   const candidate = Array.isArray(chunk.candidates) ? chunk.candidates[0] : undefined;
+  const finishReason = typeof candidate?.finishReason === "string" && candidate.finishReason ? candidate.finishReason : undefined;
+  checkAbnormalFinishReason(finishReason);
   return {
     delta: extractCandidateText(candidate?.content?.parts),
-    finishReason: typeof candidate?.finishReason === "string" && candidate.finishReason ? candidate.finishReason : undefined,
+    finishReason,
   };
 }
 

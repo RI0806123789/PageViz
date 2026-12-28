@@ -193,6 +193,7 @@ export async function runScreenChecks({ check, send, setResult, openArticle, vie
     check(`L: [${main}] 例外が出ない`, errors.length === 0, errors.join(" / "));
     await send({ type: "RESTORE", tabId });
     await overlayGone(page, 5000);
+    await wipe.detach();
     await page.close();
   }
 

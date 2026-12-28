@@ -251,7 +251,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
 
     await forEachChunk(response, async (chunk) => {
       const content = readChunk(chunk, secrets);
-      if (content.finishReason) finishReason = content.finishReason;
+      if (content.finishReason && finishReason !== "MAX_TOKENS") finishReason = content.finishReason;
       const { delta } = content;
       if (!delta) return;
       if (!bodyStarted) {

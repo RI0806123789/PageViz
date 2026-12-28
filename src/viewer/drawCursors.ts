@@ -99,7 +99,9 @@ export function createDrawCursors(doc: Document, view: Window, isLive: (el: Elem
         const name = KIND_CLASS[step.kind];
         cursor.animation ??= step.el.getAnimations().find((item): item is CSSAnimation =>
           (item as CSSAnimation).animationName === name);
-        if (cursor.animation) break;
+        // animationend / animationcancel が届く前でも次のステップへ進む（#230）。
+        const state = cursor.animation?.playState;
+        if (cursor.animation && state !== "finished" && state !== "idle") break;
       }
       cursor.animation = undefined;
       step = cursor.steps[++cursor.index];

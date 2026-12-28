@@ -56,6 +56,32 @@ const cursorShapes = (): SVGElement[] => {
 };
 
 describe("カーソルの更新", () => {
+  it.each(["finished", "idle"])("表の外枠が %s になると、終了通知を待たずに行へ進む（#230）", (state) => {
+    const table = document.createElement("table");
+    const row = table.insertRow();
+    document.body.append(table);
+    measure.rect.set(table, () => new DOMRect(10, 20, 100, 40));
+    measure.rect.set(row, () => new DOMRect(10, 20, 100, 20));
+    const animation = {
+      animationName: "pv-frame",
+      playState: "running",
+      effect: { getComputedTiming: () => ({ localTime: 100, progress: animation.playState === "running" ? 0.5 : null }) },
+    };
+    Object.defineProperty(table, "getAnimations", { value: () => [animation] });
+    const cursors = createDrawCursors(document, window, () => true);
+    cursors.track([{ el: table, kind: "frame" }, { el: row, kind: "sweep" }]);
+    runFrame();
+    const shape = cursorShapes()[0]!;
+    expect(shape.getAttribute("transform")).toBe("translate(110 60) scale(1 1)");
+
+    animation.playState = state;
+    runFrame();
+    expect(shape.getAttribute("transform")).toBe("translate(60 30) scale(1 1)");
+    expect(shape.hasAttribute("display")).toBe(false);
+    expect(shape.parentElement!.querySelector(".pv-table-outline")!.hasAttribute("display")).toBe(false);
+    cursors.clear();
+  });
+
   it("1 本のカーソルの位置の計算が失敗しても、ほかの図表のカーソルは動き続ける", () => {
     const good = document.createElement("tr");
     const bad = document.createElement("tr");

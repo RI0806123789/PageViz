@@ -62,6 +62,56 @@ describe("useOptionsController", () => {
     expect(hook.current()).toMatchObject({ apiKey: KEY, models: MODELS, busy: false, consented: true });
   });
 
+  it("初期読み込みが遅れても、別の画面で変えたキーと同意、新しい一覧の選択を保つ", async () => {
+    const { deps, store, emit } = makeDeps();
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    vi.mocked(deps.getApiKey).mockReturnValueOnce(pending.then(() => KEY));
+    vi.mocked(deps.hasConsent).mockReturnValueOnce(pending.then(() => false));
+    const hook = render(deps);
+    store.apiKey = NEW_KEY;
+    emit("apiKey", "consent");
+    await flush();
+    expect(hook.current()).toMatchObject({ apiKey: NEW_KEY, models: MODELS, consented: true });
+
+    release();
+    await flush();
+    expect(deps.listModels).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(deps.listModels).mock.calls[0]![0]).toBe(NEW_KEY);
+    expect(hook.current()).toMatchObject({
+      apiKey: NEW_KEY, models: MODELS, selectedModel: "gemini-a", consented: true, busy: false,
+    });
+  });
+
+  it("初期読み込み中にモデルだけが変わったら、初期のキーで一覧を取り、新しいモデルを選ぶ", async () => {
+    const { deps, store, emit } = makeDeps({ apiKey: KEY });
+    let release!: (model: string) => void;
+    vi.mocked(deps.getSavedModel).mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    const hook = render(deps);
+    store.model = "gemini-a";
+    emit("settings");
+    await flush();
+    release("old");
+    await flush();
+    expect(hook.current()).toMatchObject({
+      apiKey: KEY, models: MODELS, savedModel: "gemini-a", selectedModel: "gemini-a", consented: true, busy: false,
+    });
+  });
+
+  it("初回の一覧が届く前にモデルが変更されたら、最新の選択で警告を判定する", async () => {
+    const { deps, store, emit } = makeDeps({ apiKey: KEY, model: "old" });
+    let release!: (list: ModelInfo[]) => void;
+    vi.mocked(deps.listModels).mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    const hook = render(deps);
+    await flush();
+    store.model = "gemini-a";
+    emit("settings");
+    await flush();
+    release(MODELS);
+    await flush();
+    expect(hook.current()).toMatchObject({ savedModel: "gemini-a", selectedModel: "gemini-a", notice: { kind: "ok" } });
+  });
+
   it("別の画面でキーが消されたら、一覧を捨てる。同意の取り消しにも追従する", async () => {
     const { deps, store, emit } = makeDeps({ apiKey: KEY });
     const hook = render(deps);

@@ -62,6 +62,7 @@ export async function runShapesChecks({ check, send, setResult, pixel, openArtic
 
     await send({ type: "RESTORE", tabId });
     await overlayGone(page, 3000);
+    await wipe.detach();
     await page.close();
   }
 
@@ -108,6 +109,7 @@ export async function runShapesChecks({ check, send, setResult, pixel, openArtic
     check("I: 例外が出ない", errors.length === 0, errors.join(" / "));
     await send({ type: "RESTORE", tabId });
     await overlayGone(page, 3000);
+    await wipe.detach();
     await page.close();
   }
 
@@ -190,6 +192,7 @@ export async function runShapesChecks({ check, send, setResult, pixel, openArtic
     check("J: 例外が出ない", errors.length === 0, errors.join(" / "));
     await send({ type: "RESTORE", tabId });
     await overlayGone(page, 3000);
+    await wipe.detach();
     await page.close();
   }
 }

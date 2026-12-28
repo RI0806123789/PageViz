@@ -178,6 +178,19 @@ describe("startDrawing（一括）", () => {
     expect(hasDrawStyle()).toBe(false);
   });
 
+  it("display: contents は観測せず、可視要素の完了で描画を解除する（#231）", () => {
+    const [p] = setup('<div style="display:contents">本文</div><p>段落</p>') as [Element];
+    const drawing = startDrawing(doc)!;
+    drawing.play();
+    expect([...observer().observed]).toEqual([p]);
+
+    observer().enter(p);
+    finishAnimation(p);
+
+    expect(armed()).toBe(false);
+    expect(hasDrawStyle()).toBe(false);
+  });
+
   it("display:none のメディア要素だけの文書は、対象なしとして null を返す（#115）", () => {
     setup('<img style="display:none" alt="非表示"><canvas style="display:none"></canvas>');
 

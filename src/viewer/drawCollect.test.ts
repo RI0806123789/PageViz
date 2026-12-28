@@ -42,6 +42,16 @@ describe("網点の面（#206）", () => {
 });
 
 describe("文章・入れ物・表・メディア", () => {
+  it("display: contents を通してブロック子を判定し、段落内の文字はまとめて描く（#231）", () => {
+    document.body.innerHTML =
+      '<main><div style="display:contents"><p><span style="display:contents">強調</span>本文</p></div></main>';
+    const { context, units } = createContext();
+
+    collectChildren(document.body, context);
+
+    expect(units.map((unit) => unit.root.localName)).toEqual(["p"]);
+  });
+
   it("文字のある段落は、それ自身が 1 つの単位（現れる）になる。空の箱は対象にしない", () => {
     document.body.innerHTML = "<p>本文</p><div></div><p>  </p>";
     const { context, units } = createContext();
