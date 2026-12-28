@@ -14,9 +14,16 @@ const cells = [...doc.querySelectorAll("mxCell")];
 const geometryOf = (cell) => {
   const g = cell.querySelector("mxGeometry");
   if (!g) return null;
-  const [x, y, width, height] = ["x", "y", "width", "height"].map((name) => Number(g.getAttribute(name)));
-  return Number.isFinite(x + y + width + height) ? { x, y, width, height } : null;
+  const values = ["x", "y", "width", "height"].map((name) => {
+    const raw = g.getAttribute(name)?.trim();
+    return raw ? Number(raw) : NaN;
+  });
+  const [x, y, width, height] = values;
+  return values.every(Number.isFinite) && width > 0 && height > 0 ? { x, y, width, height } : null;
 };
+
+const sourceNames = (text) =>
+  [...text.matchAll(/(?<![A-Za-z0-9_.-])[A-Za-z][A-Za-z0-9_-]*\.tsx?(?![A-Za-z0-9_-])/g)].map((m) => m[0]);
 
 const vertices = cells.filter((c) => c.getAttribute("vertex") === "1");
 const edges = cells.filter((c) => c.getAttribute("edge") === "1");
@@ -26,6 +33,23 @@ const parts = vertices.filter((c) => !isLane(c) && !["title", "subtitle"].includ
 const lanes = vertices.filter(isLane);
 
 describe("PageViz-flow.drawio の構造", () => {
+  it("原点を許容し、属性の欠落・空白・非有限値・正でない寸法を拒む", () => {
+    const cell = new DOMParser().parseFromString('<mxCell><mxGeometry x="0" y="0" width="1" height="1"/></mxCell>', "text/xml");
+    const g = cell.querySelector("mxGeometry");
+    expect(geometryOf(cell)).toEqual({ x: 0, y: 0, width: 1, height: 1 });
+    for (const [name, value] of [["x", null], ["y", " "], ["x", "Infinity"], ["width", "0"], ["height", "-1"]]) {
+      const original = g.getAttribute(name);
+      if (value === null) g.removeAttribute(name);
+      else g.setAttribute(name, value);
+      expect(geometryOf(cell)).toBeNull();
+      g.setAttribute(name, original);
+    }
+  });
+
+  it("ハイフン入りのファイル名を途中で切らない", () => {
+    expect(sourceNames("src/background/dev-key.ts と my-ui.tsx")).toEqual(["dev-key.ts", "my-ui.tsx"]);
+  });
+
   it("XML として読め、図の部品とエッジがある", () => {
     expect(doc.querySelector("parsererror")).toBeNull();
     expect(parts.length).toBeGreaterThan(20);
@@ -46,7 +70,7 @@ describe("PageViz-flow.drawio の構造", () => {
   });
 
   it("すべての部品が座標と大きさを持つ", () => {
-    expect(parts.filter((c) => geometryOf(c) === null).map((c) => c.getAttribute("id"))).toEqual([]);
+    expect([...parts, ...lanes].filter((c) => geometryOf(c) === null).map((c) => c.getAttribute("id"))).toEqual([]);
   });
 
   it("部品どうしが重ならない（ノードの重なりなし）", () => {
@@ -64,10 +88,11 @@ describe("PageViz-flow.drawio の構造", () => {
   });
 
   it("すべての部品が、いずれかのレーンの中に収まっている", () => {
-    const laneBoxes = lanes.map(geometryOf);
+    const laneBoxes = lanes.map(geometryOf).filter(Boolean);
     const outside = parts
       .filter((c) => {
         const g = geometryOf(c);
+        if (!g) return true;
         return !laneBoxes.some(
           (lane) => g.x >= lane.x && g.y >= lane.y && g.x + g.width <= lane.x + lane.width && g.y + g.height <= lane.y + lane.height,
         );
@@ -140,7 +165,7 @@ describe("PageViz-flow.drawio の構造", () => {
       }
     };
     walk(path.join(process.cwd(), "src"));
-    const written = [...text.matchAll(/(?<![A-Za-z0-9_.])([A-Za-z][A-Za-z0-9_]*\.tsx?)(?![A-Za-z0-9_])/g)].map((m) => m[1]);
+    const written = sourceNames(text);
     expect(written.length).toBeGreaterThan(5);
     expect(written.filter((name) => !files.has(name))).toEqual([]);
 
