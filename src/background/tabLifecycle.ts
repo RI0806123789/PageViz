@@ -58,7 +58,7 @@ export function createTabLifecycle(store: TabStateStore, deps: TabLifecycleDeps)
       tabUrls.set(tabId, changeInfo.url);
       const next = stripHash(changeInfo.url);
       if (inMemory !== undefined && stripHash(inMemory) === next) return;
-      // 初回の URL 確認前なら、これから最新のページを確認・抽出する（#238）。
+      // 初回の URL 取得中なら、runJob が開始時の URL とこの通知を比較する（#238）。
       const running = store.running(tabId);
       if (inMemory === undefined && running && !running.cancelled && !running.injected) return;
       let prevStreamId = store.latest(tabId)?.streamId;
