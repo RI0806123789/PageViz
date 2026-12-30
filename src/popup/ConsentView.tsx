@@ -1,3 +1,4 @@
+import { AI_NOTICE_TEXT } from "../shared/constants";
 import { Header } from "../ui/Header";
 
 interface Props {
@@ -11,27 +12,28 @@ export function ConsentView({ disabled = false, onAccept, onCancel }: Props) {
   return (
     <div className="panel">
       <Header sub="実行の前に、ご確認ください" />
-      <div className="card">
+      <div className="card consent">
         <h2>ページ内容の送信について</h2>
+        <p>
+          ご利用は<strong>18 歳以上</strong>の方に限ります。
+          <a href="https://aistudio.google.com/docs/terms" target="_blank" rel="noopener noreferrer">Gemini API 追加利用規約</a>
+          をご確認ください。
+        </p>
         <ul>
           <li>
-            実行すると、表示中のページの<strong>タイトル・URL・本文テキスト</strong>が、Google の
-            Gemini API へ送信されます。
-          </li>
-          <li>送信にはご自身の API キーを使います。キーはこのブラウザ内にだけ保存されます。</li>
-          <li>
-            <strong>無料枠では、送った内容と結果が Google の製品改善に使われ、人が確認することがあります。</strong>
+            このページの<strong>タイトル・URL（パスを含む）・本文</strong>を Google の Gemini API に送ります。送信後は取り消せません。
           </li>
           <li>
-            個人情報や機密情報を含むページ（メール、ネットバンキング、社内ページなど）では使用しないでください。
+            ご自身の API キーをこのブラウザ内に暗号化せず保存します。EEA・スイス・英国では課金を有効にしたキーだけを使ってください。
           </li>
           <li>
-            生成結果は公開・再配布せず、対象サイトの規約と法令を守ってください。
+            <strong>無料枠では、送信内容と結果が Google の製品改善に使われ、人が確認することがあります。</strong>
+            有料サービスでは製品改善に使われません。
           </li>
+          <li>個人情報や機密情報を含むページでは使わないでください。</li>
+          <li>生成結果は公開・再配布せず、対象サイトの規約と法令を守ってください。</li>
         </ul>
-        <p className="muted">
-          有料サービスでは改善に使われません。詳細は Gemini API の利用規約を確認してください。
-        </p>
+        <p>{AI_NOTICE_TEXT}</p>
       </div>
       <div className="row">
         <button type="button" disabled={disabled} onClick={onCancel}>

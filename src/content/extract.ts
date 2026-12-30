@@ -8,7 +8,7 @@ import { sanitizeTitle, sanitizeUrlForPrompt } from "../shared/pageMeta";
 import { sliceSafe } from "../shared/text";
 import { docBody, docRoot, docTitle, elClosest, parentElementOf, queryAllIn } from "./dom";
 import { inlineText, normalize, serializeBlocks } from "./serialize";
-import { HEADING_NOISE_SELECTOR, type PrunedClone, cleanClone, combinePruned } from "./visibility";
+import { HEADING_NOISE_SELECTOR, type PrunedClone, cleanClone, combinePruned, isEditable } from "./visibility";
 
 // ホストページは、名前つきの要素で、文書とフォームの組み込みのプロパティを覆い隠せる（DOM Clobbering。#46）。
 // 文書と、フォームでありうる要素（生きた DOM の要素・祖先・ルートの候補）には、./dom の関数を使うこと
@@ -80,10 +80,13 @@ function headingTitle(doc: Document, root: PrunedClone | null): string {
 export function extractPage(doc: Document, maxChars: number = MAX_PAGE_CHARS): ExtractedPage {
   const root = pickCleanedRoot(doc);
   const { text, truncated } = truncate(root ? serializeBlocks(root) : "", maxChars);
+  // document.title は本文の刈り取りを通らない。編集可能な <title> も送信しない。
+  const titleElement = queryAllIn(doc, "title").find((el) => el instanceof HTMLTitleElement);
+  const title = titleElement && isEditable(titleElement) ? "" : normalize(docTitle(doc));
 
   return {
     // タイトルと URL は、そのまま Gemini へ送られる。ここで整形する（URL のユーザー情報・クエリ・フラグメントを除く。長さの上限）。
-    title: sanitizeTitle(normalize(docTitle(doc)) || headingTitle(doc, root)),
+    title: sanitizeTitle(title || headingTitle(doc, root)),
     url: sanitizeUrlForPrompt(doc.location?.href ?? ""),
     text,
     truncated,

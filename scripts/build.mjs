@@ -50,6 +50,8 @@ try {
     plugins: [react()],
     build: {
       outDir: "dist",
+      // UI に含まれる React・React DOM・scheduler の著作権表示とライセンス全文を同梱する。
+      license: { fileName: "THIRD_PARTY_LICENSES.md" },
       emptyOutDir: false,
       watch: watchOption,
       rolldownOptions: {

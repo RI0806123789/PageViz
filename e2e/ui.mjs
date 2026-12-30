@@ -1,7 +1,7 @@
 // E2E: ポップアップ（同意・API キー誘導）と設定画面（保存・削除・同意取り消し）の動作を検証する。
 // 事前に: npm run build && npx playwright install chromium
 // 画面の画像は、shots（runSuite。PAGEVIZ_OUT_DIR を指定したときだけ残る）に書く。
-import { CONSENT_VERSION, clearAllStorage } from "./helpers/shared.mjs";
+import { AI_NOTICE_TEXT, CONSENT_VERSION, clearAllStorage } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 import { checkOptionsPage } from "./helpers/uiOptions.mjs";
 
@@ -23,8 +23,13 @@ await runSuite("ui", { patchManifest: false, launch: { viewport: { width: 360, h
 
   await popup.getByRole("button", { name: "ページを図解する" }).click();
   await popup.getByRole("button", { name: "同意して実行" }).waitFor();
-  await popup.screenshot({ path: `${shots}/popup-consent.png` });
+  await popup.screenshot({ path: `${shots}/popup-consent.png`, fullPage: true });
   ok("未同意なら同意画面が出る", true);
+  ok("同意前に AI 生成と誤りの可能性を示す", await popup.getByText(AI_NOTICE_TEXT, { exact: true }).isVisible());
+  const terms = popup.getByRole("link", { name: "Gemini API 追加利用規約" });
+  ok("同意前に 18 歳以上の条件と公式規約へのリンクを示す",
+    await popup.getByText("18 歳以上").isVisible() && await terms.isVisible()
+      && await terms.getAttribute("href") === "https://aistudio.google.com/docs/terms");
 
   await popup.getByRole("button", { name: "キャンセル" }).click();
   await popup.getByRole("button", { name: "ページを図解する" }).waitFor();

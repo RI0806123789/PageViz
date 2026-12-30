@@ -88,6 +88,8 @@ a:hover { text-decoration-color: var(--fg); }
   padding: 18px;
   display: flex; flex-direction: column; gap: 12px;
 }
+.consent { font-size: 13px; line-height: 1.55; gap: 10px; padding: 16px; }
+.consent a { display: inline-block; text-decoration-color: currentColor; }
 .row { display: flex; gap: 8px; }
 .row > * { flex: 1; }
 

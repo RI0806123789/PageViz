@@ -2,9 +2,9 @@
 // 途中の表示・失敗・中止・利用者による解除・打ち切り（MAX_TOKENS）・「視覚効果を減らす」を検証する。
 // 事前に: npm run build && npx playwright install chromium
 //   元のページ = 橙（#ffe4b5）、結果の単位 = 青（#0b3d91）・赤（#b00020）・緑（#1b7f3b）の 200px の帯
-import { clickOverlayClose, DESKTOP_LAUNCH, findViewerFrame, hasOverlay, openSender, overlayGone, overlayShown, seedStorage, serveHtml, sleep, sseEvent as event, openArticlePage, tallArticle, waitForStage as waitForStageOf, waitForViewerFrame } from "./helpers/shared.mjs";
+import { AI_NOTICE_TEXT, clickOverlayClose, DESKTOP_LAUNCH, findViewerFrame, hasOverlay, openSender, overlayGone, overlayShown, seedStorage, serveHtml, sleep, sseEvent as event, openArticlePage, tallArticle, waitForStage as waitForStageOf, waitForViewerFrame } from "./helpers/shared.mjs";
 import { createPixelReader, near } from "./helpers/pixels.mjs";
-import { overlayElement } from "./helpers/shadow.mjs";
+import { overlayBox, overlayElement, waitOverlayRevealed } from "./helpers/shadow.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 import { holdDrawOnStart, isArmed, waitDrawSettled, cursorTips, scrollThroughDrawing, seekDrawStep } from "./helpers/drawing.mjs";
 
@@ -115,6 +115,10 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     check("A: 最初の単位を描き終えても、生成の途中は、隠れた状態を片付けない（続きを描くため）", await isArmed(viewer));
     check("A: 続きの到着を待っている間は、描き終えた図のカーソルが消える", (await viewer.locator(".pv-cursor").count()) === 0);
     check("A: 最初の画面は、最初の単位（青）", near(await pixel(page, 640, 100), BLUE), `${await pixel(page, 640, 100)}`);
+    const ai = await overlayElement(page, "ai-notice");
+    const box = await overlayBox(page, "ai-notice");
+    check("A: 生成の途中から、Shadow DOM に AI 生成と誤りの可能性を表示する",
+      ai.text === AI_NOTICE_TEXT && box && box.right > box.left && box.bottom > box.top);
 
     // 次の単位を保留し、viewer 自身の同期書き込みが終わった時点の保護を確認する（#209・#210）。
     const guards = await viewer.evaluate(async () => {
@@ -168,6 +172,8 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     await scrollThroughDrawing(viewer); // 画面の外の図表は、画面に入るまで描かない
     await waitDrawSettled(viewer, 8000).catch(() => {});
     check("A: すべて描き終えたら、隠れた状態が残らない", !(await isArmed(viewer)));
+    check("A: 生成が完了し、スクロールした後も AI の注意書きが同じ位置に残る",
+      JSON.stringify(await overlayBox(page, "ai-notice")) === JSON.stringify(box));
     check("A: 追記した図表の描画後も、すべてのカーソルが取り除かれる", (await viewer.locator(".pv-cursor").count()) === 0);
     const done = [await pixel(page, 640, 100), await pixel(page, 640, 300), await pixel(page, 640, 500)];
     check("A: 完成形: 3 つの単位（青・赤・緑）が、上から順に並ぶ",
@@ -278,6 +284,14 @@ await runSuite("stream", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, 
     // 通知は、生成物の文書（viewer）の中ではなく、オーバーレイの Shadow DOM（closed）の中に出る。生成物は、隠せない。
     const notice = await overlayElement(page, "notice");
     check("E: 「ここで打ち切られました」が、オーバーレイの通知として表示される（隠れていない）", notice.found && !notice.hidden && /ここで打ち切られました/.test(notice.text ?? ""), JSON.stringify(notice));
+    await waitOverlayRevealed(page);
+    const ai = await overlayBox(page, "ai-notice");
+    const banner = await overlayBox(page, "notice");
+    check("E: 打ち切りの通知で AI の注意書きが隠れない", ai && banner && ai.bottom < banner.top);
+    const dismiss = await overlayBox(page, "notice-close");
+    if (dismiss) await page.mouse.click((dismiss.left + dismiss.right) / 2, (dismiss.top + dismiss.bottom) / 2);
+    check("E: 打ち切りの通知だけを閉じても AI の注意書きは消えない",
+      (await overlayElement(page, "notice")).hidden && !!(await overlayBox(page, "ai-notice")));
     check("E: 通知は、生成物の文書の中には、出ない", await viewer.evaluate(() => !document.querySelector(".viz-notice") && !(document.body?.textContent ?? "").includes("打ち切られました")));
     check("E: 文書が閉じられる", (await viewer.evaluate(() => document.readyState)) === "complete");
     await scrollThroughDrawing(viewer); // 画面の外の図表は、画面に入るまで描かない

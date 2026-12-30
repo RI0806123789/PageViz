@@ -1,11 +1,13 @@
 // E2E: 実際の Chromium に dist を読み込み、Gemini 応答だけを差し替えて、抽出 → 生成 → 上書き表示 → 復元と各エラー経路を検証する。
 // 事前に: npm run build && npx playwright install chromium
-import { clickOverlayClose, consentValue, findViewerFrame, hasOverlay, openSender, overlayGone, setStorage as setStorageIn, tabIdOf as tabIdOfPattern } from "./helpers/shared.mjs";
+import { CONSENT_VERSION, clickOverlayClose, consentValue, findViewerFrame, hasOverlay, openSender, overlayGone, setStorage as setStorageIn, tabIdOf as tabIdOfPattern } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 import { checkStorageAccess } from "./helpers/storageAccess.mjs";
 
 const ARTICLE = `<!doctype html><html lang="ja"><head><title>テスト記事</title></head><body>
 <nav>ナビ</nav><main><h1>ブログの見出し</h1>
+<div contenteditable><p>書きかけの返信</p><span contenteditable="false">公開済みの引用</span></div>
+<div contenteditable="plaintext-only">未送信のメモ</div>
 <p>${"これはテスト用の本文です。".repeat(30)}</p>
 <ul><li>要点1</li><li>要点2</li></ul></main><footer>フッター</footer></body></html>`;
 
@@ -64,6 +66,8 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   check("API キーは URL でなくヘッダー", !calls[0].url.includes("dummy-key") && calls[0].headers["x-goog-api-key"] === "dummy-key");
   check("本文に見出し・リストが含まれる", userText.includes("# ブログの見出し") && userText.includes("- 要点1"));
   check("ナビ・フッターは送信されない", !userText.includes("ナビ") && !userText.includes("フッター"));
+  check("編集欄の下書きはリクエストに含めず、編集不可の引用は残す",
+    !calls[0].body.includes("書きかけの返信") && !calls[0].body.includes("未送信のメモ") && userText.includes("公開済みの引用"));
   check("送信するページ URL はクエリ・フラグメントを含まない", userText.includes(`URL: ${url("/article")}\n`));
   check("クエリ内の認証情報がリクエスト本文に残らない", !calls[0].body.includes("dummy-token") && !calls[0].body.includes("dummy-code"));
   check("元ページの URL は変えない", page.url() === articleUrl);
@@ -158,7 +162,7 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   const noKey = await send({ type: "START", tabId });
   check("キー未設定は NO_API_KEY", noKey.status === "error" && noKey.code === "NO_API_KEY");
   await setStorage({ apiKey: "dummy-key" });
-  await setStorage({ consent: consentValue(0) }); // 古い版（現行の版は 1 以上）
+  await setStorage({ consent: consentValue(CONSENT_VERSION - 1) });
   const oldConsent = await send({ type: "START", tabId });
   check("古い同意バージョンは再同意を要求", oldConsent.status === "error" && oldConsent.code === "NO_CONSENT");
   await setStorage({ consent: consentValue() });
