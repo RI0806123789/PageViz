@@ -115,7 +115,7 @@ PageViz/
 │   ├── shared/       共通のコード（メッセージ型、ストレージ、定数、Gemini のエラー・モデル一覧）
 │   └── ui/           画面の共通部品（ヘッダー、ロゴ）とスタイル（ui.css）
 ├── public/           manifest.json、shell.html、viewer.html、icons/（dist/ にコピーされる）
-├── docs/             自作デモ記事、公開用画像、公開前の確認手順
+├── docs/             自作デモ記事、公開用画像、公開前の確認手順、リリースノート
 ├── assets/           アイコンの元画像（icon.svg）
 ├── e2e/              実 Chromium で拡張機能を動かす検証（Playwright。共通の部品は helpers/）
 ├── scripts/          ビルド（build.mjs）、アイコン生成、プライバシーチェック、図解の計測（measure.mjs。集計は measureAnalyze.mjs）

@@ -245,8 +245,9 @@ function pruneHidden(live: Element, clone: Element, opacity: number, scale: Tran
     const el = liveNode as Element;
     if (elMatches(el, NOISE_SELECTOR)) return;
     const childEditable = editable ? !elMatches(el, READ_ONLY) : elMatches(el, EDITABLE);
-    // 編集欄には画像の代替テキストも含まれる。編集不可の子孫がなければまとめて外す。
-    if (!editable && childEditable && !queryAllUnder(el, READ_ONLY).length) {
+    // 編集不可の子孫がない編集欄はまとめて外す。表の行・セルとリスト項目は、
+    // 結合セルの位置と項目番号を保つため、要素を残して下書きの文字・画像だけを除く。
+    if (!editable && childEditable && !elMatches(el, "tr, th, td, li") && !queryAllUnder(el, READ_ONLY).length) {
       removeChildOf(clone, cloneNode);
       return;
     }

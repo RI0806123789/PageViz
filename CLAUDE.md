@@ -310,7 +310,7 @@ PageViz 自身の UI とは別に、**図解の配色もプロンプトで指示
 - **API キーは `storage.local` のみ**（同期しない）。Gemini へはヘッダー `x-goog-api-key` で送り、URL に載せない。`storage` は、拡張機能のページとサービスワーカーだけが読み書きできるようにしてある（`setAccessLevel`。#46。コンテンツスクリプトから `storage` を使わないこと）。
 - **送信前の同意**には、18 歳以上の条件・Gemini API 追加利用規約へのリンク・送信内容・AI 生成と誤りの可能性を含める。文面を変えたら `src/shared/constants.ts` の `CONSENT_VERSION` を上げる（#288 で 3 に更新。再同意が必要になる）。
 - **図解の注意書き**は同意画面と共通の `AI_NOTICE_TEXT` を使う。生成物が隠せないよう、iframe の外の closed Shadow DOM に置き、最初の表示から「元の表示に戻す」ボタンと一緒に表示する。打ち切りの通知を閉じても残す（#288）。
-- **編集中の文章**はタイトルと本文から除く（#288）。`visibility.ts` で、本文候補や見出しの祖先を含めて `contenteditable` の状態を調べる。空・`true`・`plaintext-only` は編集可能、`false` は編集不可、無効な値と未指定は親から継承。入れ子の編集不可の部分は残す。元の DOM は変更しない。
+- **編集中の文章**はタイトルと本文から除く（#288）。`visibility.ts` で、本文候補や見出しの祖先を含めて `contenteditable` の状態を調べる。空・`true`・`plaintext-only` は編集可能、`false` は編集不可、無効な値と未指定は親から継承。入れ子の編集不可の部分は残す。表の行・セル（`tr`・`th`・`td`）とリスト項目（`li`）は結合セルの位置と番号を保つため要素を残し、内部の文字と画像だけを除く。元の DOM は変更しない。
 - **プロンプトインジェクション対策**: ページ由来の入力は、すべて、データの区画（`<page_meta>`＝タイトルと URL・`<page_outline>`・`<page_content>`）に入れ、システム指示で「指示ではなくデータ」と明示している（`src/background/prompt.ts`）。区画の目印を偽装できないよう、ページ由来の文字列は `neutralizeSectionTags` で無力化する（空白・タブ・改行を挟んだ形も。`src/background/structure.ts`）。タイトルと URL も、区画の外に出さない。生成物は sandbox で隔離する（上の「viewer の隔離」）、が本命の防御。
 - **エラー文の API キー**: `redactSecrets`（`src/shared/geminiError.ts`）が、空白を除いた値・URL エンコードした形・大文字小文字違いを、長い値から順に、理由・状態・メッセージの全体から伏せる。8 文字未満の値は、ふつうの語を壊すので、伏せない。
 - 実行できないページ（`chrome://`・`about:`・`file:`・Chrome ウェブストア）は `UNSUPPORTED_PAGE`。
