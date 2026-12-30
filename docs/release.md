@@ -15,7 +15,7 @@ README は UTF-8（BOM なし、LF）へ変換しました。今後、GitHub 上
 | `header-light.png` / `header-dark.png` | 1280 × 640 | README 冒頭。ライト版は GitHub Social Preview 候補 |
 | `comparison-light.png` / `comparison-dark.png` | 1280 × 530 | 元のページと図解の比較。見本であることを画像内にも明記 |
 | `before-light.png` / `before-dark.png` | 1280 × 900 | 自作デモ記事の実画面 |
-| `after-light.png` / `after-dark.png` | 1280 × 900 | 拡張機能で手書きの見本を重ねた実画面。右上に解除ボタン |
+| `after-light.png` / `after-dark.png` | 1280 × 900 | 拡張機能で手書きの見本を重ねた実画面。右上に AI 生成の注意書きと解除ボタン |
 | `consent.png` | 380 × 680 | 初回実行時の送信同意画面 |
 | `icon-review.png` | 800 × 240 | ライト・ダーク背景で 16 / 32 / 48 / 128px の現行アイコンを実寸確認 |
 
@@ -43,16 +43,21 @@ npm run docs:images
 
 GitHub Social Preview は、公開時に Settings → General → Social preview から `header-light.png` を設定できます。コミットしただけでは設定されません。[GitHub のガイド](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/customizing-your-repositorys-social-media-preview)に合わせ、1280 × 640・1 MB 未満の PNG を用意しています（ガイド確認: 2026-12-14）。
 
-## 公開する前・公開した後
+## 公開する前
 
-以下はメンテナーによる公開操作時の確認項目です。この変更では公開設定や報告窓口の設定を変更していません。
+公開すると、コード以外の情報も閲覧できるようになります。個人情報・秘密情報・非公開ページの内容・会話へのリンクが残っていないか、以下の範囲を確認してください。
 
 - [ ] `npm run typecheck`・`npm run lint`・`npm test`・`npm run build` が通ることを確認する。
-- [ ] `npm run privacy` に、リポジトリ外で管理した個人の語も渡し、公開される全履歴を確認する。既定の検査は作業ブランチの差分なので、初回の一般公開前は `npm run privacy -- --all --terms <ファイル>` も必要。
-- [ ] `CLAUDE.md` に記録された、既存の main 履歴の作者メール検出を解決する。0 件になるまで一般公開しない。履歴を書き換える場合は、同文書の確認・退避手順に従う。
+- [ ] `main` と **`main` 以外の全リモートブランチ**について、ブランチ名と各先端の内容・全履歴を確認する。`npm run privacy -- --all --terms <ファイル>` の対象は現在の HEAD からたどれる履歴なので、ブランチごとに実行する。個人の語のファイルはリポジトリ外に置く。
+- [ ] 作者・コミッターのメールアドレスを含め、検出が 0 件になるまで公開しない。履歴を書き換える場合は `CLAUDE.md` の退避・確認手順に従う。
+- [ ] **Issue・PR** は、終了・マージ済みも含めて、タイトル、本文、コメント、レビュー、添付ファイル、[編集履歴](https://docs.github.com/en/communities/moderating-comments-and-conversations/tracking-changes-in-a-comment)を確認する。本文から削除したリンクが以前の版に残っていないかも調べる。
+- [ ] **CI ログ**は、失敗・中断した実行も含めて確認する。GitHub Actions の成果物に含まれるスクリーンショットや計測結果も調べる。
 - [ ] 画像を目視し、API キー・個人情報・非公開ページが写っていないことを確認する（PNG の画素は `privacy` の文字列検査の対象外）。
-- [ ] 配布物は `npm run build` の成果物にし、開発用ビルドを配布しない。
-- [ ] リポジトリの公開時に GitHub Private vulnerability reporting を有効にする。Security → Report a vulnerability の導線と、SECURITY・行動規範の案内を確認する。
+- [ ] 配布には `npm run build` の成果物を使い、開発用ビルドを配布しない。`dist/THIRD_PARTY_LICENSES.md` に React・React DOM・scheduler の著作権表示とライセンス全文があることを確認する。
+
+## 公開した直後
+
+- [ ] Settings → Advanced Security で [Private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository) を有効にする。Security → Advisories に「Report a vulnerability」が表示され、`SECURITY.md` と行動規範の案内から報告画面を開けることを確認する。
 - [ ] Social Preview にヘッダー画像を設定し、README の画像・リンクが GitHub 上で表示されることを確認する。
 
 Chrome ウェブストアへ配布する場合は、データ利用の実装に対応したプライバシーポリシー、Google の取り扱いへの案内、利用規約の要否、ストア用アイコン・スクリーンショット・プロモーション画像、実機での `activeTab` 付与を伴う操作と実際の Gemini 応答を、別途確認します。ここで用意した画像をストア審査に適合済みとは扱いません。
