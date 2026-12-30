@@ -76,6 +76,16 @@ const POSSIBLE_NOISE = [
 
 export const HEADING_NOISE_SELECTOR = `${NOISE_SELECTOR},${POSSIBLE_NOISE}`;
 
+// contenteditable は空・true・plaintext-only で有効。未指定・無効な値なら親の状態を引き継ぐ。
+// 本文候補や見出しの外にある編集欄も調べ、内側で false に戻した部分は残す（#288）。
+const EDITABLE = '[contenteditable=""], [contenteditable="true" i], [contenteditable="plaintext-only" i]';
+const READ_ONLY = '[contenteditable="false" i]';
+
+export function isEditable(el: Element): boolean {
+  const boundary = elClosest(el, `${EDITABLE}, ${READ_ONLY}`);
+  return boundary !== null && !elMatches(boundary, READ_ONLY);
+}
+
 // 名前つきの子が組み込みを覆い隠せる form を、本文ルートの場合も serialize に渡さない。
 function unwrapForm(form: Element): Element {
   const wrapper = createElementIn(ownerDocumentOf(form)!, "div");
@@ -202,7 +212,7 @@ function inspectAncestry(el: Element): Ancestry {
 // live（生きた DOM の要素）と clone（その複製）の、子を並べてたどり、見えないものを clone から取り除く。
 // 不要要素（NOISE_SELECTOR）の中は、後で、まとめて取り除くので、調べない（速度のため）。
 // opacity は、live までの（live 自身を含む）opacity の積。textBackground は、祖先が背景を文字の形に切り抜いているか。
-function pruneHidden(live: Element, clone: Element, opacity: number, scale: Transform, textBackground: boolean): void {
+function pruneHidden(live: Element, clone: Element, opacity: number, scale: Transform, textBackground: boolean, editable: boolean): void {
   const liveNodes = childNodesOf(live);
   // 複製の中のフォームも、名前つきの要素で childNodes を覆い隠せるので、./dom の関数で読む（#122）。
   const cloneNodes = childNodesOf(clone);
@@ -214,7 +224,7 @@ function pruneHidden(live: Element, clone: Element, opacity: number, scale: Tran
   }
   const ownStyle = computedStyleOf(live);
   const clipped = textBackground || (ownStyle !== null && clipsBackgroundToText(ownStyle));
-  const ownTextHidden = ownStyle !== null && hidesOwnText(ownStyle, clipped, textScale(scale));
+  const ownTextHidden = editable || (ownStyle !== null && hidesOwnText(ownStyle, clipped, textScale(scale)));
   const closed = isClosedDetails(live);
   const summary = closed ? firstSummary(liveNodes) : undefined;
 
@@ -234,6 +244,12 @@ function pruneHidden(live: Element, clone: Element, opacity: number, scale: Tran
 
     const el = liveNode as Element;
     if (elMatches(el, NOISE_SELECTOR)) return;
+    const childEditable = editable ? !elMatches(el, READ_ONLY) : elMatches(el, EDITABLE);
+    // 編集欄には画像の代替テキストも含まれる。編集不可の子孫がなければまとめて外す。
+    if (!editable && childEditable && !queryAllUnder(el, READ_ONLY).length) {
+      removeChildOf(clone, cloneNode);
+      return;
+    }
     const style = computedStyleOf(el);
     // 複製ではスタイルシートを参照できないので、カスタム要素の表示種別だけを写す。
     if (style?.display && tagOf(el).includes("-") && cloneNode instanceof HTMLElement) {
@@ -246,11 +262,11 @@ function pruneHidden(live: Element, clone: Element, opacity: number, scale: Tran
       return;
     }
     // 見えない <img> の代替テキスト（extractInline が [画像: …] として拾う）も、取り除く（#46）。
-    if (style && isInvisible(style) && tagOf(el) === "img") {
+    if ((childEditable || (style && isInvisible(style))) && tagOf(el) === "img") {
       removeChildOf(clone, cloneNode);
       return;
     }
-    pruneHidden(el, cloneNode as Element, childOpacity, childScale, clipped);
+    pruneHidden(el, cloneNode as Element, childOpacity, childScale, clipped, childEditable);
   });
 }
 
@@ -261,10 +277,12 @@ export function cleanClone(root: Element, insideArticle = false): PrunedClone | 
   if (elMatches(root, NOISE_SELECTOR) || (withoutView && isHiddenByInlineStyle(root))) return null;
   const ancestry = inspectAncestry(root);
   if (ancestry.hidden) return null;
+  const editable = isEditable(root);
+  if (editable && !queryAllUnder(root, READ_ONLY).length) return null;
   const clone = cloneDeep(root);
 
   // CSS で見えない要素・文字を、先に取り除く（生きた DOM と対応づけられる、複製したままの形のうちに）。
-  pruneHidden(root, clone, ancestry.opacity, ancestry.scale, ancestry.clipsText);
+  pruneHidden(root, clone, ancestry.opacity, ancestry.scale, ancestry.clipsText, editable);
   // 複製の中のフォームも、名前つきの要素で、remove などを覆い隠せるので、./dom の関数で取り除く。
   queryAllUnder(clone, NOISE_SELECTOR).forEach(elRemove);
   if (withoutView) {

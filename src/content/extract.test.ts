@@ -8,6 +8,38 @@ function parse(html: string): Document {
 }
 
 describe("extractPage", () => {
+  it("編集欄の本文・見出し・画像の説明を除き、編集不可の部分は残す（#288）", () => {
+    const doc = parse(`<main><h1>公開<span contenteditable>下書き</span></h1>
+      <div contenteditable="TrUe">下書き<p>下書き<img alt="添付画像"></p>
+        <span contenteditable="inherit">下書き</span>
+        <p contenteditable="FALSE">確定済み<span contenteditable="plaintext-only">下書き</span></p>
+      </div>
+      <p contenteditable="">下書き</p><p contenteditable="false">本文</p></main>`);
+    const page = extractPage(doc);
+    expect(page.title).toBe("公開");
+    expect(page.text).toBe("# 公開\n\n確定済み\n\n本文");
+    expect(doc.querySelector("[contenteditable]")?.textContent).toBe("下書き");
+  });
+
+  it.each(["main", "article", 'div role="main"'])("編集欄の中の %s を本文やタイトルに使わない（#288）", (tag) => {
+    const doc = parse(`<section contenteditable="PLAINTEXT-ONLY"><${tag}><h1>下書き</h1>
+      ${"未送信".repeat(100)}</${tag.split(" ")[0]}></section>
+      <h1>公開</h1><p>本文</p>`);
+    expect(extractPage(doc)).toMatchObject({ title: "公開", text: "# 公開\n\n本文" });
+  });
+
+  it("ページ全体が編集可能でも、編集不可の範囲にある記事を選べる（#288）", () => {
+    const doc = parse(`<body contenteditable>下書き<div contenteditable="false">
+      <main><h1>公開</h1>${"本文".repeat(110)}</main></div></body>`);
+    expect(extractPage(doc)).toMatchObject({ title: "公開", text: `# 公開\n\n${"本文".repeat(110)}` });
+  });
+
+  it("編集可能な title と本文外の h1 を送信するタイトルに使わない（#288）", () => {
+    const doc = parse(`<title contenteditable>記入中</title><div contenteditable><h1>下書き</h1></div>
+      <h1>公開</h1><main>${"本文".repeat(110)}</main>`);
+    expect(extractPage(doc).title).toBe("公開");
+  });
+
   it("閉じた details では直下の最初の summary だけを残し、開いたものは本文も残す（#211）", () => {
     const doc = parse(`<details>非表示の文字<div><summary>非表示の孫</summary></div>
       <summary><strong>補足</strong></summary><p>非表示の段落</p><summary>非表示の次の要約</summary>
