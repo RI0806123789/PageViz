@@ -4,7 +4,8 @@
 //   - 表示の方式: 逐次（RENDER_START → RENDER_CHUNK → RENDER_END）か、一括（RENDER）か
 //   - 応答: SSE の形（data: 行の JSON が candidates[0].content.parts[].text を持つか）、finishReason、出力の文字数
 //   - 図解: <svg> の数と要素数、<table> の数と行数、<section> の数、SVG の文字の表示上の大きさ（px）と本文の文字
-//   - 色: 注目点の赤の変数（--accent）とクラス（viz-accent）を使った回数、パレットにない色の値
+//   - 色: 注目点の赤の変数（--accent）とクラス（viz-accent）を使った回数、パレットにない色の値、指示に反した色の指定
+//     （色の属性・style の色・地の色や白の文字）、描画後に地との比が 4.5:1 に届かない文字の数（#286）
 //   - 部品集（#16 段階 2）: 生成物の <style> の文字数、部品ごとの使用数、一覧にないアイコン名、viz-fig のない SVG の数
 //   - 1 画面（#80）: 1280×800 のまま、スクロールなしで収まったか（screen.fits）、縮小の倍率（screen.scale）
 //

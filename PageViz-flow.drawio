@@ -5,16 +5,16 @@
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
         <mxCell id="lane_popup" value="ポップアップ（src/popup）&lt;br&gt;&lt;span style=&quot;font-size:11px;font-weight:normal&quot;&gt;設定画面（src/options）: modelSelection.ts（判断）&lt;br&gt;storageSync.ts（書き込み失敗時の参照値の復元）&lt;/span&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
-          <mxGeometry x="20" y="70" width="320" height="1560" as="geometry" />
+          <mxGeometry x="20" y="70" width="320" height="1610" as="geometry" />
         </mxCell>
         <mxCell id="lane_sw" value="サービスワーカー（src/background）&lt;br&gt;&lt;span style=&quot;font-size:11px;font-weight:normal&quot;&gt;jobs.ts（結線）→ jobCoordinator.ts（処理の流れ）・tabStateStore.ts（世代・直列キュー）・tabLifecycle.ts（タブの遷移・閉鎖）／jobError.ts（エラーの分類）／gemini.ts&lt;/span&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
-          <mxGeometry x="340" y="70" width="360" height="1560" as="geometry" />
+          <mxGeometry x="340" y="70" width="360" height="1610" as="geometry" />
         </mxCell>
         <mxCell id="lane_cs" value="コンテンツスクリプト（src/content）&lt;br&gt;&lt;span style=&quot;font-size:11px;font-weight:normal&quot;&gt;overlay.ts（表示の状態）→ overlayDom.ts／topLayer.ts／hostGuard.ts／viewerChannel.ts&lt;/span&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
-          <mxGeometry x="700" y="70" width="340" height="1560" as="geometry" />
+          <mxGeometry x="700" y="70" width="340" height="1610" as="geometry" />
         </mxCell>
         <mxCell id="lane_ai" value="Gemini API" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#b3b3b3;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
-          <mxGeometry x="1040" y="70" width="260" height="1560" as="geometry" />
+          <mxGeometry x="1040" y="70" width="260" height="1610" as="geometry" />
         </mxCell>
         <mxCell id="p_start" value="【開始】&lt;br&gt;「ページを図解する」を押す&lt;br&gt;（ポップアップを開くと、GET_STATE で現在の状態を取得）" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="150" width="280" height="80" as="geometry" />
@@ -97,11 +97,11 @@
         <mxCell id="note_msgs" value="メッセージの一覧（src/shared/messages.ts）:&lt;br&gt;ポップアップ → サービスワーカー:&lt;br&gt;　START／RESTORE／CANCEL／GET_STATE&lt;br&gt;サービスワーカー → コンテンツスクリプト:&lt;br&gt;　EXTRACT／PING（生存確認。読み込み直しの検出）&lt;br&gt;　RENDER／RENDER_START／RENDER_CHUNK／RENDER_END／RESTORE&lt;br&gt;コンテンツスクリプト → サービスワーカー:&lt;br&gt;　OVERLAY_CLOSED&lt;br&gt;コンテンツスクリプト ⇔ viewer（ポートの上）:&lt;br&gt;　VIEWER_INIT／VIEWER_READY／VIEWER_RENDER／VIEWER_PLAY&lt;br&gt;　VIEWER_STREAM_START／VIEWER_STREAM_CHUNK／VIEWER_STREAM_END&lt;br&gt;　VIEWER_OPEN_LINK（viewer → 親）&lt;br&gt;&lt;br&gt;viewer の防御（src/viewer）:&lt;br&gt;・hints.ts: 外への通信（リソースヒント・WebRTC）を塞ぐ&lt;br&gt;　linkFilter.ts: 生成物から &lt;link&gt; を取り除く&lt;br&gt;・primordials.ts・natives.ts: 組み込みを先に保持する&lt;br&gt;　（DOM Clobbering・差し替えへの備え）" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;spacingLeft=8;fillColor=#fff9e6;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="760" y="790" width="260" height="365" as="geometry" />
         </mxCell>
-        <mxCell id="note_draw" value="二段の表示:&lt;br&gt;① 上から下へ、白いキャンバスを塗り替え&lt;br&gt;　（図表は描画前の状態で待機）&lt;br&gt;② 塗り替えが終わったら VIEWER_PLAY&lt;br&gt;　→ 画面に入った図表から順に描く&lt;br&gt;&lt;br&gt;合図が来ない・失敗・タブが裏でも、&lt;br&gt;保険のタイマーで完成形にする&lt;br&gt;「視覚効果を減らす」では即・完成形&lt;br&gt;&lt;br&gt;逐次: 最初の &amp;lt;section&amp;gt; が届いてから&lt;br&gt;塗り替えを始め、続きは追記（document.write）&lt;br&gt;途中の失敗は RESTORE で元のページへ" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;spacingLeft=8;fillColor=#fff9e6;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="760" y="1310" width="260" height="215" as="geometry" />
+        <mxCell id="note_draw" value="二段の表示:&lt;br&gt;① 上から下へ、白いキャンバスを塗り替え&lt;br&gt;　（図表は描画前の状態で待機）&lt;br&gt;② 塗り替えが終わったら VIEWER_PLAY&lt;br&gt;　→ 画面に入った図表から順に描く&lt;br&gt;&lt;br&gt;合図が来ない・失敗・タブが裏でも、&lt;br&gt;保険のタイマーで完成形にする&lt;br&gt;「視覚効果を減らす」では即・完成形&lt;br&gt;&lt;br&gt;逐次: 最初の &amp;lt;section&amp;gt; が届いてから&lt;br&gt;塗り替えを始め、続きは追記（document.write）&lt;br&gt;途中の失敗は RESTORE で元のページへ&lt;br&gt;&lt;br&gt;地に溶ける色の文字は、書き込み・追記・&lt;br&gt;読み込み後・配色の切り替えで直す（contrast.ts）" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;spacingLeft=8;fillColor=#fff9e6;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="760" y="1310" width="260" height="260" as="geometry" />
         </mxCell>
         <mxCell id="c_restore" value="結果を下から上へ引き戻して除去&lt;br&gt;（逆向きの演出 → スクロール固定を解除）&lt;br&gt;※ページ上のボタン・SPA 遷移・表示後の中止でも除去&lt;br&gt;（OVERLAY_CLOSED を通知して待機へ）&lt;br&gt;※ページがホストを取り外した・移した・付け直したときも&lt;br&gt;（OVERLAY_CLOSED。属性の改変は元に戻す。#46）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
-          <mxGeometry x="760" y="1535" width="260" height="90" as="geometry" />
+          <mxGeometry x="760" y="1580" width="260" height="90" as="geometry" />
         </mxCell>
         <mxCell id="note_err" value="どの失敗でも:&lt;br&gt;・状態「エラー」を保存し、ポップアップに表示&lt;br&gt;・元のページは変更されない&lt;br&gt;　（重ねた表示は、失敗・中止・解除で取り除く）&lt;br&gt;&lt;br&gt;同意・API キーの不足だけは&lt;br&gt;状態に残さず、応答で直接返す&lt;br&gt;&lt;br&gt;「中止」（CANCEL）を押すと:&lt;br&gt;・Gemini への通信を打ち切る&lt;br&gt;・表示が出ていれば RESTORE（streamId 指定）で除去&lt;br&gt;・状態を待機に戻す（元のページは無変更）&lt;br&gt;&lt;br&gt;タブの閉鎖・ページ移動・SPA 遷移・&lt;br&gt;ページ上の「元の表示に戻す」でも、&lt;br&gt;実行中の処理を打ち切る（store.abortRunningJob）&lt;br&gt;打ち切られた古い処理は、状態を書かない&lt;br&gt;&lt;br&gt;受け付けるメッセージは、送信元と形を検証する（messageGuard）&lt;br&gt;・START 等: 拡張機能のページから、tabId は整数&lt;br&gt;・OVERLAY_CLOSED: 最上位フレームの content から&lt;br&gt;　完了後も保存した streamId を照合（#65）&lt;br&gt;　エラー・表示前の状態は消さない（#112）&lt;br&gt;ページ由来のタイトル・URL・本文は、すべてデータ区画（page_meta・page_outline・page_content）" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;spacingLeft=8;fillColor=#fff9e6;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="760" y="267.5" width="260" height="425" as="geometry" />

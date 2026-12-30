@@ -17,6 +17,8 @@
 // どちらも、animate が true なら、図表を描画前の状態にして待つ（見えるのは背景のキャンバスだけ）。
 // 親が上から下への塗り替えを終えて VIEWER_PLAY を送ると、描いていく。
 //
+// 書き込んだ後は、文字ごとに、地との比を確かめ、読めない色の文字だけを直す（contrast.ts。#286）。
+//
 // 生成物（信頼できない）の、ページの移動（ページ由来のデータを URL に載せて外へ出す経路）は、この文書の外で防ぐ:
 // 殻のページ（shell.html）の CSP frame-src と、iframe の sandbox 属性（src/shell/index.ts）。
 // リンクは、文書の中では移動させず、利用者本人のクリックだけを、親に伝える（guard.ts）。
@@ -33,6 +35,7 @@ import {
   acceptViewerInit,
   parseViewerMessage,
 } from "../shared/messages";
+import { fixContrast } from "./contrast";
 import { type Drawing, startDrawing } from "./draw";
 import { fitScreen } from "./fit";
 import { fitDots, installArrowHeads } from "./halftone";
@@ -57,6 +60,7 @@ import {
   queryAllOf,
   scrollIntoViewOf,
   scrollToOf,
+  watchDarkScheme,
 } from "./natives";
 
 // 接続のトークン。親が、iframe の URL のフラグメントに入れた。ホストページは、cross-origin の iframe の URL を読めない。
@@ -147,15 +151,32 @@ function fitToScreen(): void {
   }
 }
 
-// 画像の寸法や生成物の load 処理による高さの変化を、次の描画前にまとめて反映する（#258）。
+// 生成物が指示に反して書いた、地に溶ける色の文字を、読める色に直す（contrast.ts。#286）。
+// 配色（ライト/ダーク）が切り替わったときも、確かめ直す。監視は、生成物が書き込まれる前に、始める。
+const isDark = watchDarkScheme(window, () => fixColors());
+function fixColors(): void {
+  try {
+    fixContrast(document, isDark());
+  } catch {
+    // 無視する（直せなくても、図解はそのまま見える）
+  }
+}
+
+// 書き込み・追記の後と、読み込みの後に、そろえて行う調整。
+function adjustDocument(): void {
+  fitToScreen();
+  fixColors();
+}
+
+// 画像の寸法や生成物の load 処理による、高さや色の変化を、次の描画前にまとめて反映する（#258・#286）。
 const requestFrame = window.requestAnimationFrame.bind(window);
-let fitPending = false;
-function fitAfterLoad(): void {
-  if (fitPending) return;
-  fitPending = true;
+let adjustPending = false;
+function adjustAfterLoad(): void {
+  if (adjustPending) return;
+  adjustPending = true;
   requestFrame(() => {
-    fitPending = false;
-    fitToScreen();
+    adjustPending = false;
+    adjustDocument();
   });
 }
 
@@ -173,15 +194,15 @@ function openDocument(html: string): void {
   addListener(window, "click", onLinkClick as EventListener, true);
   addListener(window, "auxclick", onLinkAuxClick as EventListener, true);
   addListener(window, "resize", fitToScreen as EventListener);
-  addListener(window, "load", fitAfterLoad);
-  addListener(document, "load", fitAfterLoad, true); // 画像の load は window に届かない
+  addListener(window, "load", adjustAfterLoad);
+  addListener(document, "load", adjustAfterLoad, true); // 画像の load は window に届かない
   writeDocument(prepareDocument(html));
   try {
     installArrowHeads(document);
   } catch {
     // 無視する（矢じりがなくても、図解はそのまま見える）
   }
-  fitToScreen();
+  adjustDocument();
 }
 
 // 生成物の同期的な追記だけを許可し、次のチャンクを待つ間や例外時には許可を残さない（#209）。
@@ -208,7 +229,7 @@ function onPortMessage(event: MessageEvent): void {
     case VIEWER_STREAM_CHUNK:
       if (!streaming) return;
       writeDocument(message.html);
-      fitToScreen();
+      adjustDocument();
       drawing?.extend();
       return;
     case VIEWER_STREAM_END:
@@ -216,7 +237,7 @@ function onPortMessage(event: MessageEvent): void {
       streaming = false;
       writeDocument(message.html);
       docClose(document);
-      fitToScreen();
+      adjustDocument();
       drawing?.extend();
       drawing?.finish();
       return;

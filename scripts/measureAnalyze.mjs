@@ -86,6 +86,44 @@ export function colorUsage(html, { roles, paletteValues }) {
   return { vars, toneClasses, outsidePalette: [...literals] };
 }
 
+// 色の指定の値か（none・currentColor・継承・url() は、色の指定ではない）
+const isColorValue = (value) => !/^\s*(?:none|currentcolor|inherit|context-fill|context-stroke|url\()/i.test(value);
+// 地の色・白（文字に使うと、ライトの地に溶ける）
+const isReversedColor = (value) => /^\s*(?:var\(\s*--bg\s*[,)]|#fff(?:fff)?\b|white\b)/i.test(value);
+
+/**
+ * 指示に反した色の指定（#286）を数える: 色の属性（fill・stroke・color）・style 属性の色の指定・地の色や白の文字の指定
+ * （color と、<text>・<tspan> の fill）。報告するだけで、--check の合否には使わない（描画後の配色の補正が直すため）。
+ */
+export function forbiddenColorSpecs(html) {
+  let attributes = 0;
+  let inline = 0;
+  let reversed = 0;
+  for (const [, tag, rest] of html.matchAll(/<([a-z][a-z0-9-]*)\b([^<>]*)>/gi)) {
+    const isText = /^t(?:ext|span)$/i.test(tag);
+    const paintsText = (property) => property === "color" || (property === "fill" && isText);
+    for (const m of rest.matchAll(/(?:^|\s)(fill|stroke|color|style)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+      const name = m[1].toLowerCase();
+      const value = m[2] ?? m[3] ?? m[4] ?? "";
+      if (name !== "style") {
+        if (!isColorValue(value)) continue;
+        attributes += 1;
+        if (paintsText(name) && isReversedColor(value)) reversed += 1;
+        continue;
+      }
+      for (const d of value.matchAll(/(?:^|;)\s*(color|fill|stroke)\s*:\s*([^;]*)/gi)) {
+        if (!isColorValue(d[2])) continue;
+        inline += 1;
+        if (paintsText(d[1].toLowerCase()) && isReversedColor(d[2])) reversed += 1;
+      }
+    }
+  }
+  for (const [, css] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
+    for (const d of css.matchAll(/(?:^|[;{\s])color\s*:\s*([^;}]*)/gi)) if (isReversedColor(d[1])) reversed += 1;
+  }
+  return { attributes, inline, reversed };
+}
+
 /** 生成物の <style> の文字数（部品集で、モデルが書く CSS が短くなったかを見る。#16 段階 2）。 */
 export const styleChars = (html) =>
   [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].reduce((sum, m) => sum + m[1].length, 0);
@@ -111,6 +149,84 @@ export function summarizeTextPx(px) {
   if (px.length === 0) return { min: null, median: null, max: null, count: 0 };
   const sorted = [...px].sort((a, b) => a - b);
   return { min: round(sorted[0]), median: round(median(sorted)), max: round(sorted[sorted.length - 1]), count: px.length };
+}
+
+/**
+ * 文字の色と、後ろに重なる色（collectTextColorsInPage）から、地との比が WCAG AA に届かない文字を数える（#286）。
+ * グラデーションの上の文字は、確かめない（unverified）。
+ * @param {{ name: string, fg: number[], layers: number[][], gradient: boolean }[]} samples
+ * @param {typeof import("../src/shared/contrast.ts")} math コントラスト比の計算（src/shared/contrast.ts。書き写さない）
+ */
+export function summarizeContrast(samples, { WCAG_AA, composite, contrastOf }) {
+  const low = [];
+  let unverified = 0;
+  for (const { name, fg, layers, gradient } of samples) {
+    if (gradient) {
+      unverified += 1;
+      continue;
+    }
+    const bg = layers.reduce((under, [r, g, b, a]) => composite([r, g, b], a, under), [255, 255, 255]);
+    const ratio = contrastOf(composite([fg[0], fg[1], fg[2]], fg[3], bg), bg);
+    if (ratio < WCAG_AA) low.push({ name, ratio: round(ratio, 2) });
+  }
+  low.sort((a, b) => a.ratio - b.ratio);
+  return { checked: samples.length - unverified, unverified, low: low.length, worst: low.slice(0, 5) };
+}
+
+/**
+ * viewer の中の、直接の文字を持つ要素ごとの、文字の色と、後ろに重なる色（下から）（#286）。page.evaluate に渡すので、
+ * 外の変数に頼らない。色の解釈は、canvas に任せる（oklch() などの形も読める）。比の計算は、summarizeContrast。
+ * 配色の補正（src/viewer/contrast.ts）とは別の実装にして、補正の結果を、外から確かめる。
+ */
+export function collectTextColorsInPage() {
+  const canvas = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+  const rgba = (color) => {
+    canvas.clearRect(0, 0, 1, 1);
+    canvas.fillStyle = "rgba(0, 0, 0, 0)";
+    canvas.fillStyle = color;
+    canvas.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = canvas.getImageData(0, 0, 1, 1).data;
+    return [r, g, b, a / 255];
+  };
+  const SVG = "http://www.w3.org/2000/svg";
+  const skip = "script,style,title,desc,metadata,noscript,template,option,defs,marker,clipPath,mask,pattern,symbol,.viz-yes,.viz-no";
+  // いちばん下の地（--bg）。部品集の body の背景も、この色。
+  const base = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() || "#ffffff";
+  const samples = [];
+  for (const el of [document.body, ...document.body.querySelectorAll("*")]) {
+    if (![...el.childNodes].some((node) => node.nodeType === 3 && node.textContent.trim()) || el.closest(skip)) continue;
+    const svg = el.namespaceURI === SVG;
+    if (svg && !el.closest("text")) continue;
+    const style = getComputedStyle(el);
+    const value = (name) => style.getPropertyValue(name);
+    let paint = svg ? value("fill") : value("-webkit-text-fill-color") || value("color");
+    if (svg && paint === "none") paint = value("stroke");
+    if (!paint || paint === "none") continue;
+    const fg = rgba(paint);
+    if (svg) fg[3] *= parseFloat(value("fill-opacity") || "1");
+    if (fg[3] < 0.01) continue;
+    let layers = [];
+    let gradient = false;
+    const onPlate = svg && value("paint-order").startsWith("stroke") && value("stroke") !== "none" && parseFloat(value("stroke-width")) >= 3;
+    const plate = onPlate ? rgba(value("stroke")) : null;
+    if (plate && plate[3] >= 0.9) {
+      layers = [plate];
+    } else {
+      for (let node = el; node; node = node.parentElement) {
+        if (node.namespaceURI === SVG && node.localName !== "svg") continue;
+        const background = getComputedStyle(node);
+        if (background.backgroundImage && background.backgroundImage !== "none") gradient = true;
+        const color = rgba(background.backgroundColor || "transparent");
+        if (color[3] > 0) layers.unshift(color);
+        if (color[3] >= 1) break;
+      }
+      layers.unshift(rgba(base));
+    }
+    const classes = (el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
+    const name = `${el.localName}${el.id ? `#${el.id}` : ""}${classes.map((c) => `.${c}`).join("")}`;
+    samples.push({ name, fg, layers, gradient });
+  }
+  return samples;
 }
 
 /**

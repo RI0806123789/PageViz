@@ -36,6 +36,11 @@ export function findMeasureProblems(result) {
   if (artifact.kit?.injected !== true) problems.push("部品集（#viz-kit）が入っていません");
   if ((artifact.leftoverPvClasses ?? 0) > 0) problems.push(`描画用のクラス（pv-*）が ${artifact.leftoverPvClasses} 個の要素に残っています`);
   if ((artifact.hiddenAfterDraw ?? 0) > 0) problems.push(`描画の後も、隠れたまま（opacity: 0）の要素が ${artifact.hiddenAfterDraw} 個あります`);
+  // 地に溶ける文字は、描画後の配色の補正（src/viewer/contrast.ts。#286）が直すので、残っていれば、仕組みの異常。
+  if ((artifact.contrast?.low ?? 0) > 0) {
+    const worst = (artifact.contrast.worst ?? []).map(({ name, ratio }) => `${name} ${ratio}`).join("、");
+    problems.push(`地との比が 4.5:1 に届かない文字が ${artifact.contrast.low} 個あります（${worst}）`);
+  }
   return problems;
 }
 

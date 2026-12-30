@@ -11,6 +11,7 @@ import { createPixelReader, hexToRgb, near } from "./helpers/pixels.mjs";
 import { overlayElement } from "./helpers/shadow.mjs";
 import { DIST, runSuite } from "./helpers/suite.mjs";
 import { verifyKitReadability } from "./helpers/kitReadability.mjs";
+import { verifyContrastGuard } from "./helpers/contrastGuard.mjs";
 import { isArmed, waitDrawSettled, scrollThroughDrawing } from "./helpers/drawing.mjs";
 
 // 画素の最大の「色み」（R, G, B の最大値 − 最小値）の許容値。
@@ -46,7 +47,7 @@ for (const scheme of ["light", "dark"]) {
     await clearAllStorage(sw);
 
     // 画像の最大の色みを求める（別ページの canvas で読む）
-    const { countTints, maxChroma, pixelAt, regionOf } = await createPixelReader(context);
+    const { countTints, maxChroma, pixelAt, pixelsOf, regionOf } = await createPixelReader(context);
 
     const verify = async (page, name) => {
       const file = path.join(shots, `${scheme}-${name}.png`);
@@ -159,6 +160,10 @@ for (const scheme of ["light", "dark"]) {
     await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
     await overlayGone(article, 5000);
     await verifyKitReadability({ context, sw, article, sender, tabId: articleTab, scheme, check, shots, pixelAt, regionOf });
+    await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
+    await overlayGone(article, 5000);
+    // ---- 生成物が、地に溶ける色の文字を書いても、描画後に直る（#286）----
+    await verifyContrastGuard({ sw, article, sender, tabId: articleTab, scheme, check, shots, pixelsOf });
     await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
     await overlayGone(article, 5000);
     // ---- 1 画面の図解（#206）: 灰色の階調と、注目点の赤だけで描かれる ----

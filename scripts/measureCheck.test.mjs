@@ -74,6 +74,15 @@ describe("findMeasureProblems", () => {
     }
   });
 
+  it("地との比が 4.5:1 に届かない文字があれば、問題にする（#286）", () => {
+    const contrast = { checked: 10, unverified: 1, low: 2, worst: [{ name: "p#a", ratio: 1 }, { name: "text", ratio: 1.2 }] };
+    expect(findMeasureProblems({ ...good(), artifact: { ...good().artifact, contrast } })).toEqual([
+      "地との比が 4.5:1 に届かない文字が 2 個あります（p#a 1、text 1.2）",
+    ]);
+    const fine = { checked: 10, unverified: 0, low: 0, worst: [] };
+    expect(findMeasureProblems({ ...good(), artifact: { ...good().artifact, contrast: fine } })).toEqual([]);
+  });
+
   it("想定外の形の結果（null・空のオブジェクト）でも、例外を投げずに、問題として返す", () => {
     expect(findMeasureProblems(null).length).toBeGreaterThan(0);
     expect(findMeasureProblems({}).length).toBeGreaterThan(0);

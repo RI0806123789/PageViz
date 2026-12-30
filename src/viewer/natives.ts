@@ -125,6 +125,9 @@ export function lockStackTraces(view: Window & typeof globalThis): void {
 
 const getChildren = accessorOf<HTMLCollection>(Element.prototype, "children");
 const getLocalName = accessorOf<string>(Element.prototype, "localName");
+const getNamespace = accessorOf<string | null>(Element.prototype, "namespaceURI");
+const getChildNodes = accessorOf<NodeList>(Node.prototype, "childNodes");
+const getNodeType = accessorOf<number>(Node.prototype, "nodeType");
 const getNextElement = accessorOf<Element | null>(Element.prototype, "nextElementSibling");
 const getParentElementStrict = getterOf(Node.prototype, "parentElement");
 const getTextContent = accessorOf<string | null>(Node.prototype, "textContent");
@@ -150,7 +153,9 @@ const nativeScrollIntoView = uncurryThis(Element.prototype.scrollIntoView as (th
 const tokenAdd = uncurryThis(DOMTokenList.prototype.add as (this: DOMTokenList, token: string) => void);
 const tokenRemove = DOMTokenList.prototype.remove;
 const tokenContains = uncurryThis(DOMTokenList.prototype.contains);
-const styleSet = uncurryThis(CSSStyleDeclaration.prototype.setProperty as (this: CSSStyleDeclaration, name: string, value: string) => void);
+const styleSet = uncurryThis(
+  CSSStyleDeclaration.prototype.setProperty as (this: CSSStyleDeclaration, name: string, value: string, priority?: string) => void,
+);
 const styleRemove = uncurryThis(CSSStyleDeclaration.prototype.removeProperty);
 
 export function childrenOf(el: Element): Element[] {
@@ -170,6 +175,13 @@ export function parentElementOf(target: EventTarget | null): Element | null {
 }
 
 export const textOf = (node: Node): string => getTextContent(node) ?? "";
+/** 子ノード（要素・文字・コメント）の一覧。 */
+export function childNodesOf(node: Node): Node[] {
+  const nodes = getChildNodes(node);
+  return listToArray(getNodeListLength(nodes), (i) => nodeListItem(nodes, i)!);
+}
+export const nodeTypeOf = (node: Node): number => getNodeType(node);
+export const namespaceOf = (el: Element): string | null => getNamespace(el);
 
 export const closestOf = (el: Element, selector: string): Element | null => nativeClosest(el, selector);
 export const attributeOf = (el: Element, name: string): string | null => nativeGetAttribute(el, name);
@@ -257,3 +269,34 @@ export function removeStyleProperty(el: Element, name: string): void {
 }
 /** インラインのスタイルを持てる要素か。 */
 export const hasInlineStyle = (el: Element): boolean => inlineStyleOf(el) !== null;
+
+/** インラインのスタイルに、!important で設定する（生成物の <style> の !important やアニメーションにも勝つ）。 */
+export function setImportantStyle(el: Element, name: string, value: string): void {
+  const style = inlineStyleOf(el);
+  if (style) styleSet(style, name, value, "important");
+}
+
+// ---------- 計算済みのスタイルと、配色 ----------
+
+// getComputedStyle は、window の自分のプロパティ（代入で差し替えられる）なので、読み込み時のものを保持する。
+const nativeComputedStyle = uncurryThis(window.getComputedStyle as (this: Window, el: Element) => CSSStyleDeclaration);
+const nativeGetPropertyValue = uncurryThis(
+  CSSStyleDeclaration.prototype.getPropertyValue as (this: CSSStyleDeclaration, name: string) => string,
+);
+/** el の計算済みのスタイルを読む関数（名前は、CSS の書き方。カスタムプロパティも読める）。 */
+export function computedStyleOf(el: Element): (name: string) => string {
+  const style = nativeComputedStyle(window, el);
+  return (name) => nativeGetPropertyValue(style, name);
+}
+
+/**
+ * ダークモードかを答える関数を返し、切り替わったら onChange を呼ぶ。生成物が書き込まれる前に呼ぶ（matchMedia を、
+ * 読み込み時のものにするため）。matchMedia のない環境では、常にライト。
+ */
+export function watchDarkScheme(view: Window, onChange: () => void): () => boolean {
+  if (typeof view.matchMedia !== "function") return () => false;
+  const query = view.matchMedia("(prefers-color-scheme: dark)");
+  const matches = accessorOf<boolean>(Object.getPrototypeOf(query) as object, "matches");
+  addListener(query, "change", onChange);
+  return () => matches(query);
+}

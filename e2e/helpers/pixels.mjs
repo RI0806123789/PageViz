@@ -43,6 +43,19 @@ export async function createPixelReader(context) {
       { b64: png.toString("base64"), x, y, width, height },
     );
 
+  /** PNG 全体の、すべての画素の色 [[r, g, b], …]（要素を撮った画像の、地と文字の色を調べる） */
+  const pixelsOf = (png) =>
+    decoder.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const canvas = new OffscreenCanvas(img.width, img.height);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, img.width, img.height).data;
+      return Array.from({ length: img.width * img.height }, (_, i) => [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]]);
+    }, png.toString("base64"));
+
   /** ページを撮って、1 画素の色 [r, g, b] */
   const pixel = async (page, x, y) => pixelAt(await page.screenshot(), x, y);
 
@@ -95,5 +108,5 @@ export async function createPixelReader(context) {
   /** 読み取り用のページを閉じる（以後は、読み取れない） */
   const close = () => decoder.close();
 
-  return { pixel, pixelAt, countTints, regionOf, maxChroma, close };
+  return { pixel, pixelAt, pixelsOf, countTints, regionOf, maxChroma, close };
 }

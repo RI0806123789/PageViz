@@ -66,6 +66,9 @@ export const ARTIFACT_PALETTE = {
 // 地・文字の階調のほかに使う色の名前。注目点の赤だけ（#206 で、青・琥珀・青緑をやめた）。
 export const ARTIFACT_COLOR_ROLES = ["accent"] as const;
 
+// 図の文字の下に敷く、地の色の台（stroke）の幅（px）。部品集（kit.ts）と、配色の補正（contrast.ts）で共通。
+export const TEXT_PLATE_WIDTH_PX = 7;
+
 // 網点の、隣り合う点の間隔（画面上の px）。図（SVG）は枠に合わせて伸び縮みするので、viewer が、図ごとに、
 // 画面上でこの間隔になる値（図の座標）を求めて当てる（src/viewer/halftone.ts）。
 export const DOT_PITCH_PX = 6;
