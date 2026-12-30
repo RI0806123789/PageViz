@@ -42,7 +42,7 @@ interface OverlayState {
   /** viewer とのやりとりの、こちら側のポート（ホストページには、見えない） */
   port: MessagePort;
   brush: HTMLElement;
-  closeButton: HTMLButtonElement;
+  controls: HTMLElement;
   /** 打ち切りの通知（オーバーレイの Shadow DOM の中。生成物の文書の外なので、生成物は、隠せない） */
   notice: HTMLElement;
   /** Top Layer に載っているときだけ（載せ直しの窓口）。popover に対応していなければ、ない。 */
@@ -133,7 +133,7 @@ function settle(state: OverlayState): void {
 function playReveal(state: OverlayState, animate: boolean): void {
   state.phase = "revealing";
   if (!animate) {
-    delete state.closeButton.dataset.loading;
+    state.controls.hidden = false;
     settle(state);
     return;
   }
@@ -142,10 +142,10 @@ function playReveal(state: OverlayState, animate: boolean): void {
   const wipe = state.frame.animate(wipeFrames(false), timing);
   const brush = state.brush.animate(brushFrames(false), timing);
   state.animations = [wipe, brush];
-  // アニメーションの開始通知を妨げないよう、animate() 登録の後に閉じるボタンを見える状態にする。
+  // アニメーションの開始通知を妨げないよう、animate() 登録の後に注意書きと閉じるボタンを表示する。
   window.requestAnimationFrame(() => {
     if (overlay === state && (state.phase === "revealing" || state.phase === "shown")) {
-      delete state.closeButton.dataset.loading;
+      state.controls.hidden = false;
     }
   });
 
@@ -165,8 +165,7 @@ function playConceal(state: OverlayState): void {
     state.phase === "revealing" && wipe?.playState === "running" && brush?.playState === "running";
 
   state.phase = "closing";
-  state.closeButton.hidden = true;
-  state.closeButton.style.display = "none";
+  state.controls.hidden = true;
   // 打ち切りの通知帯も、引き戻しの間は隠す（隠さないと、元のページが現れる 1 秒間、宙に浮いて残る。#50）
   state.notice.hidden = true;
 
@@ -213,7 +212,7 @@ async function mountOverlay(
   // 読み込むのは、殻（shell.html）。AI の生成物を表示する viewer.html は、殻の子フレームになる（理由は src/shell/index.ts）。
   const token = createToken();
   const abortViewer = new AbortController();
-  const { host, layer, frame, brush, closeButton, notice, sentinel } = buildOverlayElements(
+  const { host, layer, frame, brush, controls, closeButton, notice, sentinel } = buildOverlayElements(
     document,
     `${chrome.runtime.getURL("shell.html")}#${token}`,
   );
@@ -234,7 +233,7 @@ async function mountOverlay(
     frame,
     port: connection.port,
     brush,
-    closeButton,
+    controls,
     notice,
     root,
     previousOverflow,

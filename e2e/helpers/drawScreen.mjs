@@ -197,7 +197,7 @@ export async function runScreenChecks({ check, send, setResult, openArticle, vie
     await page.close();
   }
 
-  // ---------- M. ページ右上の「元の表示に戻す」ボタンが、主図の長い見出しに重ならない（#202） ----------
+  // ---------- M. ページ右上の注意書きとボタンが、主図の長い見出しに重ならない（#202、#288） ----------
   {
     const LONG = "プロセスの優先度とスケジューリング方式の違いが、応答時間と処理効率に与える影響の全体像と対策";
     await setResult(compose(3, "flow", true).replace(/<h2>[\s\S]*?<\/h2>/, `<h2>${LONG}</h2>`));
@@ -217,15 +217,15 @@ export async function runScreenChecks({ check, send, setResult, openArticle, vie
           { timeout: 3000 },
         )
         .catch(() => {});
-      const button = await overlayBox(page, "close");
+      const controls = await overlayBox(page, "controls");
       const lines = (await viewer?.evaluate(() => {
         const range = document.createRange();
         range.selectNodeContents(document.querySelector("main>section:nth-of-type(2)>h2"));
         return [...range.getClientRects()].map(({ left, top, right, bottom }) => ({ left, top, right, bottom }));
       })) ?? [];
-      const covered = lines.filter((l) => button && l.right > button.left && l.left < button.right && l.bottom > button.top && l.top < button.bottom);
-      check(`M: 1280×${height} で、主図の長い見出しが「元の表示に戻す」ボタンに隠れない`,
-        !!button && lines.length > 0 && covered.length === 0, JSON.stringify({ button, covered }));
+      const covered = lines.filter((l) => controls && l.right > controls.left && l.left < controls.right && l.bottom > controls.top && l.top < controls.bottom);
+      check(`M: 1280×${height} で、主図の長い見出しが AI の注意書きやボタンに隠れない`,
+        !!controls && lines.length > 0 && covered.length === 0, JSON.stringify({ controls, covered }));
     }
     await send({ type: "RESTORE", tabId });
     await overlayGone(page, 5000);

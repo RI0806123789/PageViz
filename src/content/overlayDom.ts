@@ -1,7 +1,7 @@
 // オーバーレイの見た目: Shadow DOM の CSS・要素の組み立て・切り替えの動きの定義・ページのスクロール固定。
 // overlay.ts から分けた（#51）。chrome.* にも状態にも触れないので、jsdom で単体テストできる（overlayDom.test.ts）。
 // 配色はグレースケールだけ（src/ui/theme.test.ts が、このファイルの色リテラルを検査する）。
-import { ARTIFACT_PALETTE, EASE_CURVE, TRUNCATED_NOTICE_TEXT } from "../shared/constants";
+import { AI_NOTICE_TEXT, ARTIFACT_PALETTE, EASE_CURVE, TRUNCATED_NOTICE_TEXT } from "../shared/constants";
 import { createElementIn, htmlStyleOf } from "./dom";
 
 export const HOST_ID = "pageviz-root";
@@ -45,14 +45,24 @@ export const SHADOW_STYLE = `
       rgba(128, 128, 128, 0.1) 70%,
       rgba(128, 128, 128, 0) 100%);
   }
+  /* 図解が見えている間、AI の注意書きは常に戻すボタンの隣に置く。打ち切り通知を閉じても残る。 */
+  .controls {
+    position: fixed; top: 9px; right: 9px; z-index: 2; box-sizing: border-box; max-width: calc(100vw - 18px);
+    display: flex; align-items: center; gap: 12px; padding: 4px 4px 4px 16px;
+    border: 1px solid rgba(0, 0, 0, 0.16); border-radius: 24px; background: #fafafa; color: #171717;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.1);
+  }
+  .controls[hidden] { display: none !important; }
+  .ai-notice {
+    font: 500 12px/16px system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+    white-space: pre-line;
+  }
   .close {
-    position: fixed; top: 14px; right: 14px; z-index: 2;
+    flex: none;
     padding: 9px 16px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 999px;
-    background: rgba(23, 23, 23, 0.88); color: #fafafa;
-    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    background: #171717; color: #fafafa;
     font: 600 13px/1 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
     letter-spacing: 0.01em;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18), 0 8px 24px rgba(0, 0, 0, 0.18);
     cursor: pointer;
     transition: background-color 0.16s ${EASE_CURVE};
   }
@@ -76,15 +86,14 @@ export const SHADOW_STYLE = `
   @media (prefers-color-scheme: dark) {
     .notice { border-color: rgba(255, 255, 255, 0.2); background: rgba(23, 23, 23, 0.97); color: #fafafa; }
   }
-  .close[data-loading="true"] { opacity: 0; pointer-events: none; }
-  .close[hidden] { display: none !important; }
   .close:hover { background: rgba(0, 0, 0, 0.94); }
-  .close:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.7); outline-offset: 2px; }
+  .close:focus-visible { outline: 2px solid #171717; outline-offset: 2px; }
   /* ダークモードでは、暗い地に溶けないよう、明るいボタンに反転する。 */
   @media (prefers-color-scheme: dark) {
+    .controls { background: #171717; color: #fafafa; border-color: rgba(255, 255, 255, 0.2); }
     .close { background: rgba(250, 250, 250, 0.92); color: #0a0a0a; border-color: rgba(0, 0, 0, 0.12); }
     .close:hover { background: #ffffff; }
-    .close:focus-visible { outline-color: rgba(10, 10, 10, 0.7); }
+    .close:focus-visible { outline-color: #fafafa; }
   }
   /* 覆われていないかの見張り（topLayer.ts の keepOnTopLayer）。全画面・透明で、操作は、下の要素に通す。オーバーレイの中で、
      いちばん上に置く（自分の結果・ボタンに覆われると、ページの画面に覆われたのと区別できない）。透明度・変形を持たせないこと
@@ -157,6 +166,8 @@ export interface OverlayElements {
   frame: HTMLIFrameElement;
   /** 塗り替えの縁を走る「筆」 */
   brush: HTMLElement;
+  /** AI 生成の注意書きと「元の表示に戻す」ボタンを一緒に表示する領域 */
+  controls: HTMLElement;
   /** 「元の表示に戻す」ボタン（結果が届くまでは見えない） */
   closeButton: HTMLButtonElement;
   /** 打ち切りの通知（最初は隠れている） */
@@ -195,8 +206,17 @@ export function buildOverlayElements(doc: Document, frameSrc: string): OverlayEl
   const closeButton = createElementIn(doc, "button");
   closeButton.className = "close";
   closeButton.type = "button";
-  closeButton.dataset.loading = "true";
   closeButton.textContent = "元の表示に戻す";
+
+  const aiNotice = createElementIn(doc, "span");
+  aiNotice.className = "ai-notice";
+  aiNotice.setAttribute("role", "note");
+  aiNotice.textContent = AI_NOTICE_TEXT;
+  const controls = createElementIn(doc, "div");
+  controls.className = "controls";
+  controls.lang = "ja";
+  controls.hidden = true;
+  controls.append(aiNotice, closeButton);
 
   // 打ち切りの通知（最初は隠す）。結果が打ち切られたときだけ、出す。
   const notice = createElementIn(doc, "div");
@@ -221,9 +241,9 @@ export function buildOverlayElements(doc: Document, frameSrc: string): OverlayEl
 
   const layer = createElementIn(doc, "div");
   layer.className = "layer";
-  layer.append(frame, brush, notice, closeButton, sentinel);
+  layer.append(frame, brush, notice, controls, sentinel);
   shadow.append(layer);
-  return { host, shadow, layer, frame, brush, closeButton, notice, sentinel };
+  return { host, shadow, layer, frame, brush, controls, closeButton, notice, sentinel };
 }
 
 // ---------- ページのスクロール固定 ----------

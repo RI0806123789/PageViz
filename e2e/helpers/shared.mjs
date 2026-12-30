@@ -7,6 +7,7 @@ import { loadTsModule } from "../../scripts/loadTs.mjs";
 const constants = await loadTsModule("src/shared/constants.ts");
 
 export const {
+  AI_NOTICE_TEXT,
   ARTIFACT_COLOR_ROLES,
   ARTIFACT_PALETTE,
   CONCEAL_MS,

@@ -1,7 +1,7 @@
 // オーバーレイの見た目の部品（overlayDom.ts）。要素の組み立て・動きの定義・スクロール固定を確かめる。
 // 実際の描画（画素・アニメーションの時刻）は、E2E（e2e/animation.mjs など）が確かめる。
 import { afterEach, describe, expect, it } from "vitest";
-import { ARTIFACT_PALETTE, TRUNCATED_NOTICE_TEXT } from "../shared/constants";
+import { AI_NOTICE_TEXT, ARTIFACT_PALETTE, TRUNCATED_NOTICE_TEXT } from "../shared/constants";
 import {
   BRUSH_HEIGHT_PX,
   HOST_ID,
@@ -111,7 +111,7 @@ describe("buildOverlayElements", () => {
     const { shadow, layer } = buildOverlayElements(document, src);
     const children = Array.from(shadow.children).filter((child) => child.tagName !== "STYLE");
     expect(children).toEqual([layer]);
-    expect(Array.from(layer.children, (child) => child.className)).toEqual(["frame", "brush", "notice", "close", "sentinel"]);
+    expect(Array.from(layer.children, (child) => child.className)).toEqual(["frame", "brush", "notice", "controls", "sentinel"]);
   });
 
   it("結果の iframe は、スクリプトだけを許し、ページの URL を送らず、殻を読み込む", () => {
@@ -122,10 +122,14 @@ describe("buildOverlayElements", () => {
     expect(frame.getAttribute("src")).toBe(src);
   });
 
-  it("閉じるボタンは、結果が届くまで隠れていて、文言と種類が決まっている", () => {
-    const { closeButton } = buildOverlayElements(document, src);
+  it("AI の注意書きと閉じるボタンは、生成物の外で結果の到着を待つ（#288）", () => {
+    const { controls, closeButton, shadow } = buildOverlayElements(document, src);
+    expect(controls.hidden).toBe(true);
+    expect(controls.getRootNode()).toBe(shadow);
+    expect(AI_NOTICE_TEXT).toMatch(/AI.*生成.*誤り/s);
+    expect(controls.querySelector('[role="note"]')?.textContent).toBe(AI_NOTICE_TEXT);
+    expect(controls.contains(closeButton)).toBe(true);
     expect(closeButton.type).toBe("button");
-    expect(closeButton.dataset.loading).toBe("true");
     expect(closeButton.textContent).toBe("元の表示に戻す");
   });
 

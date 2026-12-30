@@ -170,8 +170,8 @@ svg text:not([fill="none"]){paint-order:stroke;stroke:var(--bg);stroke-width:${T
 //   動かない。下の行の列の分け方だけを、数に応じて変える。図表が 5〜6 個届いたとき（指示は 3〜4 個）は、下を 2 行にする。
 // - 段は fr（中身より小さくはしない）。中身が画面より高いと、main が画面より高くなり、viewer が全体を縮めて
 //   収める（fit.ts。最終手段）。段や section の最小の高さを 0 にすると、はみ出した中身が、下の段に重なって読めなくなる。
-// - 主図の見出しの 1 行目は、右端を空ける（float）。ページ側の「元の表示に戻す」ボタン（overlayDom.ts の .close）が、
-//   右上に重なるため。縮小の下限（0.75 倍）でも空くように、170px にしてある。
+// - 主図の見出しは右上を空ける（float）。縮小の下限（0.75 倍）でも、2 行目までがページ側の
+//   AI 生成の注意書きと「元の表示に戻す」ボタン（overlayDom.ts の .controls）に重ならないようにする。
 // - 題名の区画の数値タイルは、横幅を等分し、数値が入る限り 1 段に並べる（説明は、入らなければタイルの中で折り返す）。
 //   タイルごと折り返すと、左の列が 80px 高くなり、字幅の広いフォント（Linux の DejaVu Sans・メイリオ）で、全体の縮小が
 //   発動していた。
@@ -201,7 +201,7 @@ ${withSections(4)}>section:nth-of-type(n+3),${withSections(6)}>section:nth-of-ty
 ${CROWDED}
 ${S} h1{font-size:2.875rem;line-height:1.14;letter-spacing:-.03em;margin:0 0 12px;word-break:auto-phrase;text-wrap:balance}
 ${S} h2{font-size:1.3rem;line-height:1.35;margin:0 0 6px;padding:0;border:0;word-break:auto-phrase}
-${MAIN} h2::before{content:"";float:right;width:170px;height:1px}
+${MAIN} h2::before{content:"";float:right;width:min(400px,100%);height:1.4em}
 ${S} h3{font-size:1rem;margin:8px 0 4px}
 ${S} p{margin:0 0 6px}
 ${S} .viz-lead{font-size:1.125rem;line-height:1.75;word-break:auto-phrase;text-wrap:pretty}

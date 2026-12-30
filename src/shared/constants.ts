@@ -38,8 +38,11 @@ export const MIN_PAGE_CHARS = 100;
 // （生成物の文書の中ではなく、ページ上のオーバーレイの Shadow DOM に出す。content/overlay.ts）。
 export const TRUNCATED_NOTICE_TEXT = "ここで打ち切られました（応答が長すぎるか、生成に時間がかかりすぎたため、続きは表示できません）。";
 
+// 同意画面と、生成物の外に常時表示する注意書きで共通。
+export const AI_NOTICE_TEXT = "AI が生成した図解には、\n誤りがあり得ます。";
+
 // 同意文面を変更したときに上げる。上げると再同意が必要になる。
-export const CONSENT_VERSION = 2;
+export const CONSENT_VERSION = 3;
 
 // AI が生成する図解の配色（#206）。地・文字・図はモノクロームで、色は、注目点（問題点・最大値・結論に直結する対象）を示す
 // accent（赤）の 1 色だけ。面の塗りは、ベタではなく、網点（ハーフトーン。src/viewer/kit.ts）の濃淡で描く。

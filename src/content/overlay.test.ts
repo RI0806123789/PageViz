@@ -138,9 +138,9 @@ describe("overlay（上書き表示）", () => {
       expect(isOverlayShown()).toBe(true);
       expect(sent()).toEqual([{ type: VIEWER_RENDER, html: "<main>結果</main>", animate: false }]);
 
-      const { frame, closeButton } = built();
+      const { frame, controls } = built();
       expect(frame.style.clipPath).toBe("none"); // クリップなしの通常の表示
-      expect(closeButton.dataset.loading).toBeUndefined(); // 閉じるボタンも押せる
+      expect(controls.hidden).toBe(false);
       expect(sent().some((message) => message.type === VIEWER_PLAY)).toBe(false); // 動かさないので、描画の合図は送らない
     });
 
@@ -403,15 +403,14 @@ describe("overlay（上書き表示）", () => {
       expect(isOverlayShown()).toBe(false);
     });
 
-    it("引き戻しの間は、閉じるボタンも、打ち切りの通知も隠す（宙に浮いて残らない。#50）", async () => {
+    it("引き戻しの間は、注意書き・閉じるボタン・打ち切りの通知を隠す（宙に浮いて残らない。#50）", async () => {
       await showOverlay("<p>x</p>", onClosed, STREAM_ID);
-      const { closeButton, notice } = built();
+      const { controls, notice } = built();
       animations[0]!.end();
       await flush();
       notice.hidden = false;
       hideOverlay(true);
-      expect(closeButton.hidden).toBe(true);
-      expect(closeButton.style.display).toBe("none");
+      expect(controls.hidden).toBe(true);
       expect(notice.hidden).toBe(true);
     });
 
