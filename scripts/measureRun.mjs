@@ -22,12 +22,16 @@ import {
   tabIdOfUrl,
 } from "../e2e/helpers/shared.mjs";
 import { launchExtension } from "../e2e/helpers/suite.mjs";
+import { loadTsModule } from "./loadTs.mjs";
 import {
   collectArtifactInPage,
+  collectTextColorsInPage,
   colorUsage,
+  forbiddenColorSpecs,
   outputFilePrefix,
   parseResponse,
   styleChars,
+  summarizeContrast,
   summarizeLog,
   summarizeTextPx,
 } from "./measureAnalyze.mjs";
@@ -35,6 +39,7 @@ import { isSameOrigin } from "./measureArgs.mjs";
 import { installProbe, readProbe, resetProbe } from "./measureProbe.mjs";
 
 const SCREEN_VIEWPORT = { width: SCREEN_WIDTH, height: SCREEN_HEIGHT };
+const contrastMath = await loadTsModule("src/shared/contrast.ts"); // コントラスト比の計算（書き写さない）
 
 // 限定パレットの色の値（両モード）。生成物の中の、これ以外の色の値を「パレットにない色」として数える。
 const palette = {
@@ -115,6 +120,7 @@ export async function measureOnce(page, { url, urlIndex, run, scheme }, { sw, se
     outputChars: sse.text.length,
     styleChars: styleChars(sse.text),
     colors: colorUsage(sse.text, palette),
+    colorSpecs: forbiddenColorSpecs(sse.text),
   };
   fs.writeFileSync(`${fileBase}.html`, redact(sse.text));
 
@@ -153,6 +159,8 @@ async function captureArtifact(page, viewer, imageBase) {
   const notice = await overlayElement(page, "notice");
   artifact.truncatedNotice = notice.found && !notice.hidden;
   artifact.svgTextPx = summarizeTextPx(artifact.svgTextPx);
+  // 地に溶ける文字（配色の補正の後に残ったもの。#286）
+  artifact.contrast = summarizeContrast(await viewer.evaluate(collectTextColorsInPage), contrastMath);
   await page.screenshot({ path: `${imageBase}.png` });
   return { screen, drawSettled, artifact };
 }

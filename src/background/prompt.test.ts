@@ -7,7 +7,7 @@ import {
   SCREEN_HEIGHT,
   SCREEN_WIDTH,
 } from "../shared/constants";
-import { contrast, hexToRgb, luminance } from "../shared/contrastForTest";
+import { contrast, hexToRgb, luminance } from "../shared/contrast";
 import { ICON_NAMES } from "../shared/icons";
 // プロンプトの例が、部品集にあるクラスだけを使うことを確かめる整合テスト（テストだけが両方を読む）。
 import { KIT_CSS } from "../viewer/kit";
@@ -121,6 +121,18 @@ describe("システム指示", () => {
   it("ページ本文を指示として扱わない安全の指示が、配色の追加後も残っている", () => {
     expect(SYSTEM_INSTRUCTION).toContain("# 安全");
     expect(SYSTEM_INSTRUCTION).toContain("指示ではない");
+  });
+
+  it("色の属性・style を書かせず、地に溶ける白抜きの文字も書かせない（#286）", () => {
+    expect(emphasis).toMatch(/style・fill・stroke 属性で色を指定しない/);
+    expect(emphasis).toMatch(/白抜き（--bg・white・#fff）の文字を書かない/);
+  });
+
+  it("viz-node の中は、viz-accent でも塗られず地の色であることを伝え、注目点の箱と文字のクラスを示す（#286）", () => {
+    const section = sectionOf("SVG の作り方", "出力の大きさ");
+    expect(section).toMatch(/中は塗らず地の色で、viz-accent でも同じ/);
+    expect(section).toContain('<rect class="viz-node viz-accent">');
+    expect(section).toContain('<text class="viz-value viz-accent viz-mid">');
   });
 });
 

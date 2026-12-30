@@ -1,15 +1,19 @@
 // scripts/measureAnalyze.mjs（計測の集計。#51）。Chromium を動かす手順は、measure.mjs と CI の `measure --mock --check` が確かめる。
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSseEvents } from "../src/background/sse";
+import { WCAG_AA, composite, contrastOf } from "../src/shared/contrast";
 import {
   collectArtifactInPage,
+  collectTextColorsInPage,
   colorUsage,
+  forbiddenColorSpecs,
   formatAverage,
   median,
   outputFilePrefix,
   parseResponse,
   round,
   styleChars,
+  summarizeContrast,
   summarizeLog,
   summarizeTextPx,
 } from "./measureAnalyze.mjs";
@@ -238,6 +242,87 @@ describe("collectArtifactInPage（viewer の中の集計）", () => {
 
   it("部品集が入っていなければ、injected: false", () => {
     expect(collectArtifactInPage().kit.injected).toBe(false);
+  });
+});
+
+describe("forbiddenColorSpecs（指示に反した色の指定。#286）", () => {
+  it("色の属性を数える（none・currentColor・url() と、色でない stroke-width などは除く）", () => {
+    const html = `<svg><text fill="#fff">a</text><rect stroke='red' fill="none"/><path fill=url(#g) stroke="currentColor"/><g color=blue></g><line stroke-width="2" stroke-dasharray="4"/></svg>`;
+    expect(forbiddenColorSpecs(html).attributes).toBe(3);
+  });
+
+  it("style 属性の color・fill・stroke の指定を数える（変数の指定や、背景は数えない）", () => {
+    const html = `<p style="color: #fff">a</p><text style="font-weight:700;fill:var(--accent)">b</text><span style="--v:4"></span><div style="background-color:#000"></div>`;
+    expect(forbiddenColorSpecs(html).inline).toBe(2);
+  });
+
+  it("地の色（--bg）や白の文字の指定を数える（<style> と style 属性の color、<text>・<tspan> の fill）", () => {
+    const html = `<style>.a{color:var(--bg)}.b{background-color:#fff;border-color:white}</style><p style="color:white">x</p><text fill="var(--bg)">y</text><tspan style="fill:#FFFFFF">z</tspan><rect fill="var(--bg)"/>`;
+    expect(forbiddenColorSpecs(html).reversed).toBe(4);
+  });
+
+  it("本文の中の語は、数えない", () => {
+    expect(forbiddenColorSpecs(`<p class="viz-accent">color: white と fill="#fff" の説明</p>`)).toEqual({ attributes: 0, inline: 0, reversed: 0 });
+  });
+});
+
+describe("summarizeContrast（地との比が 4.5:1 に届かない文字。#286）", () => {
+  const gray = (v, a = 1) => [v, v, v, a];
+
+  it("後ろの色を下から重ね、文字の色（透明度も）を重ねて、比を測る。グラデーションの上は、確かめない", () => {
+    const samples = [
+      { name: "読める", fg: gray(0), layers: [gray(255)], gradient: false },
+      { name: "白地に白", fg: gray(255), layers: [gray(255)], gradient: false },
+      { name: "半透明の地の上の白", fg: gray(255), layers: [gray(255), gray(0, 0.5)], gradient: false },
+      { name: "薄い黒", fg: gray(0, 0.2), layers: [gray(255)], gradient: false },
+      { name: "グラデーション", fg: gray(255), layers: [gray(255)], gradient: true },
+    ];
+    const result = summarizeContrast(samples, { WCAG_AA, composite, contrastOf });
+    expect(result).toMatchObject({ checked: 4, unverified: 1, low: 3 });
+    expect(result.worst[0]).toEqual({ name: "白地に白", ratio: 1 });
+  });
+});
+
+describe("collectTextColorsInPage（viewer の中の、文字の色と後ろの色。#286）", () => {
+  // jsdom には canvas がないので、色の解釈だけをする代わりを置く。
+  const parse = (color) => {
+    const hex = /^#([0-9a-f]{6})$/i.exec(color);
+    if (hex) return [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16)).concat(255);
+    const rgb = /^rgba?\(([^)]*)\)$/.exec(color);
+    if (!rgb) return [0, 0, 0, 0];
+    const [r, g, b, a = 1] = rgb[1].split(",").map(Number);
+    return [r, g, b, a * 255];
+  };
+  beforeEach(() => {
+    vi.stubGlobal("OffscreenCanvas", class {
+      getContext() {
+        let style = "";
+        return {
+          set fillStyle(value) { style = value; },
+          clearRect() {},
+          fillRect() {},
+          getImageData: () => ({ data: parse(style) }),
+        };
+      }
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+  });
+
+  it("直接の文字を持つ要素ごとに、文字の色と、後ろに重なる色（下から）を集める。空白だけと、読み上げ用は除く", () => {
+    document.body.innerHTML = `<p id="a" style="color: rgb(1, 2, 3)">文字</p><div style="background-color: rgb(9, 9, 9)"><span id="b" class="x y" style="color: rgb(4, 5, 6)">x</span></div><span class="viz-yes">あり</span><p>   </p>`;
+    const samples = collectTextColorsInPage();
+    expect(samples.map((s) => s.name)).toEqual(["p#a", "span#b.x.y"]);
+    expect(samples[0].fg).toEqual([1, 2, 3, 1]);
+    expect(samples[1].layers).toEqual([[255, 255, 255, 1], [9, 9, 9, 1]]);
+  });
+
+  it("SVG の文字は、塗りの色と、台（paint-order が stroke の stroke）の色を集める。<text> の外の文字は除く", () => {
+    document.body.innerHTML = `<svg><text id="t" style="fill: rgb(4, 5, 6); stroke: rgb(7, 8, 9); stroke-width: 7px; paint-order: stroke">x</text><g>迷子</g></svg>`;
+    const samples = collectTextColorsInPage();
+    expect(samples).toEqual([{ name: "text#t", fg: [4, 5, 6, 1], layers: [[7, 8, 9, 1]], gradient: false }]);
   });
 });
 

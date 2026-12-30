@@ -4,18 +4,19 @@
 // - html・body 以外は @layer viz-kit の中に置く。層に入っていない CSS（生成物の <style>）が、順序によらず優先されるので、
 //   モデルが同じ要素を書いた場合は、モデルの指定が勝つ（部品集が、生成物の意図を壊さない）。例外は UNLAYERED を参照。
 // - 色は、ARTIFACT_PALETTE（モノクローム + 注目点の赤）の変数だけを使う。値は、ここでモードごとに宣言する
-//   （モデルは宣言しなくてよい。宣言した場合は、モデルの値が勝つ）。
+//   （モデルは宣言しなくてよい）。:root の宣言は !important にし、生成物の :root の指定に上書きされない（文字が地と
+//   同じ色になるのを防ぐ。#286）。部品集で防げない指定（インラインの style・<style> の色）は、描画後に contrast.ts が直す。
 // - JavaScript で DOM を書き換えない（CSS だけ）。逐次の追記・描画アニメーション（draw.ts）と干渉しないため。
 //   アイコンは、data: の SVG を CSS のマスクにして、currentColor で塗る（サンドボックスの CSP は img-src data: を許す）。
 // - クラス名は viz- で始める（draw.ts が付け外しする pv- と分ける）。
 // - box-sizing などの全体への指定（* セレクタ）は入れない。content-box を前提に書かれた生成物の大きさが変わるため
 //   （e2e/draw.mjs の A で、幅と余白を指定したカードの右端が縮むことを確かめた）。部品は、どちらでも崩れない作りにする。
-import { ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE, DOT_PITCH_PX, FIGURE_WIDTH, SCREEN_CLASS } from "../shared/constants";
+import { ARTIFACT_MAX_WIDTH, ARTIFACT_PALETTE, DOT_PITCH_PX, FIGURE_WIDTH, SCREEN_CLASS, TEXT_PLATE_WIDTH_PX } from "../shared/constants";
 import { ICON_NAMES, iconDataUrl } from "../shared/icons";
 
 const declare = (values: Record<string, string>): string =>
   Object.entries(values)
-    .map(([name, value]) => `--${name}:${value}`)
+    .map(([name, value]) => `--${name}:${value} !important`)
     .join(";");
 
 // 網点（#206）。塗った図形に、点を並べたマスクを重ねる。色は、図形の fill・stroke（HTML は背景）のまま。
@@ -125,11 +126,15 @@ const ALWAYS_PAINTED = `
 // - viz-bar（棒・扇形・円・面）・viz-ring（太い円弧）・viz-arrow（流れの矢印）: 全体が網点。
 // - viz-line（折れ線・軸）・viz-point（折れ線や散布図の点）は、細くて網点では読めないので、ベタのまま。
 // - viz-dash を足した箱と矢印は、補助の関係・囲みを示す、細い点線になる（網点にしない）。
-// - 文字は、地の色の太い縁取り（角丸の台）を敷いて、網点の上でも読めるようにする。
+// - 文字は、地の色の太い縁取り（角丸の台）を敷いて、網点の上でも読めるようにする。クラスや viz-fig がない図の文字にも
+//   敷く（#286。fill="none" の縁取り文字は、台が文字を消すので除く）。
+// - クラスを書かない図形・文字の既定の塗りは --text にする（SVG の既定の黒は、ダークの地に溶ける。#286）。ルートの svg に
+//   当てて継承させるので、fill 属性・<g> の指定は活きる（詳細度 0 の :where なので、ルートに付いたクラスにも負ける）。
 // 矢じり（#viz-head・#viz-head-s）は、viewer が文書に置く（halftone.ts）。
 const HALFTONE = ":is(.viz-node,.viz-bar,.viz-ring,.viz-arrow):not(.viz-dash)";
 const FIGURE = `
 svg.viz-fig{display:block;width:100%;max-width:${FIGURE_WIDTH}px;height:auto;margin:12px auto;color:var(--text);overflow:visible}
+:where(svg:not([fill]):not(svg svg)){fill:var(--text)}
 .viz-node{--viz-k:.25;fill:none;stroke:var(--text);stroke-width:calc(var(--viz-cell)*1.8)}
 .viz-bar{--viz-k:.33;fill:var(--text);stroke:none}
 .viz-ring{--viz-k:.33;fill:none;stroke:var(--text);stroke-width:36px}
@@ -147,7 +152,7 @@ svg.viz-fig{display:block;width:100%;max-width:${FIGURE_WIDTH}px;height:auto;mar
 .viz-line.viz-accent{stroke-width:3.5}
 ${TONES.map((k, i) => `.viz-tone-${i + 1}{--viz-k:${k}}`).join("")}
 ${HALFTONE}{--viz-r:calc(var(--viz-cell)*var(--viz-k));${DOTS}}
-svg.viz-fig :is(.viz-title,.viz-label,.viz-value,.viz-caption){paint-order:stroke;stroke:var(--bg);stroke-width:7px;stroke-linejoin:round}
+svg text:not([fill="none"]){paint-order:stroke;stroke:var(--bg);stroke-width:${TEXT_PLATE_WIDTH_PX}px;stroke-linejoin:round}
 .viz-title{fill:var(--text);font-size:18px;font-weight:800}
 .viz-label{fill:var(--text);font-size:15px}
 .viz-value{fill:var(--text);font-size:15px;font-weight:800}

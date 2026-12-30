@@ -14,12 +14,12 @@ import {
   hasClass,
   hasInlineStyle,
   localNameOf,
+  namespaceOf,
   nextElementOf,
   parentElementOf,
   queryAllOf,
   textOf,
 } from "./natives";
-import { accessorOf } from "./primordials";
 
 export type Step =
   | { el: SVGGeometryElement; kind: "draw"; length: number }
@@ -166,8 +166,6 @@ function hasBox(style: CSSStyleDeclaration): boolean {
     return width > 0 && style.getPropertyValue(`border-${side}-style`) !== "none";
   });
 }
-
-const namespaceOf = accessorOf<string | null>(Element.prototype, "namespaceURI");
 
 // MathML などの同名要素は、行を持つ表ではなく通常の入れ物としてたどる。
 function collectionTag(el: Element): string {

@@ -121,6 +121,7 @@ describe("PageViz-flow.drawio の構造", () => {
       "visibility.ts", // 本文抽出の分割（#98）
       "fit.ts", // 1 画面の図解の収まり（#80・#93）
       "halftone.ts", // 網点の間隔と矢じり（#206）
+      "contrast.ts", // 地に溶ける色の文字を、描画後に直す（#286）
     ]) {
       expect([keyword, text.includes(keyword)]).toEqual([keyword, true]);
     }

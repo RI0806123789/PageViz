@@ -42,12 +42,15 @@ export const stringToLowerCase = uncurryThis(String.prototype.toLowerCase as (th
 
 const defineOwn = Reflect.defineProperty;
 
+/** 配列の末尾に、定義で足す（push や添字への代入は、Array.prototype の差し替え・添字の setter を通りうる）。 */
+export function pushOwn<T>(array: T[], value: T): void {
+  defineOwn(array, array.length, { __proto__: null, value, writable: true, enumerable: true, configurable: true } as PropertyDescriptor);
+}
+
 /** 長さ length の一覧を、at(i) で 1 つずつ取り出して、新しい配列にする。 */
 export function listToArray<T>(length: number, at: (index: number) => T): T[] {
   const out: T[] = [];
-  for (let i = 0; i < length; i += 1) {
-    defineOwn(out, i, { __proto__: null, value: at(i), writable: true, enumerable: true, configurable: true } as PropertyDescriptor);
-  }
+  for (let i = 0; i < length; i += 1) pushOwn(out, at(i));
   return out;
 }
 

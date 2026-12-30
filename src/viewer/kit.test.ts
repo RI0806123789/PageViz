@@ -41,6 +41,16 @@ describe("部品集の CSS: 色", () => {
     expect(KIT_CSS).not.toMatch(/primary|caution|positive|surface|viz-stage|viz-tint/);
   });
 
+  it("パレットの変数は !important で宣言し、生成物の <style> の :root の上書きに負けない（#286）", () => {
+    const [light, dark] = cssWithoutData.split("@media (prefers-color-scheme: dark)");
+    for (const [name, value] of Object.entries(ARTIFACT_PALETTE.light)) expect(light).toContain(`--${name}:${value} !important`);
+    for (const [name, value] of Object.entries(ARTIFACT_PALETTE.dark)) expect(dark).toContain(`--${name}:${value} !important`);
+  });
+
+  it("クラスを書かない図形・文字の既定の塗りは --text（ダークの地に、黒のまま溶けない。fill 属性・祖先の指定は活きる。#286）", () => {
+    expect(KIT_CSS).toContain(":where(svg:not([fill]):not(svg svg)){fill:var(--text)}");
+  });
+
   it("背景で描く部品は、背景なしの印刷でも省かれない（「あり」の丸が消えると、空欄に見える）", () => {
     expect(cssWithoutData).toMatch(/\.viz-yes,\.viz-rating,\.viz-icon,\.viz-steps\{[^}]*[^-]print-color-adjust:exact\}/);
   });
@@ -274,7 +284,7 @@ describe("部品集の CSS: 網点（#206）", () => {
   });
 
   it("図の文字は網点にせず、地の色の台（太い縁取り）を敷く", () => {
-    expect(KIT_CSS).toMatch(/svg\.viz-fig :is\(\.viz-title,\.viz-label,\.viz-value,\.viz-caption\)\{paint-order:stroke;stroke:var\(--bg\);stroke-width:7px;stroke-linejoin:round\}/);
+    expect(KIT_CSS).toContain('svg text:not([fill="none"]){paint-order:stroke;stroke:var(--bg);stroke-width:7px;stroke-linejoin:round}');
   });
 
   it("流れの矢印の矢じりは、viewer が置く marker を参照する（補助の点線は、小さい矢じり）", () => {
