@@ -21,6 +21,26 @@ describe("extractPage", () => {
     expect(doc.querySelector("[contenteditable]")?.textContent).toBe("下書き");
   });
 
+  it("編集可能な表のセルは空欄にし、後ろの列と結合を保つ（#288）", () => {
+    const doc = parse(`<table>
+      <tr><th>商品</th><th contenteditable colspan="2">書きかけの見出し</th><th>在庫</th></tr>
+      <tr><td>ペン</td><td contenteditable rowspan="2"><b>下書き</b><img alt="添付画像"></td><td>赤</td><td>30</td></tr>
+      <tr><td>鉛筆</td><td>黒</td><td>12</td></tr></table>`);
+    expect(extractPage(doc).text).toBe("| 商品 |  |  | 在庫 |\n| ペン |  | 赤 | 30 |\n| 鉛筆 |  | 黒 | 12 |");
+  });
+
+  it("編集可能な行から続く結合セルを次の行でも空欄にする（#288）", () => {
+    const doc = parse(`<table><tr contenteditable><td rowspan="2">下書き</td><td>下書き</td></tr>
+      <tr><td>確定済み</td></tr></table>`);
+    expect(extractPage(doc).text).toBe("|  | 確定済み |");
+  });
+
+  it("編集可能な項目を送らず、前後のリストの番号と value 指定を保つ（#288）", () => {
+    const doc = parse(`<ol><li>準備</li><li contenteditable>下書き</li><li>確認</li></ol>
+      <ol reversed><li>A</li><li value="9" contenteditable="plaintext-only">下書き</li><li>C</li></ol>`);
+    expect(extractPage(doc).text).toBe("1. 準備\n3. 確認\n\n3. A\n8. C");
+  });
+
   it.each(["main", "article", 'div role="main"'])("編集欄の中の %s を本文やタイトルに使わない（#288）", (tag) => {
     const doc = parse(`<section contenteditable="PLAINTEXT-ONLY"><${tag}><h1>下書き</h1>
       ${"未送信".repeat(100)}</${tag.split(" ")[0]}></section>
