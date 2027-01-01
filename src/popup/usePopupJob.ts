@@ -25,6 +25,24 @@ export const chromePopupDeps: PopupJobDeps = {
 
 const errorOf = (message: string): JobState => ({ status: "error", code: "UNKNOWN", message });
 
+/** 「中止」と、その結果を確かめる GET_STATE の応答を待つ上限。超えたら、応答がないものとして扱う（#303）。 */
+export const CANCEL_REPLY_TIMEOUT_MS = 5_000;
+
+/** promise を ms まで待つ。間に合わなければ拒否する（遅れて届いた結果は捨てる）。 */
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("サービスワーカーの応答がありません。")), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
   const [tabId, setTabId] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
@@ -32,6 +50,8 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
   const [showConsent, setShowConsent] = useState(false);
   const [needsApiKey, setNeedsApiKey] = useState(false);
   const [cancelled, setCancelled] = useState(false);
+  // 「中止」に失敗し、生成が続いている（画面は生成中に戻して、もう一度押せるようにする。#303）
+  const [cancelFailed, setCancelFailed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [accepting, setAccepting] = useState(false);
 
@@ -46,6 +66,8 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
   // 「中止」を送って、応答を待っている間。中止の前にサービスワーカーが書いた状態（loading など）が遅れて届いても、
   // 画面を「処理中」に戻したり、「生成を中止しました」の案内を消したりしない（#50）。
   const cancellingRef = useRef(false);
+  // 「中止」を送ってから最後に届いた、状態の変更の通知（画面に反映しなかったものも含む）。中止の結果を確かめるときに使う（#303）。
+  const lastNotifiedRef = useRef<JobState | null>(null);
 
   // サービスワーカーの応答は、型の宣言を信用せず、実行時に形を確かめる。読めない応答は、通信の失敗として扱う
   // （呼び出し側の catch が、エラーの表示にする）。
@@ -68,6 +90,7 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
       setNeedsApiKey(false);
       setCancelled(false);
     }
+    if (next.status !== "loading") setCancelFailed(false);
     setJob(next);
   }, []);
 
@@ -91,7 +114,9 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
     let active = true;
     hasLiveUpdateRef.current = false;
     const unsubscribe = deps.subscribeJobState(tabId, (next) => {
-      if (!active || (cancellingRef.current && next.status !== "idle")) return;
+      if (!active) return;
+      lastNotifiedRef.current = next;
+      if (cancellingRef.current && next.status !== "idle") return;
       hasLiveUpdateRef.current = true;
       // ページ側で閉じると START の応答より先に待機に戻る。次の操作をすぐ受け付ける。
       // 同意・キー未設定の案内は idle の後の応答で届くため、世代は次の操作で進める。
@@ -121,6 +146,7 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
 
     setNeedsApiKey(false);
     setCancelled(false);
+    setCancelFailed(false);
     setJob(loadingState("prepare"));
 
     try {
@@ -166,6 +192,32 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
     }
   }, [tabId, send, applyJob, mountedRef]);
 
+  // 「中止」の応答を確かめられなかったとき（#303）。状態を読み直して、分かったことだけを表示する
+  // （以前は、送れなかったときも「生成を中止しました」を残した）。次の操作が始まっていたら、何もしない。
+  const confirmCancel = useCallback(
+    async (tab: number, seq: number): Promise<void> => {
+      const notified = lastNotifiedRef.current;
+      lastNotifiedRef.current = null;
+      cancellingRef.current = false; // ここからの通知は、「処理中」も含めて受け取る
+      setCancelled(false);
+      const fetched = await withTimeout(send({ type: "GET_STATE", tabId: tab }), CANCEL_REPLY_TIMEOUT_MS).catch(() => null);
+      if (!mountedRef.current || opSeqRef.current !== seq) return;
+      // 読み直しの間に届いた通知は、応答より新しい。どちらもなければ、中止を待つ間に届いた通知を使う
+      // （「処理中」は、中止の前に書かれたものかもしれないので、根拠にしない）。
+      const latest = lastNotifiedRef.current ?? fetched ?? (notified?.status === "loading" ? null : notified);
+      if (!latest) {
+        applyJob(errorOf(
+          "中止できたかどうかを確認できませんでした。ポップアップを開き直し、生成が続いている場合は、もう一度「中止」を押してください。",
+        ));
+        return;
+      }
+      applyJob(latest);
+      if (latest.status === "idle") setCancelled(true);
+      if (latest.status === "loading") setCancelFailed(true);
+    },
+    [send, applyJob, mountedRef],
+  );
+
   // 「中止」: Gemini への通信を打ち切り、待機に戻す。元のページには何もしない。
   const cancel = useCallback(async () => {
     if (tabId === null) return;
@@ -174,18 +226,21 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
     const seq = ++opSeqRef.current;
     setSubmitting(false);
     cancellingRef.current = true;
+    lastNotifiedRef.current = null;
+    setCancelFailed(false);
     setCancelled(true);
     setJob(idleState()); // すぐに画面を戻す（サービスワーカーの応答を待たない）
     try {
-      const result = await send({ type: "CANCEL", tabId });
+      const result = await withTimeout(send({ type: "CANCEL", tabId }), CANCEL_REPLY_TIMEOUT_MS);
       if (!mountedRef.current || opSeqRef.current !== seq) return;
       applyJob(result);
     } catch {
-      // 画面はすでに待機に戻している
+      if (!mountedRef.current || opSeqRef.current !== seq) return;
+      await confirmCancel(tabId, seq);
     } finally {
       if (opSeqRef.current === seq) cancellingRef.current = false;
     }
-  }, [tabId, send, applyJob, mountedRef]);
+  }, [tabId, send, applyJob, confirmCancel, mountedRef]);
 
   const accept = useCallback(async () => {
     if (acceptingRef.current || busyRef.current) return;
@@ -222,6 +277,7 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
     showConsent,
     needsApiKey,
     cancelled,
+    cancelFailed,
     submitting,
     accepting,
     start,

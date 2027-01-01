@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackgroundRequest, JobState } from "../shared/messages";
 import { flush, renderHookForTest } from "../ui/renderHookForTest";
-import { type PopupJobDeps, usePopupJob } from "./usePopupJob";
+import { CANCEL_REPLY_TIMEOUT_MS, type PopupJobDeps, usePopupJob } from "./usePopupJob";
 
 const TAB = 7;
 
@@ -265,4 +265,136 @@ it("GET_STATE 送信時の完了通知を取りこぼさず古い応答を無視
   await flush();
   expect(h.deps.subscribeJobState).toHaveBeenCalledBefore(vi.mocked(h.deps.sendMessage));
   expect(hook.current().job.status).toBe("done");
+});
+
+describe("中止の要求が失敗した（#303）", () => {
+  /** 生成中の画面を開く。CANCEL と、その後の GET_STATE の応答は、テストごとに決める。 */
+  async function openLoading(onCancel: () => Promise<unknown>, onRecheck: () => Promise<unknown>) {
+    let cancelSent = false;
+    const made = makeDeps(async (request) => {
+      if (request.type === "CANCEL") {
+        cancelSent = true;
+        return onCancel();
+      }
+      if (request.type === "GET_STATE") return cancelSent ? onRecheck() : loading;
+      return { status: "idle" };
+    });
+    const hook = renderHookForTest(() => usePopupJob(made.deps));
+    unmount = hook.unmount;
+    await flush();
+    expect(hook.current().job).toEqual(loading);
+    return { ...made, hook };
+  }
+  const fail = () => Promise.reject(new Error("通信失敗"));
+
+  it.each([
+    ["拒否", fail],
+    ["不正な応答", async () => ({ nonsense: true })],
+    ["応答なし（undefined）", async () => undefined],
+  ])("%s: まだ生成中なら、生成中の画面に戻し、中止できなかったと知らせて、再試行を受け付ける", async (_name, onCancel) => {
+    const { deps, hook } = await openLoading(onCancel, async () => loading);
+    await hook.current().cancel();
+    await flush();
+    expect(hook.current()).toMatchObject({ job: loading, cancelled: false, cancelFailed: true });
+
+    vi.mocked(deps.sendMessage).mockResolvedValueOnce({ status: "idle" });
+    await hook.current().cancel();
+    await flush();
+    expect(hook.current()).toMatchObject({ job: { status: "idle" }, cancelled: true, cancelFailed: false });
+  });
+
+  it("応答が届かなくても、待機に戻ったと確かめられたら、中止の案内を出す", async () => {
+    const { hook } = await openLoading(fail, async () => ({ status: "idle" }));
+    await hook.current().cancel();
+    await flush();
+    expect(hook.current()).toMatchObject({ job: { status: "idle" }, cancelled: true, cancelFailed: false });
+  });
+
+  it("再取得した状態が done なら、完了を表示する（#91 と同じ）", async () => {
+    const { hook } = await openLoading(fail, async () => ({ status: "done" }));
+    await hook.current().cancel();
+    await flush();
+    expect(hook.current()).toMatchObject({ job: { status: "done" }, cancelled: false, cancelFailed: false });
+  });
+
+  it.each([["拒否", fail], ["不正な応答", async () => null]])(
+    "状態の再取得も失敗（%s）したら、確認できないことと対処を示す",
+    async (_name, onRecheck) => {
+      const { hook } = await openLoading(fail, onRecheck);
+      await hook.current().cancel();
+      await flush();
+      expect(hook.current()).toMatchObject({
+        cancelled: false,
+        job: { status: "error", message: expect.stringMatching(/確認できませんでした.*開き直し/) },
+      });
+    },
+  );
+
+  it("再取得も失敗したら、中止を待つ間に届いていた完了の通知を使う", async () => {
+    const reply = deferred<unknown>();
+    const { emit, hook } = await openLoading(() => reply.promise, fail);
+    const pending = hook.current().cancel();
+    emit({ status: "done" });
+    reply.reject(new Error("通信失敗"));
+    await pending;
+    await flush();
+    expect(hook.current()).toMatchObject({ job: { status: "done" }, cancelled: false });
+  });
+
+  it("再取得を待つ間に届いた変更の通知を、古い応答で上書きしない", async () => {
+    const recheck = deferred<unknown>();
+    const { emit, hook } = await openLoading(fail, () => recheck.promise);
+    const pending = hook.current().cancel();
+    await flush();
+    expect(hook.current().cancelled).toBe(false); // 確かめる前に、中止できたと言わない
+    emit({ status: "done" });
+    recheck.resolve(loading);
+    await pending;
+    await flush();
+    expect(hook.current()).toMatchObject({ job: { status: "done" }, cancelled: false, cancelFailed: false });
+  });
+
+  it.each(["CANCEL", "GET_STATE"])("直後に再実行したら、遅れて失敗した %s で、新しい処理の表示を上書きしない", async (late) => {
+    const reply = deferred<unknown>();
+    const startReply = deferred<unknown>();
+    const { deps, hook } = await openLoading(
+      late === "CANCEL" ? () => reply.promise : fail,
+      late === "CANCEL" ? fail : () => reply.promise,
+    );
+    const pending = hook.current().cancel();
+    await flush();
+    vi.mocked(deps.sendMessage).mockReturnValueOnce(startReply.promise);
+    const next = hook.current().start();
+    await flush();
+    const calls = vi.mocked(deps.sendMessage).mock.calls.length;
+    reply.reject(new Error("遅れた失敗"));
+    await pending;
+    await flush();
+    expect(hook.current()).toMatchObject({
+      job: { status: "loading", stage: "prepare" }, cancelled: false, cancelFailed: false,
+    });
+    expect(deps.sendMessage).toHaveBeenCalledTimes(calls); // 古い中止のために、状態を読み直さない
+    startReply.resolve({ status: "done" });
+    await next;
+    await flush();
+    expect(hook.current().job).toEqual({ status: "done" });
+  });
+
+  it("応答がいつまでも返らなければ、待つのをやめて状態を確かめる。遅れて待機に戻った通知は反映する", async () => {
+    vi.useFakeTimers();
+    try {
+      const { emit, hook } = await openLoading(() => new Promise(() => undefined), async () => loading);
+      void hook.current().cancel();
+      await flush();
+      expect(hook.current().cancelled).toBe(true);
+      vi.advanceTimersByTime(CANCEL_REPLY_TIMEOUT_MS);
+      await flush(10);
+      expect(hook.current()).toMatchObject({ job: loading, cancelled: false, cancelFailed: true });
+      emit({ status: "idle" });
+      await flush();
+      expect(hook.current()).toMatchObject({ job: { status: "idle" }, cancelFailed: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

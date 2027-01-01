@@ -6,8 +6,22 @@ import { usePopupJob } from "./usePopupJob";
 
 // ポップアップの描画。状態と操作（非同期の競合の扱いを含む）は usePopupJob.ts（#126）。
 export function App() {
-  const { tabId, ready, job, showConsent, needsApiKey, cancelled, submitting, accepting, start, restore, cancel, accept, dismissConsent } =
-    usePopupJob();
+  const {
+    tabId,
+    ready,
+    job,
+    showConsent,
+    needsApiKey,
+    cancelled,
+    cancelFailed,
+    submitting,
+    accepting,
+    start,
+    restore,
+    cancel,
+    accept,
+    dismissConsent,
+  } = usePopupJob();
 
   if (showConsent) {
     return (
@@ -35,6 +49,9 @@ export function App() {
         {needsApiKey && <p className="notice warn">Gemini API キーが未設定です。設定画面で入力してください。</p>}
       </div>
       <div className="live-notice" role="alert">
+        {cancelFailed && loading && (
+          <p className="notice error">中止できませんでした。生成は続いています。もう一度「中止」を押してください。</p>
+        )}
         {job.status === "error" && <p className="notice error">{job.message}</p>}
       </div>
 
