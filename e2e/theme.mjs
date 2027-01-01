@@ -47,7 +47,7 @@ for (const scheme of ["light", "dark"]) {
     await clearAllStorage(sw);
 
     // 画像の最大の色みを求める（別ページの canvas で読む）
-    const { countTints, maxChroma, pixelAt, pixelsOf, regionOf } = await createPixelReader(context);
+    const { countTints, maxChroma, pixelAt, pixelsOf, regionsOf } = await createPixelReader(context);
 
     const verify = async (page, name) => {
       const file = path.join(shots, `${scheme}-${name}.png`);
@@ -159,7 +159,7 @@ for (const scheme of ["light", "dark"]) {
     // ---- 打ち切りの通知と、閉じるボタン（オーバーレイの Shadow DOM の中）: 画素に色がない ----
     await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
     await overlayGone(article, 5000);
-    await verifyKitReadability({ context, sw, article, sender, tabId: articleTab, scheme, check, shots, regionOf });
+    await verifyKitReadability({ context, sw, article, sender, tabId: articleTab, scheme, check, shots, regionsOf });
     await sendMessage(sender, { type: "RESTORE", tabId: articleTab });
     await overlayGone(article, 5000);
     // ---- 生成物が、地に溶ける色の文字を書いても、描画後に直る（#286）----
