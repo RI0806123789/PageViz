@@ -58,6 +58,7 @@ GitHub Social Preview は、公開時に Settings → General → Social preview
 ## 公開した直後
 
 - [ ] Settings → Advanced Security で [Private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository) を有効にする。Security → Advisories に「Report a vulnerability」が表示され、`SECURITY.md` と行動規範の案内から報告画面を開けることを確認する。
+- [ ] （任意）同じ画面で [Dependabot alerts](https://docs.github.com/en/code-security/dependabot/dependabot-alerts/configuring-dependabot-alerts) を有効にする。毎週の監査（`audit.yml`）は、リポジトリに 60 日間動きがないと GitHub が止めるので、その間の勧告も受け取れるようにする。
 - [ ] Social Preview にヘッダー画像を設定し、README の画像・リンクが GitHub 上で表示されることを確認する。
 
 Chrome ウェブストアへ配布する場合は、データ利用の実装に対応したプライバシーポリシー、Google の取り扱いへの案内、利用規約の要否、ストア用アイコン・スクリーンショット・プロモーション画像、実機での `activeTab` 付与を伴う操作と実際の Gemini 応答を、別途確認します。ここで用意した画像をストア審査に適合済みとは扱いません。
