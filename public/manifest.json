@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "140",
   "name": "PageViz",
-  "version": "0.2.0",
+  "version": "0.1.1",
   "description": "閲覧中のウェブページを、図・表中心の表示に変換して理解を助けます。",
   "action": {
     "default_title": "PageViz",
