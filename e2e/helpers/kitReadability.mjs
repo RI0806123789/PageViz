@@ -49,7 +49,7 @@ const measureTexts = (viewer, ids) => viewer.evaluate((ids) => {
   }));
 }, ids);
 
-export async function verifyKitReadability({ context, sw, article, sender, tabId, scheme, check, shots, regionOf }) {
+export async function verifyKitReadability({ context, sw, article, sender, tabId, scheme, check, shots, regionsOf }) {
   await mockGemini(sw, artifact);
   const result = await sendMessage(sender, { type: "START", tabId });
   check(`[${scheme}] 可読性: START が done を返す`, result.status === "done", JSON.stringify(result));
@@ -86,14 +86,24 @@ export async function verifyKitReadability({ context, sw, article, sender, tabId
     const palette = ARTIFACT_PALETTE[scheme];
     const image = await viewer.locator("svg.viz-fig").screenshot({ path: path.join(shots, `${scheme}-網点と文字.png`) });
     const texts = await measureTexts(viewer, SHAPES.map(({ id }) => `${id}-text`)); // 撮った後の位置（撮るときに、スクロールしうる）
-    // 図形の左上の角の近く（文字のない所）を、点の並びより広い範囲で読み、色の付いた画素の割合（網点の濃さ）を調べる。
-    const coverage = {};
-    for (const { id, kind, tone, x, y } of SHAPES) {
-      const ink = hexToRgb(palette[tone === "accent" ? "accent" : "text"]);
-      const ground = hexToRgb(palette.bg);
+    // 読む範囲（図形ごとに、左上の角の近くと、文字のまわり）を先に決め、画像を 1 回だけデコードして、まとめて読む（#300）。
+    const areas = SHAPES.map(({ id, kind, x, y }) => {
       const offset = kind === "node" ? -5 : 4; // 箱の網点は、縁を中心にした太い枠
       const size = kind === "node" ? 10 : 24;
-      const pixels = await regionOf(image, { x: x + (kind === "node" ? 24 : 4), y: y + offset, width: 24, height: size });
+      const corner = { x: x + (kind === "node" ? 24 : 4), y: y + offset, width: 24, height: size };
+      // 文字の位置は、フォントで変わるので、文字の実測の範囲から決める（textPlate.mjs。#298）。
+      const { cells, centerY } = texts[`${id}-text`];
+      const [left, top] = [Math.floor(cells[0].left) - TEXT_MARGIN, Math.floor(centerY) - TEXT_MARGIN];
+      const width = Math.ceil(cells.at(-1).right) + TEXT_MARGIN - left;
+      return { corner, around: { x: left, y: top, width, height: TEXT_MARGIN * 2 + 1 }, cells, centerY };
+    });
+    const regions = await regionsOf(image, areas.flatMap(({ corner, around }) => [corner, around]));
+    // 図形の左上の角の近く（文字のない所）を、点の並びより広い範囲で読み、色の付いた画素の割合（網点の濃さ）を調べる。
+    const coverage = {};
+    for (const [index, { id, tone }] of SHAPES.entries()) {
+      const ink = hexToRgb(palette[tone === "accent" ? "accent" : "text"]);
+      const ground = hexToRgb(palette.bg);
+      const [pixels, around] = regions.slice(index * 2, index * 2 + 2);
       // 地から文字の色までの、どこにあるか（0 = 地、1 = 文字の色）。
       const depth = (px) => Math.max(...px.map((v, i) => Math.abs(v - ground[i]))) / Math.max(...ink.map((v, i) => Math.abs(v - ground[i])));
       coverage[id] = pixels.reduce((sum, px) => sum + depth(px), 0) / pixels.length;
@@ -102,11 +112,7 @@ export async function verifyKitReadability({ context, sw, article, sender, tabId
         inside.length === pixels.length && pixels.some((px) => near(px, ink, 24)) && (tone === "dense" || pixels.some((px) => near(px, ground, 24))),
         `範囲内=${inside.length}/${pixels.length}`);
       // 文字（■）は網点にせず、くっきり描く。文字のまわり（■の列の左右）には、地の色の台が敷かれる。
-      // 位置は、フォントで変わるので、文字の実測の範囲から決める（textPlate.mjs。#298）。
-      const { cells, centerY } = texts[`${id}-text`];
-      const [left, top] = [Math.floor(cells[0].left) - TEXT_MARGIN, Math.floor(centerY) - TEXT_MARGIN];
-      const width = Math.ceil(cells.at(-1).right) + TEXT_MARGIN - left;
-      const around = await regionOf(image, { x: left, y: top, width, height: TEXT_MARGIN * 2 + 1 });
+      const { cells, centerY, around: { x: left, y: top, width } } = areas[index];
       const found = readTextAndPlate({ pixels: around, width }, {
         cells: cells.map((cell) => ({ left: cell.left - left, right: cell.right - left })),
         centerY: centerY - top,

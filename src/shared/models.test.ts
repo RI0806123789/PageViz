@@ -82,6 +82,30 @@ describe("sortModels", () => {
     expect(ids(["gemini-3.9-flash", "gemini-3.10-flash"])).toEqual(["gemini-3.10-flash", "gemini-3.9-flash"]);
   });
 
+  it("複数桁の番号とグループが混在しても、グループ順のまま、各グループの中は数の大きい順で、入力は変えない（#307）", () => {
+    const input = [
+      "gemini-3.9-flash-preview",
+      "gemini-3.9-flash",
+      "gemini-pro-latest",
+      "gemini-10.0-flash",
+      "gemini-3.10-flash-preview",
+      "gemini-3.10-flash",
+      "gemini-flash-latest",
+    ].map((id) => ({ id, label: id }));
+    const before = input.map((m) => m.id);
+
+    expect(sortModels(input).map((m) => m.id)).toEqual([
+      "gemini-pro-latest",
+      "gemini-flash-latest",
+      "gemini-10.0-flash",
+      "gemini-3.10-flash",
+      "gemini-3.9-flash",
+      "gemini-3.10-flash-preview",
+      "gemini-3.9-flash-preview",
+    ]);
+    expect(input.map((m) => m.id)).toEqual(before);
+  });
+
   it("単語の一部に exp を含む安定版モデル名（express 等）を実験版に誤降格しない", () => {
     expect(ids(["gemini-2.0-flash-exp", "gemini-3.5-express"])).toEqual([
       "gemini-3.5-express",

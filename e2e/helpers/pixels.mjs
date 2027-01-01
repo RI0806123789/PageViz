@@ -27,21 +27,29 @@ export async function createPixelReader(context) {
       { b64: png.toString("base64"), x, y },
     );
 
-  /** PNG の長方形の範囲の、すべての画素の色 [[r, g, b], …]（網点のように、1 画素では判定できない面を調べる） */
-  const regionOf = (png, { x, y, width, height }) =>
+  /**
+   * PNG の複数の長方形の範囲の、すべての画素の色（範囲の順に [[r, g, b], …] を返す）。
+   * 何か所読んでも、画像の転送とデコードは 1 回だけ（#300）。
+   */
+  const regionsOf = (png, rects) =>
     decoder.evaluate(
-      async ({ b64, x, y, width, height }) => {
+      async ({ b64, rects }) => {
         const img = new Image();
         img.src = `data:image/png;base64,${b64}`;
         await img.decode();
         const canvas = new OffscreenCanvas(img.width, img.height);
         const ctx = canvas.getContext("2d");
         ctx.drawImage(img, 0, 0);
-        const d = ctx.getImageData(x, y, width, height).data;
-        return Array.from({ length: width * height }, (_, i) => [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]]);
+        return rects.map(({ x, y, width, height }) => {
+          const d = ctx.getImageData(x, y, width, height).data;
+          return Array.from({ length: width * height }, (_, i) => [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]]);
+        });
       },
-      { b64: png.toString("base64"), x, y, width, height },
+      { b64: png.toString("base64"), rects },
     );
+
+  /** PNG の長方形の範囲の、すべての画素の色 [[r, g, b], …]（網点のように、1 画素では判定できない面を調べる） */
+  const regionOf = async (png, rect) => (await regionsOf(png, [rect]))[0];
 
   /** PNG 全体の、すべての画素の色 [[r, g, b], …]（要素を撮った画像の、地と文字の色を調べる） */
   const pixelsOf = (png) =>
@@ -108,5 +116,5 @@ export async function createPixelReader(context) {
   /** 読み取り用のページを閉じる（以後は、読み取れない） */
   const close = () => decoder.close();
 
-  return { pixel, pixelAt, pixelsOf, countTints, regionOf, maxChroma, close };
+  return { pixel, pixelAt, pixelsOf, countTints, regionOf, regionsOf, maxChroma, close };
 }

@@ -212,7 +212,16 @@ function inspectAncestry(el: Element): Ancestry {
 // live（生きた DOM の要素）と clone（その複製）の、子を並べてたどり、見えないものを clone から取り除く。
 // 不要要素（NOISE_SELECTOR）の中は、後で、まとめて取り除くので、調べない（速度のため）。
 // opacity は、live までの（live 自身を含む）opacity の積。textBackground は、祖先が背景を文字の形に切り抜いているか。
-function pruneHidden(live: Element, clone: Element, opacity: number, scale: Transform, textBackground: boolean, editable: boolean): void {
+// ownStyle は、live の計算済みのスタイル。親が子を判定するときに取ったものを、そのまま受け取る（取り直さない。#306）。
+function pruneHidden(
+  live: Element,
+  clone: Element,
+  ownStyle: CSSStyleDeclaration | null,
+  opacity: number,
+  scale: Transform,
+  textBackground: boolean,
+  editable: boolean,
+): void {
   const liveNodes = childNodesOf(live);
   // 複製の中のフォームも、名前つきの要素で childNodes を覆い隠せるので、./dom の関数で読む（#122）。
   const cloneNodes = childNodesOf(clone);
@@ -222,7 +231,6 @@ function pruneHidden(live: Element, clone: Element, opacity: number, scale: Tran
     clearChildren(clone);
     return;
   }
-  const ownStyle = computedStyleOf(live);
   const clipped = textBackground || (ownStyle !== null && clipsBackgroundToText(ownStyle));
   const ownTextHidden = editable || (ownStyle !== null && hidesOwnText(ownStyle, clipped, textScale(scale)));
   const closed = isClosedDetails(live);
@@ -267,7 +275,7 @@ function pruneHidden(live: Element, clone: Element, opacity: number, scale: Tran
       removeChildOf(clone, cloneNode);
       return;
     }
-    pruneHidden(el, cloneNode as Element, childOpacity, childScale, clipped, childEditable);
+    pruneHidden(el, cloneNode as Element, style, childOpacity, childScale, clipped, childEditable);
   });
 }
 
@@ -283,7 +291,7 @@ export function cleanClone(root: Element, insideArticle = false): PrunedClone | 
   const clone = cloneDeep(root);
 
   // CSS で見えない要素・文字を、先に取り除く（生きた DOM と対応づけられる、複製したままの形のうちに）。
-  pruneHidden(root, clone, ancestry.opacity, ancestry.scale, ancestry.clipsText, editable);
+  pruneHidden(root, clone, computedStyleOf(root), ancestry.opacity, ancestry.scale, ancestry.clipsText, editable);
   // 複製の中のフォームも、名前つきの要素で、remove などを覆い隠せるので、./dom の関数で取り除く。
   queryAllUnder(clone, NOISE_SELECTOR).forEach(elRemove);
   if (withoutView) {

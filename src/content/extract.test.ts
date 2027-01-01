@@ -845,6 +845,19 @@ describe("cleanClone の祖先の走査（#122）", () => {
     expect(spy.mock.calls.filter(([el]) => el === outer)).toHaveLength(1);
   });
 
+  it("子孫の計算済みのスタイルは、1 回だけ読む（親が子の判定に使ったものを、そのまま下へ渡す。#306）", () => {
+    document.body.innerHTML = `<article id="root"><div><p><strong>通知</strong><span>テスト</span></p></div></article>`;
+    const root = document.getElementById("root")!;
+    const view = Object.getOwnPropertyDescriptor(Document.prototype, "defaultView")!.get!.call(document) as Window;
+    const spy = vi.spyOn(view, "getComputedStyle");
+
+    const clone = cleanClone(root);
+
+    expect(clone?.textContent).toBe("通知テスト");
+    const reads = [...root.querySelectorAll("*")].map((el) => spy.mock.calls.filter(([target]) => target === el).length);
+    expect(reads).toEqual([1, 1, 1, 1]);
+  });
+
   it("祖先の opacity の積と、文字の形の切り抜きを、子孫の判定に引き継ぐ", () => {
     document.head.innerHTML = `<style>.clip { background-clip: text; -webkit-background-clip: text; background-color: red }</style>`;
     document.body.innerHTML = `<div style="opacity: 0.1"><div class="clip"><article id="root"><p style="opacity: 0.05">薄すぎる</p><p style="color: transparent">切り抜きで見える</p></article></div></div>`;
