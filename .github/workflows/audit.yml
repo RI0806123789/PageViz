@@ -1,0 +1,57 @@
+# npm の依存関係に、既知の脆弱性がないかを、毎週調べる（#301）。
+#
+# 依存関係を変えない間にも、新しい勧告は公開される。CI（ci.yml）は、変更があったときにしか走らないので、別に調べる。
+# CI に入れないのは、新しい勧告が出ただけで、関係のない PR まで止まらないようにするため。
+# 1 件でも見つかると失敗し、GitHub の通知でメンテナーに届く。
+# 見つかったときの手順は CONTRIBUTING.md、構成の理由と限界は CLAUDE.md の、どちらも「依存関係の監査」。
+name: 依存関係の監査
+
+on:
+  # 毎週月曜 9:23（日本時間）。毎時 0 分は混んで、遅れたり飛ばされたりするので、ずらす。
+  # 失敗の通知は、cron の行を最後に変えた人に届く（GitHub の仕様）。
+  schedule:
+    - cron: "23 0 * * 1"
+  workflow_dispatch:
+  # 依存関係か、このファイルを変えた PR では、取り込む前に調べる。
+  # paths があるので、必須のステータスチェックにしないこと（走らない PR が「待機中」のまま残り、マージできなくなる）。
+  pull_request:
+    branches: [main]
+    paths:
+      - package.json
+      - package-lock.json
+      - .github/workflows/audit.yml
+
+# GITHUB_TOKEN は、読み取りだけ（このワークフローは、何も書き込まない）。
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: npm audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: チェックアウト
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node.js の準備
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # npm audit は package-lock.json を読むので、npm ci は要らない。
+      # リポジトリが公開なので、ログも公開される。見つかったものの一覧（標準出力）は捨て、手元で確かめる。
+      # 監査そのものの失敗（レジストリに届かないなど）も終了コード 1 になり、理由が標準エラー出力に残る。
+      # 終了コードを失わないように、パイプにつながないこと。
+      - name: 実行時の依存（拡張機能に同梱され、利用者に届く）
+        run: npm audit --omit=dev > /dev/null
+
+      # 上が通って、ここだけが失敗したら、開発の依存（ビルドやテストの道具）だけの問題。
+      - name: 開発の依存を含む全体
+        run: npm audit > /dev/null
+
+      - name: 失敗したときの案内
+        if: failure()
+        run: echo "::error::見つかったものの一覧は、公開のログに出していません。手元で npm audit を実行し、CONTRIBUTING.md の「依存関係の監査」の手順で確かめてください。"
