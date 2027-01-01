@@ -21,6 +21,15 @@ export function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+// ページの文字が行頭に来たとき、structure.ts（と、下の isPlainLine）が構造とみなす記号。structure.ts の判定を変えたら、ここも直す。
+const STRUCTURE_MARKER = /^(?:#{1,6} |`{3}|\||>|(?:-|-?\d+\.)(?: |$))/;
+
+// 段落などの文字を 1 行として出すときは、必ずここを通す。インラインのコード例（```html・# echo など）の先頭の記号を、
+// 本物の見出し・フェンス・表・リストと区別するため、\ を前置する（文字そのものは残す。#305）。
+function textLine(text: string): string {
+  return STRUCTURE_MARKER.test(text) ? `\\${text}` : text;
+}
+
 // 見出し・表セル・インライン要素の中を再帰的にたどり、<br> の空白化と <img alt> の抽出を行う。
 function extractInline(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) {
@@ -55,8 +64,7 @@ function walkChildren(parent: Element, out: string[], depth: number): void {
   let buffer = "";
   const flush = (): void => {
     const text = normalize(buffer);
-    // リスト内のコマンド例など、本文の先頭の # を見出し記号と区別する。
-    if (text) out.push(depth > 0 && /^#{1,6} /.test(text) ? "\\" + text : text);
+    if (text) out.push(textLine(text));
     buffer = "";
   };
 
@@ -215,7 +223,7 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
         return;
       }
       const caption = el.caption && normalize(extractInline(el.caption));
-      if (caption) out.push(caption);
+      if (caption) out.push(textLine(caption));
       const rows = tableRows(el);
       if (rows) out.push(rows);
       return;
