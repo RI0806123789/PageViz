@@ -50,11 +50,14 @@ function groupRank(id: string): number {
   return 1;
 }
 
+// モデル名の数字を数として比べる比較器。比較のたびに localeCompare へ言語と指定を渡すと遅いので、1 つを使い回す（#307）。
+const ID_COLLATOR = new Intl.Collator("en", { numeric: true });
+
 export function sortModels(models: ModelInfo[]): ModelInfo[] {
   return [...models].sort((a, b) => {
     const byGroup = groupRank(a.id) - groupRank(b.id);
     if (byGroup !== 0) return byGroup;
-    return b.id.localeCompare(a.id, "en", { numeric: true });
+    return ID_COLLATOR.compare(b.id, a.id);
   });
 }
 
