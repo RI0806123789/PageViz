@@ -1,6 +1,14 @@
-// e2e/helpers/shadow.mjs の waitOverlayRevealed（計測が、塗り替えの終わりを待つ。#268）。CDP は、偽物に差し替える。
+// e2e/helpers/shadow.mjs の、CDP のセッションの開閉（#299）と、waitOverlayRevealed（計測が、塗り替えの終わりを待つ。#268）。
+// CDP は、偽物に差し替える。
 import { describe, expect, it, vi } from "vitest";
-import { waitOverlayRevealed } from "./shadow.mjs";
+import {
+  focusOverlayElement,
+  overlayBox,
+  overlayElement,
+  overlayLayerState,
+  overlayRevealed,
+  waitOverlayRevealed,
+} from "./shadow.mjs";
 
 const element = (nodeId, attributes, rest = {}) => ({ nodeId, nodeType: 1, attributes, ...rest });
 const frameStyle = (style) => ["class", "frame", "style", style];
@@ -69,5 +77,72 @@ describe("waitOverlayRevealed", () => {
     const fake = fakePage([["DOM.getDocument", new Error("Target closed")]]);
     await expect(waitOverlayRevealed(fake.page)).rejects.toThrow("Target closed");
     expect(fake.session.detach).toHaveBeenCalledTimes(1);
+  });
+});
+
+// 6 つの関数は、どれも、CDP のセッションを 1 つ開いて、成功でも例外でも、1 回だけ閉じる（#299）。
+const overlayDocument = {
+  root: {
+    nodeId: 1,
+    nodeType: 9,
+    children: [
+      element(2, ["id", "pageviz-root"], {
+        shadowRoots: [{ nodeId: 3, nodeType: 11, children: [element(5, ["class", "layer"]), element(7, frameStyle("clip-path: none;"))] }],
+      }),
+    ],
+  },
+};
+const found = ["DOM.getDocument", overlayDocument];
+
+// [関数名, 呼び出し, 成功するときの CDP の応答の並び, 戻り値]
+const sessionCases = [
+  ["focusOverlayElement", (page) => focusOverlayElement(page, "layer"), [found, ["DOM.focus", {}]], true],
+  [
+    "overlayBox",
+    (page) => overlayBox(page, "layer"),
+    [found, ["DOM.getBoxModel", { model: { border: [1, 2, 11, 2, 11, 22, 1, 22] } }]],
+    { left: 1, top: 2, right: 11, bottom: 22 },
+  ],
+  [
+    "overlayLayerState",
+    (page) => overlayLayerState(page),
+    [
+      found,
+      ["DOM.resolveNode", { object: { objectId: "o" } }],
+      ["Runtime.callFunctionOn", { result: { value: { popover: "manual", open: true } } }],
+    ],
+    { found: true, popover: "manual", open: true },
+  ],
+  ["overlayRevealed", (page) => overlayRevealed(page), [found], true],
+  ["waitOverlayRevealed", (page) => waitOverlayRevealed(page), [found], true],
+  ["overlayElement", (page) => overlayElement(page, "layer"), [found], { found: true, hidden: false, text: "" }],
+];
+
+describe.each(sessionCases)("%s の CDP のセッション", (_name, call, responses, expected) => {
+  it("成功したら、開いた 1 つを、1 回だけ閉じる", async () => {
+    const fake = fakePage(responses);
+    expect(await call(fake.page)).toEqual(expected);
+    expect(fake.newCDPSession).toHaveBeenCalledTimes(1);
+    expect(fake.session.detach).toHaveBeenCalledTimes(1);
+  });
+
+  it("どの呼び出しが失敗しても、元の例外を伝えて、1 回だけ閉じる", async () => {
+    for (let failAt = 0; failAt < responses.length; failAt += 1) {
+      const error = new Error(`Target closed at ${failAt}`);
+      const fake = fakePage([...responses.slice(0, failAt), [responses[failAt][0], error]]);
+      await expect(call(fake.page)).rejects.toBe(error);
+      expect(fake.session.detach).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("閉じるのに失敗しても、戻り値と元の例外は変わらない", async () => {
+    const ok = fakePage(responses);
+    ok.session.detach.mockRejectedValue(new Error("detach failed"));
+    expect(await call(ok.page)).toEqual(expected);
+
+    const error = new Error("Target closed");
+    const ng = fakePage([["DOM.getDocument", error]]);
+    ng.session.detach.mockRejectedValue(new Error("detach failed"));
+    await expect(call(ng.page)).rejects.toBe(error);
   });
 });

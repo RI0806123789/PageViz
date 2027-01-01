@@ -38,32 +38,37 @@ async function findInOverlay(session, className) {
   );
 }
 
-/** オーバーレイの Shadow DOM の中の、クラス名が className の要素に、フォーカスを移す（CDP の DOM.focus）。見つからなければ false。 */
-export async function focusOverlayElement(page, className) {
+// CDP のセッションを 1 つ開いて use に渡し、成功でも例外でも、必ず閉じる（#299）。閉じる失敗は無視して、
+// use の戻り値・例外を、そのまま返す。
+async function withSession(page, use) {
   const session = await page.context().newCDPSession(page);
   try {
-    const target = await findInOverlay(session, className);
-    if (!target) return false;
-    await session.send("DOM.focus", { nodeId: target.nodeId });
-    return true;
+    return await use(session);
   } finally {
     await session.detach().catch(() => {});
   }
 }
 
+/** オーバーレイの Shadow DOM の中の、クラス名が className の要素に、フォーカスを移す（CDP の DOM.focus）。見つからなければ false。 */
+export async function focusOverlayElement(page, className) {
+  return withSession(page, async (session) => {
+    const target = await findInOverlay(session, className);
+    if (!target) return false;
+    await session.send("DOM.focus", { nodeId: target.nodeId });
+    return true;
+  });
+}
+
 /** オーバーレイの Shadow DOM の中の、クラス名が className の要素の、画面上の四角（CDP の DOM.getBoxModel）。なければ null。 */
 export async function overlayBox(page, className) {
-  const session = await page.context().newCDPSession(page);
-  try {
+  return withSession(page, async (session) => {
     const target = await findInOverlay(session, className);
     if (!target) return null;
     const { model } = await session.send("DOM.getBoxModel", { nodeId: target.nodeId });
     const xs = model.border.filter((_, i) => i % 2 === 0);
     const ys = model.border.filter((_, i) => i % 2 === 1);
     return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
-  } finally {
-    await session.detach().catch(() => {});
-  }
+  });
 }
 
 /**
@@ -71,8 +76,7 @@ export async function overlayBox(page, className) {
  * @returns {Promise<{ found: boolean, popover?: string | null, open?: boolean }>}
  */
 export async function overlayLayerState(page) {
-  const session = await page.context().newCDPSession(page);
-  try {
+  return withSession(page, async (session) => {
     const target = await findInOverlay(session, "layer");
     if (!target) return { found: false };
     const { object } = await session.send("DOM.resolveNode", { nodeId: target.nodeId });
@@ -82,9 +86,7 @@ export async function overlayLayerState(page) {
       returnByValue: true,
     });
     return { found: true, ...result.value };
-  } finally {
-    await session.detach().catch(() => {});
-  }
+  });
 }
 
 // 結果の iframe（.frame。CDP の木のノード）が、塗り替えの終わった状態（clip-path: none）か。
@@ -95,13 +97,10 @@ const isRevealedFrame = (frame) => /(^|;)\s*clip-path:\s*none\b/.test(attributes
  * （.frame）の clip-path が none になる（src/content/overlay.ts の settle。「視覚効果を減らす」設定では、すぐ none）。
  */
 export async function overlayRevealed(page) {
-  const session = await page.context().newCDPSession(page);
-  try {
+  return withSession(page, async (session) => {
     const frame = await findInOverlay(session, "frame");
     return frame !== null && isRevealedFrame(frame);
-  } finally {
-    await session.detach().catch(() => {});
-  }
+  });
 }
 
 /**
@@ -110,8 +109,7 @@ export async function overlayRevealed(page) {
  * セッションを開閉し、ページ全体の DOM を転送していたので、大きいページでは、計測の負荷になった）。
  */
 export async function waitOverlayRevealed(page, { tries = 150, interval = 200 } = {}) {
-  const session = await page.context().newCDPSession(page);
-  try {
+  return withSession(page, async (session) => {
     let frame = null;
     for (let i = 0; i < tries; i += 1) {
       if (frame) {
@@ -124,9 +122,7 @@ export async function waitOverlayRevealed(page, { tries = 150, interval = 200 } 
       await page.waitForTimeout(interval);
     }
     return false;
-  } finally {
-    await session.detach().catch(() => {});
-  }
+  });
 }
 
 /**
@@ -135,12 +131,9 @@ export async function waitOverlayRevealed(page, { tries = 150, interval = 200 } 
  *   hidden: hidden 属性がある（表示されていない）。text: 中の文字。
  */
 export async function overlayElement(page, className) {
-  const session = await page.context().newCDPSession(page);
-  try {
+  return withSession(page, async (session) => {
     const target = await findInOverlay(session, className);
     if (!target) return { found: false };
     return { found: true, hidden: "hidden" in attributesOf(target), text: textOf(target) };
-  } finally {
-    await session.detach().catch(() => {});
-  }
+  });
 }

@@ -91,14 +91,15 @@ export type BackgroundRequest =
   | { type: "GET_STATE"; tabId: number };
 
 // メッセージの type の一覧（型の union と、ずれていないことを、コンパイル時に確かめる）。
+// 一覧の不足は下の AssertNever が、余分な名前（別の通信方向の名前を含む）は satisfies が、型検査で検出する（#308）。
 // 設計図（PageViz-flow.drawio）に、すべてのメッセージが書かれているかを、scripts/drawio.test.mjs が、この一覧で確かめる。
 type AssertNever<T extends never> = T;
-export const BACKGROUND_REQUEST_TYPES = ["START", "RESTORE", "CANCEL", "GET_STATE"] as const;
+export const BACKGROUND_REQUEST_TYPES = ["START", "RESTORE", "CANCEL", "GET_STATE"] as const satisfies readonly BackgroundRequest["type"][];
 export type BackgroundRequestTypesComplete = AssertNever<Exclude<BackgroundRequest["type"], (typeof BACKGROUND_REQUEST_TYPES)[number]>>;
 
 // コンテンツスクリプト → サービスワーカー
 export type ContentEvent = { type: "OVERLAY_CLOSED"; streamId?: string };
-export const CONTENT_EVENT_TYPES = ["OVERLAY_CLOSED"] as const;
+export const CONTENT_EVENT_TYPES = ["OVERLAY_CLOSED"] as const satisfies readonly ContentEvent["type"][];
 export type ContentEventTypesComplete = AssertNever<Exclude<ContentEvent["type"], (typeof CONTENT_EVENT_TYPES)[number]>>;
 
 // サービスワーカー → コンテンツスクリプト
@@ -116,7 +117,7 @@ export type ContentRequest =
   | { type: "RENDER_CHUNK"; streamId: string; html: string } // 完結した <section> 1 つ分（直前までの続き）
   | { type: "RENDER_END"; streamId: string; html: string; truncated: boolean } // 残り。truncated: 途中で打ち切られた
   | { type: "RESTORE"; streamId?: string; immediate?: boolean }; // streamId つきは、その表示のときだけ取り除く
-export const CONTENT_REQUEST_TYPES = ["EXTRACT", "PING", "RENDER", "RENDER_START", "RENDER_CHUNK", "RENDER_END", "RESTORE"] as const;
+export const CONTENT_REQUEST_TYPES = ["EXTRACT", "PING", "RENDER", "RENDER_START", "RENDER_CHUNK", "RENDER_END", "RESTORE"] as const satisfies readonly ContentRequest["type"][];
 export type ContentRequestTypesComplete = AssertNever<Exclude<ContentRequest["type"], (typeof CONTENT_REQUEST_TYPES)[number]>>;
 
 export interface ExtractedPage {
