@@ -126,9 +126,11 @@ describe("HTML の文字", () => {
     expect(contrastOf(colorOf("#s", "color", "light"), [0, 0, 0])).toBeGreaterThanOrEqual(WCAG_AA);
   });
 
-  it("2 回目は、何も直さない（直した結果が読める）", () => {
+  it("2 回目も、同じ結果になる（補正が積み重ならない）", () => {
     expect(run('<p style="color: rgb(255, 255, 255)">白</p>')).toBe(1);
-    expect(fixContrast(document, false, model("light"))).toBe(0);
+    const once = document.body.innerHTML;
+    expect(fixContrast(document, false, model("light"))).toBe(1);
+    expect(document.body.innerHTML).toBe(once);
   });
 
   it.each(["light", "dark"] as const)("赤い地の上の赤い文字は、地の色に直す（%s）", (scheme) => {
@@ -141,6 +143,102 @@ describe("HTML の文字", () => {
   it("部品集の変数が上書きされていれば、var() ではなく、パレットの値で直す", () => {
     run('<div style="--text: #ffffff"><p id="p" style="color: rgb(255, 255, 255)">白</p></div>');
     expect(inlineOf("#p", "color")).toBe("rgb(0, 0, 0)");
+  });
+});
+
+// 画面の幅で背景が変わる図解（@media）。模型は @media を扱わないので、親の背景を書き換えて、同じ状況を作る。
+describe("背景が変わった後の確かめ直し（#304）", () => {
+  const WHITE = "rgb(255, 255, 255)";
+  const BLACK = "rgb(0, 0, 0)";
+  const GRAY = "rgb(119, 119, 119)";
+  const card = (bg: string, content: string): string => `<div id="card" style="background-color: ${bg};">${content}</div>`;
+  const setCard = (bg: string): void => (document.getElementById("card") as HTMLElement).style.setProperty("background-color", bg);
+  const again = (scheme: Scheme = "light"): number => fixContrast(document, scheme === "dark", model(scheme));
+  const ratioOn = (bg: string, selector = "#p", scheme: Scheme = "light"): number =>
+    contrastOf(colorOf(selector, "-webkit-text-fill-color", scheme), rgbOf(bg));
+
+  it("白 → 黒 → 白の往復で、いつも読める。元の色で読める幅では、補正を残さない", () => {
+    expect(run(card(WHITE, `<p id="p" style="color: ${BLACK};">黒い文字</p>`))).toBe(0);
+    const original = document.body.innerHTML;
+    for (let i = 0; i < 3; i += 1) {
+      setCard(BLACK);
+      expect(again()).toBe(1);
+      expect(ratioOn(BLACK)).toBeGreaterThanOrEqual(WCAG_AA);
+      setCard(WHITE);
+      expect(again()).toBe(0);
+      expect(document.body.innerHTML).toBe(original);
+    }
+  });
+
+  it("生成物の色（青）は、読める背景に戻れば、元の指定（優先度を含む）に戻る", () => {
+    run(card(BLACK, '<p id="p" style="color: rgb(0, 0, 160) !important">青</p>'));
+    expect(inlineOf("#p", "color")).toBe("var(--bg)");
+    setCard(WHITE);
+    expect(again()).toBe(0);
+    expect(document.getElementById("p")!.getAttribute("style")).toBe("color: rgb(0, 0, 160) !important;");
+  });
+
+  it("文字の下に敷いた地の色も、外れる", () => {
+    run(card(GRAY, '<p id="p" style="color: rgb(120, 120, 120)">灰</p>'), "dark");
+    expect(inlineOf("#p", "background-color")).toBe("var(--bg)");
+    setCard(WHITE);
+    (document.getElementById("p") as HTMLElement).style.setProperty("color", BLACK);
+    expect(again("dark")).toBe(0);
+    expect(inlineOf("#p", "background-color")).toBe("");
+    expect(inlineOf("#p", "background-image")).toBe("");
+  });
+
+  it("まとめて書いた背景（background・transition）も、失わずに戻す", () => {
+    run('<p id="p" style="background: url(data:image/png;base64,AAAA) rgb(255, 255, 255); transition: color 1s">黒</p>');
+    expect(inlineOf("#p", "background-image")).toBe("none");
+    const p = document.getElementById("p") as HTMLElement;
+    const back = model("light");
+    // 背景が確かめられる（読める）ようになったとみなして、確かめ直す。
+    expect(fixContrast(document, false, (el) => (name) => (el === p && name === "background-image" ? "none" : back(el)(name)))).toBe(0);
+    expect(inlineOf("#p", "background-image")).toContain("data:image/png;base64,AAAA");
+    expect(inlineOf("#p", "background-color")).toBe(WHITE);
+    expect(inlineOf("#p", "transition")).toContain("1s");
+    expect(p.getAttribute("style")).not.toContain("!important");
+  });
+
+  it("補正の後に、生成物のスクリプトが書いた色は、上書きで戻さない", () => {
+    run(card(BLACK, `<p id="p" style="color: ${BLACK}">黒</p>`));
+    (document.getElementById("p") as HTMLElement).style.setProperty("color", "rgb(0, 0, 160)");
+    setCard(WHITE);
+    expect(again()).toBe(0);
+    expect(inlineOf("#p", "color")).toBe("rgb(0, 0, 160)");
+    expect(inlineOf("#p", "-webkit-text-fill-color")).toBe("");
+  });
+
+  it("描画のための変数など、補正していない指定は、変えない", () => {
+    run(card(BLACK, `<p id="p" style="color: ${BLACK}">黒</p>`));
+    (document.getElementById("p") as HTMLElement).style.setProperty("--pv-d", "10ms");
+    setCard(WHITE);
+    again();
+    expect(inlineOf("#p", "--pv-d")).toBe("10ms");
+  });
+
+  it("SVG の文字も、塗りと台を、元の指定に戻す", () => {
+    run(card(BLACK, svg(`<text id="p" style="fill: rgb(0, 0, 160); stroke: none">青</text>`)));
+    expect(inlineOf("#p", "stroke")).not.toBe("none");
+    setCard(WHITE);
+    expect(again()).toBe(1); // 台を消した指定なので、白い地でも、台だけは足す
+    expect(inlineOf("#p", "fill")).toBe("rgb(0, 0, 160)");
+    expect(inlineOf("#p", "stroke")).toBe("var(--bg)");
+  });
+
+  it("transition のある文字は、戻した色が確定してから、transition を戻す", () => {
+    run(card(BLACK, `<p id="p" style="color: ${BLACK}; transition: color 1s">黒</p>`));
+    setCard(WHITE);
+    const p = document.getElementById("p") as HTMLElement;
+    const reader = model("light");
+    const seen: string[] = [];
+    fixContrast(document, false, (el) => (name) => {
+      if (el === p && name === "color") seen.push(`${p.style.getPropertyValue("color")} / ${p.style.getPropertyValue("transition-property")}`);
+      return reader(el)(name);
+    });
+    expect(seen[0]).toBe(`${BLACK} / none`);
+    expect(inlineOf("#p", "transition-property")).toBe("color");
   });
 });
 
@@ -314,7 +412,10 @@ describe("生成物の覆い隠し・差し替えへの備え", () => {
     ];
     const run = (index: number): number => {
       const target = targets[index];
-      if (!target) return fixContrast(document, false, model("light"));
+      if (!target) {
+        fixContrast(document, false, model("light"));
+        return fixContrast(document, false, model("light")); // 2 回目は、前回の補正の取り消しも通る（#304）
+      }
       return withReplaced(target[0], target[1], spy(target[0], target[1]), () => run(index + 1));
     };
     expect(run(0)).toBe(2);

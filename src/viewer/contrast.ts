@@ -2,7 +2,7 @@
 //
 // 生成物は、指示に反して、文字の色を書くことがある（白い地に白い文字、ダークの黒い地に黒い文字など）。部品集（kit.ts）は、
 // :root の変数と、図の文字の既定の塗り・地の色の台を固定するが、インラインの style や <style> の直接の指定には負ける。
-// そこで、書き込み・追記・読み込み後・配色の切り替えのたびに、文字ごとに、描画される色と背景のコントラスト比を確かめ、
+// そこで、書き込み・追記・読み込み後・配色の切り替え・画面の大きさの変化のたびに、文字ごとに、描画される色と背景のコントラスト比を確かめ、
 // WCAG AA（4.5:1）に届かないものだけを、読める配色に直す（読める色は、変えない）。
 //
 // 対象は、直接の文字（空白以外）を持つ要素。SVG の文字は、塗り（fill）と台（stroke）を、ほかの要素は、文字の塗り
@@ -14,20 +14,27 @@
 // 直し方は、インラインの style（!important。生成物の <style> の !important やアニメーションにも勝つ）。色は、部品集の
 // 変数が値のままなら var() で書き（配色の切り替えに追従する）、上書きされていれば、パレットの値を書く。
 //
+// 確かめ直すとき（#304）: 前回の補正を、いったん外し、生成物の指定に戻してから調べる。補正を残したまま調べると、画面の幅や
+// 配色で背景が変わって、元の色で読めるようになっても、補正の色と、敷いた地の色が残り続けるため。外して付け直すまでは、
+// 1 回の同期の処理なので、途中の状態は描かれない。
+//
 // 文書の操作は、natives.ts の、保持した関数で行う（DOM Clobbering・組み込みの差し替えへの備え）。
 
 import { ARTIFACT_PALETTE, TEXT_PLATE_WIDTH_PX } from "../shared/constants";
 import { type Rgb, WCAG_AA, composite, contrastOf, hexToRgb } from "../shared/contrast";
 import {
+  type InlineValue,
   childNodesOf,
   closestOf,
   computedStyleOf,
   docBody,
+  inlineValueOf,
   localNameOf,
   namespaceOf,
   nodeTypeOf,
   parentElementOf,
   queryAllOf,
+  restoreInlineValue,
   setImportantStyle,
   textOf,
 } from "./natives";
@@ -219,6 +226,98 @@ function paletteColor(style: ReadStyle, scheme: Scheme, name: ColorName): string
   return style(`--${name}`) === literal ? `var(--${name})` : literal;
 }
 
+// ---------- 補正の記録と、取り消し（#304） ----------
+
+/** 補正した指定 1 つ: 書き換える前の値と、書いた値（読み直した形）。 */
+interface Change {
+  name: string;
+  // 戻すときに使う名前。まとめた書き方（background など）があれば、それ。var() を含むまとめた書き方は、個別の名前では
+  // 空にしか読めず、個別に戻すと、生成物の指定が失われるため。
+  restoreName: string;
+  before: InlineValue;
+  written: string;
+}
+interface Correction {
+  el: Element;
+  changes: Change[];
+}
+const TRANSITION = "transition-property";
+const NO_VALUE: InlineValue = { value: "", priority: "" };
+
+// 前回までに直した要素。要素に印は付けない（生成物の DOM を変えず、生成物に読まれも書かれもしないように）。
+let corrections: Correction[] = [];
+
+function startCorrection(el: Element): Correction {
+  const correction: Correction = { el, changes: [] };
+  pushOwn(corrections, correction);
+  // 色が、読めない色から徐々に変わらないように（ほかの指定より先に書く）。
+  correct(correction, TRANSITION, "none");
+  return correction;
+}
+
+const shorthandOf = (name: string): string | null =>
+  name === TRANSITION ? "transition" : startsWith(name, "background-") ? "background" : null;
+
+function correct({ el, changes }: Correction, name: string, value: string): void {
+  const shorthand = shorthandOf(name);
+  let restoreName = name;
+  let before = inlineValueOf(el, name);
+  if (shorthand !== null) {
+    let saved: Change | null = null;
+    for (let i = 0; i < changes.length; i += 1) if (changes[i]!.restoreName === shorthand) saved = changes[i]!;
+    const whole = saved ? saved.before : inlineValueOf(el, shorthand);
+    if (whole.value !== "") {
+      restoreName = shorthand;
+      before = whole;
+    }
+  }
+  setImportantStyle(el, name, value);
+  pushOwn(changes, { name, restoreName, before, written: inlineValueOf(el, name).value });
+}
+
+/** 補正した後に、生成物のスクリプトが書き換えていないか（書き換えていれば、そちらが、いまの指定）。 */
+function isOurs(el: Element, change: Change): boolean {
+  const now = inlineValueOf(el, change.name);
+  return now.priority === "important" && now.value === change.written;
+}
+
+/** 補正した指定（transition を戻す回か、それ以外を戻す回か）を、生成物の指定に戻す。 */
+function undo({ el, changes }: Correction, transition: boolean): void {
+  // まとめた書き方に戻すと、同じまとまりの指定も変わるので、先に、すべての指定を調べておく。
+  const owned: boolean[] = [];
+  for (let i = 0; i < changes.length; i += 1) pushOwn(owned, isOurs(el, changes[i]!));
+  for (let i = 0; i < changes.length; i += 1) {
+    const { name, restoreName, before } = changes[i]!;
+    if ((name === TRANSITION) !== transition || !owned[i]) continue;
+    // まとまりの一部を、生成物のスクリプトが書き換えていたら、まとめては戻さず、補正した指定だけを外す。
+    let whole = true;
+    for (let k = 0; k < changes.length; k += 1) if (changes[k]!.restoreName === restoreName && !owned[k]) whole = false;
+    if (whole) restoreInlineValue(el, restoreName, before);
+    else restoreInlineValue(el, name, NO_VALUE);
+  }
+}
+
+/**
+ * 前回の補正を、すべて取り消す。生成物が transition を指定していると、色を戻したときに、補正の色からの変化が始まり、計算済みの
+ * 値が、しばらく補正の色のままになる。transition を止めたまま色を戻し、計算済みの値を読んで確定させてから、transition を戻す。
+ */
+function undoCorrections(read: StyleReader): void {
+  const previous = corrections;
+  corrections = [];
+  const each = (step: (correction: Correction) => void): void => {
+    for (let i = 0; i < previous.length; i += 1) {
+      try {
+        step(previous[i]!);
+      } catch {
+        // その要素は戻さず、続ける
+      }
+    }
+  };
+  each((correction) => undo(correction, false));
+  each(({ el }) => void read(el)("color"));
+  each((correction) => undo(correction, true));
+}
+
 // ---------- HTML の文字 ----------
 
 function fixHtmlText(el: Element, read: StyleReader, scheme: Scheme): boolean {
@@ -229,18 +328,18 @@ function fixHtmlText(el: Element, read: StyleReader, scheme: Scheme): boolean {
   const backdrops = backdropsOf(el, read, pageBg);
   if (fill && backdrops && readableOnSome(fill, backdrops)) return false;
 
-  setImportantStyle(el, "transition", "none");
+  const correction = startCorrection(el);
   const names = candidatesFor(el);
   let name = backdrops ? pick(names, scheme, backdrops) : null;
   if (name === null) {
     // 背景が確かめられない・どの色でも読めないときは、文字の下に地の色を敷く。
-    setImportantStyle(el, "background-color", paletteColor(style, scheme, "bg"));
-    setImportantStyle(el, "background-image", "none");
+    correct(correction, "background-color", paletteColor(style, scheme, "bg"));
+    correct(correction, "background-image", "none");
     name = pick(names, scheme, [pageBg]) ?? "text";
   }
   const color = paletteColor(style, scheme, name);
-  setImportantStyle(el, "color", color);
-  setImportantStyle(el, "-webkit-text-fill-color", color);
+  correct(correction, "color", color);
+  correct(correction, "-webkit-text-fill-color", color);
   return true;
 }
 
@@ -264,15 +363,15 @@ function outlineReadable(style: ReadStyle, base: Rgb): boolean {
 
 const channel = (value: number): number => (value + 0.5) | 0;
 
-function setPlate(el: Element, style: ReadStyle, scheme: Scheme, base: Rgb): void {
+function setPlate(correction: Correction, style: ReadStyle, scheme: Scheme, base: Rgb): void {
   const pageBg = PALETTE_RGB[scheme].bg;
   const same = base[0] === pageBg[0] && base[1] === pageBg[1] && base[2] === pageBg[2];
   const color = same ? paletteColor(style, scheme, "bg") : `rgb(${channel(base[0])}, ${channel(base[1])}, ${channel(base[2])})`;
-  setImportantStyle(el, "stroke", color);
-  setImportantStyle(el, "stroke-width", `${TEXT_PLATE_WIDTH_PX}px`);
-  setImportantStyle(el, "stroke-linejoin", "round");
-  setImportantStyle(el, "stroke-opacity", "1");
-  setImportantStyle(el, "paint-order", "stroke");
+  correct(correction, "stroke", color);
+  correct(correction, "stroke-width", `${TEXT_PLATE_WIDTH_PX}px`);
+  correct(correction, "stroke-linejoin", "round");
+  correct(correction, "stroke-opacity", "1");
+  correct(correction, "paint-order", "stroke");
 }
 
 function fixSvgText(el: Element, read: StyleReader, scheme: Scheme): boolean {
@@ -292,7 +391,7 @@ function fixSvgText(el: Element, read: StyleReader, scheme: Scheme): boolean {
   let base = backdrops && backdrops.length === 1 ? backdrops[0]! : pageBg;
   if (paint === "none" && outlineReadable(style, base)) return false;
 
-  setImportantStyle(el, "transition", "none");
+  const correction = startCorrection(el);
   if (!(fill && readableOn(fill, base))) {
     const names = candidatesFor(el);
     let name = pick(names, scheme, [base]);
@@ -300,10 +399,10 @@ function fixSvgText(el: Element, read: StyleReader, scheme: Scheme): boolean {
       base = pageBg;
       name = pick(names, scheme, [base]) ?? "text";
     }
-    setImportantStyle(el, "fill", paletteColor(style, scheme, name));
-    setImportantStyle(el, "fill-opacity", "1");
+    correct(correction, "fill", paletteColor(style, scheme, name));
+    correct(correction, "fill-opacity", "1");
   }
-  setPlate(el, style, scheme, base);
+  setPlate(correction, style, scheme, base);
   return true;
 }
 
@@ -327,10 +426,12 @@ function fixElement(el: Element, read: StyleReader, scheme: Scheme): boolean {
 }
 
 /**
- * 読めない色の文字を直し、直した要素の数を返す。親を先に（文書の順で）直すので、子は、直した親の色を継承した状態で確かめる。
+ * 読めない色の文字を直し、直した要素の数を返す。前回の補正は、取り消してから調べる（#304）ので、前回から続けて直している
+ * 要素も、数に入る。親を先に（文書の順で）直すので、子は、直した親の色を継承した状態で確かめる。
  * @param dark ダークモードか（パレットと、地の色の基準）
  */
 export function fixContrast(doc: Document, dark: boolean, read: StyleReader = computedStyleOf): number {
+  undoCorrections(read);
   const body = docBody(doc);
   if (!body) return 0;
   const scheme: Scheme = dark ? "dark" : "light";
