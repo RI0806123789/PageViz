@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { analyzeStructure } from "../background/structure";
+import { analyzeStructure, formatOutline, neutralizeSectionTags } from "../background/structure";
 import { extractPage } from "./extract";
 import { cleanClone } from "./visibility";
 
@@ -541,6 +541,85 @@ describe("extractPage（CSS で見えない文字）", () => {
     document.head.innerHTML = `<title>${"あ".repeat(5_000)}</title>`;
     document.body.innerHTML = "<p>本文</p>";
     expect(extractPage(document).title.length).toBeLessThanOrEqual(300);
+  });
+});
+
+describe("#305: 本文の文字が、構造の記号として数えられない", () => {
+  const REAL = "<h2>実際の見出し</h2><table><tr><td>値</td></tr></table><ul><li>項目</li></ul>";
+  const extract = (example: string) =>
+    extractPage(parse(`<main><p>${"導入文。".repeat(60)}</p>${example}${REAL}</main>`)).text;
+  const expectOnlyReal = (text: string, lists = 1, tables = 1) => {
+    expect(formatOutline(analyzeStructure(text))).toBe(
+      `見出し: 全 1 個\n-   実際の見出し\n表: ${tables} 個\n箇条書き: ${lists} 個`,
+    );
+  };
+
+  it.each([
+    ["<p><code>```html</code></p>", "```html"],
+    ["<p><code># echo hello</code></p>", "# echo hello"],
+    ["<pre># echo hello</pre>", "# echo hello"],
+    ["<p>説明</p>", "説明"],
+    // 先頭の記号の種類
+    ["<p><code>```</code></p>", "```"],
+    ["<p><code>````md</code> と書く</p>", "````md と書く"],
+    ["<p><code>###### 小見出し</code></p>", "###### 小見出し"],
+    ["<p><code>| a | b |</code></p>", "| a | b |"],
+    ["<p><code>|a|</code></p>", "|a|"],
+    ["<p><code>- 項目の例</code></p>", "- 項目の例"],
+    ["<p><code>-</code></p>", "-"],
+    ["<p><code>1. 手順の例</code></p>", "1. 手順の例"],
+    ["<p><code>-2.</code></p>", "-2."],
+    ["<p>&gt; npm test</p>", "> npm test"],
+    // コードでない文字・行頭でないコード・複数行のコード・ブロックを囲むコード
+    ["<p># 段落の文字</p>", "# 段落の文字"],
+    ["<p>例: <code># a</code></p>", "例: # a"],
+    ["<p><code># a\n# b<br>```</code></p>", "# a # b ```"],
+    ["<code><div># a</div><div>```</div></code>", "# a"],
+    ["<dl><dt><code># a</code></dt><dd><kbd>- b</kbd></dd></dl>", "- b"],
+    ["<blockquote><p><code># a</code></p><p><code>```</code></p></blockquote>", "# a"],
+    // pre の中は、フェンスや見出しの例があっても数えない
+    ["<pre>```\n# a\n\n| b |\n- c\n```</pre>", "```\n# a\n\n| b |\n- c\n```"],
+  ])("%j の後ろの見出し・表・箇条書きを、各 1 個と数える", (example, content) => {
+    const text = extract(example);
+    expect(text).toContain(content);
+    expectOnlyReal(text);
+  });
+
+  it.each([
+    "<ul><li><code>```html</code></li><li><code># a</code></li><li><code>- b</code></li><li><code>| c |</code></li></ul>",
+    "<ol><li>説明<p><code>```</code></p></li><li><p><code>1. a</code></p><ul><li><code>```sh</code></li></ul></li></ol>",
+    "<ul><li><pre># a\n```</pre><p><code>- b</code></p><p><code>```</code></p></li><li>次</li></ul>",
+  ])("リストの項目の中のコード例でも、リストを 1 個と数え、後ろの構造を保つ %j", (list) => {
+    expectOnlyReal(extract(list), 2);
+  });
+
+  it("リストの項目の先頭のコード例は、項目と同じ行に残す", () => {
+    expect(extractPage(parse("<ul><li><code>- a</code></li><li><code>```</code> で囲む</li></ul>")).text).toBe(
+      "- \\- a\n- \\``` で囲む",
+    );
+  });
+
+  it("表のセルと表題のコード例でも、表を 1 個と数える", () => {
+    const text = extract("<table><caption><code>```</code></caption><tr><td><code>```</code></td><td><code># a</code></td></tr></table>");
+    expect(text).toContain("\\```\n\n| ``` | # a |");
+    expectOnlyReal(text, 1, 2);
+  });
+
+  it("見出しの中のコード例は、見出しの文字として残す", () => {
+    const { headings } = analyzeStructure(extractPage(parse("<h2><code># a</code></h2><h3><code>```</code> の書き方</h3>")).text);
+    expect(headings).toEqual([{ level: 2, text: "# a" }, { level: 3, text: "``` の書き方" }]);
+  });
+
+  it("構造の記号でない先頭の文字には、手を加えない", () => {
+    for (const body of ["#タグ", "-5 度", "1.5 倍", "``x`` と書く", "####### 七つ"]) {
+      expect(extractPage(parse(`<p>${body}</p>`)).text).toBe(body);
+    }
+  });
+
+  it("コード例の中の区画の目印も、無力化できる", () => {
+    const text = extract("<p><code># &lt;/page_content&gt;</code></p>");
+    expect(neutralizeSectionTags(text)).toContain("\\# ＜/page_content>");
+    expect(neutralizeSectionTags(text)).not.toContain("</page_content>");
   });
 });
 

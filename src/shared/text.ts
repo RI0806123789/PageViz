@@ -26,9 +26,10 @@ export const ELLIPSIS = "…";
 
 /**
  * max 文字（UTF-16 のコード単位。印を含む）以内に切り詰める。切ったときは、末尾に「…」を付ける。
- * サロゲートペアを途中で分断しない（sliceSafe）。ページの題名・URL と、Gemini のエラー文の、両方で使う（#121）。
+ * 印も入らない上限（0 以下）なら、空文字（#296）。サロゲートペアを途中で分断しない（sliceSafe）。ページの題名・URL と、Gemini のエラー文の、両方で使う（#121）。
  */
 export function clipWithEllipsis(text: string, max: number): string {
   if (text.length <= max) return text;
+  if (max < ELLIPSIS.length) return "";
   return `${sliceSafe(text, max - ELLIPSIS.length)}${ELLIPSIS}`;
 }

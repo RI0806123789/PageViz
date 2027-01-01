@@ -17,7 +17,7 @@
 // どちらも、animate が true なら、図表を描画前の状態にして待つ（見えるのは背景のキャンバスだけ）。
 // 親が上から下への塗り替えを終えて VIEWER_PLAY を送ると、描いていく。
 //
-// 書き込んだ後は、文字ごとに、地との比を確かめ、読めない色の文字だけを直す（contrast.ts。#286）。
+// 書き込んだ後と、画面の大きさ・配色が変わった後は、文字ごとに、地との比を確かめ、読めない色の文字だけを直す（contrast.ts。#286・#304）。
 //
 // 生成物（信頼できない）の、ページの移動（ページ由来のデータを URL に載せて外へ出す経路）は、この文書の外で防ぐ:
 // 殻のページ（shell.html）の CSP frame-src と、iframe の sandbox 属性（src/shell/index.ts）。
@@ -47,6 +47,7 @@ import {
   addListener,
   attributeOf,
   baseUriOf,
+  debounceOn,
   docClose,
   docOpen,
   docRoot,
@@ -162,6 +163,16 @@ function fixColors(): void {
   }
 }
 
+// 画面の幅で色が変わる図解（@media）に備えて、大きさが変わった後も、文字の色を確かめ直す（#304）。
+// 収まり（fitToScreen）は、これまでどおり、その場で合わせる。文字の色は、すべての文字の計算済みのスタイルを読むので、
+// 続けて変わっている間は待ち、止まってから 1 回にまとめる。
+const RESIZE_SETTLE_MS = 150;
+const fixColorsSoon = debounceOn(window, fixColors, RESIZE_SETTLE_MS);
+function onResize(): void {
+  fitToScreen();
+  fixColorsSoon();
+}
+
 // 書き込み・追記の後と、読み込みの後に、そろえて行う調整。
 function adjustDocument(): void {
   fitToScreen();
@@ -193,7 +204,7 @@ function openDocument(html: string): void {
   docOpen(document);
   addListener(window, "click", onLinkClick as EventListener, true);
   addListener(window, "auxclick", onLinkAuxClick as EventListener, true);
-  addListener(window, "resize", fitToScreen as EventListener);
+  addListener(window, "resize", onResize);
   addListener(window, "load", adjustAfterLoad);
   addListener(document, "load", adjustAfterLoad, true); // 画像の load は window に届かない
   writeDocument(prepareDocument(html));

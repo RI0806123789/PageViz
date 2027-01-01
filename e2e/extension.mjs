@@ -1,6 +1,6 @@
 // E2E: 実際の Chromium に dist を読み込み、Gemini 応答だけを差し替えて、抽出 → 生成 → 上書き表示 → 復元と各エラー経路を検証する。
 // 事前に: npm run build && npx playwright install chromium
-import { CONSENT_VERSION, clickOverlayClose, consentValue, findViewerFrame, hasOverlay, openSender, overlayGone, setStorage as setStorageIn, tabIdOf as tabIdOfPattern } from "./helpers/shared.mjs";
+import { CONSENT_VERSION, clickOverlayClose, consentValue, findViewerFrame, hasOverlay, openSender, overlayGone, setStorage as setStorageIn, sleep, tabIdOf as tabIdOfPattern } from "./helpers/shared.mjs";
 import { runSuite } from "./helpers/suite.mjs";
 import { checkStorageAccess } from "./helpers/storageAccess.mjs";
 
@@ -168,16 +168,42 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
   await setStorage({ consent: consentValue() });
 
   // ---------- E. 実行できないページ ----------
+  const unsupportedTabs = [];
   for (const url of ["chrome://version", "about:blank", "https://chromewebstore.google.com/"]) {
     const unsupportedTab = await sw.evaluate(async (u) => (await chrome.tabs.create({ url: u })).id, url);
+    unsupportedTabs.push(unsupportedTab);
     await new Promise((r) => setTimeout(r, 300));
     const unsupported = await send({ type: "START", tabId: unsupportedTab });
     check(`${url} は UNSUPPORTED_PAGE`, unsupported.status === "error" && unsupported.code === "UNSUPPORTED_PAGE", JSON.stringify(unsupported));
   }
 
+  // 対象外のタブを閉じ、後片付け（閉じたタブの状態を捨てる。tabLifecycle.ts の handleTabRemoved）が終わるまで待つ。
+  // 開いたままだと、読み込みの遅いページ（ウェブストア）の遷移・読み込みの通知が後から届き、エラーの状態が
+  // 仕様どおりに消えて（handleTabUpdated）、次の I の比較の途中で、状態が変わることがあった（#297）。
+  // 閉じたタブの通知は無視されるので、片付いた後は、もう変わらない。
+  await sw.evaluate((ids) => Promise.all(ids.map((tab) => chrome.tabs.remove(tab).catch(() => undefined))), unsupportedTabs);
+  const leftoverKeys = () => sw.evaluate(async (ids) => {
+    const keys = ids.flatMap((tab) => [`job:${tab}`, `jobUrl:${tab}`]);
+    return Object.keys(await chrome.storage.session.get(keys));
+  }, unsupportedTabs);
+  let leftover = await leftoverKeys();
+  for (let i = 0; i < 100 && leftover.length > 0; i++) {
+    await sleep(50);
+    leftover = await leftoverKeys();
+  }
+  check("対象外のタブを閉じると、処理状態が片付く", leftover.length === 0, leftover.join(" "));
+
   // ---------- I. 不正なメッセージの拒否（送信元・形の検証）----------
   // 形の不正な依頼（tabId が整数でない・負・欠落、知らない type）は、応答せず、状態も作らない（job:undefined などの汚染がない）。
-  const keysBefore = await sw.evaluate(async () => Object.keys(await chrome.storage.session.get(null)).sort());
+  // 前のケースの状態に頼らず、記事のタブに、決まった状態を置いて始める。キーだけでなく値も比べて、既存の状態の変更も見つける。
+  const existing = { status: "error", code: "API_ERROR", message: "検査用の既存の状態" };
+  await sw.evaluate((items) => chrome.storage.session.set(items), { [`job:${tabId}`]: existing });
+  const sessionSnapshot = () => sw.evaluate(async () => {
+    const all = await chrome.storage.session.get(null);
+    return JSON.stringify(Object.keys(all).sort().map((key) => [key, all[key]]));
+  });
+  const before = await sessionSnapshot();
+  check("比較の対象に、既存の処理状態が入っている（対照）", before.includes(existing.message), before);
   const rejected = [];
   for (const bad of [
     { type: "START", tabId: "1" },
@@ -191,9 +217,11 @@ fetch('https://example.com/x').then(()=>{document.body.dataset.net='open'}).catc
     rejected.push(await send(bad));
   }
   check("形の不正な依頼には、応答しない", rejected.every((r) => r === undefined), JSON.stringify(rejected));
-  const keysAfter = await sw.evaluate(async () => Object.keys(await chrome.storage.session.get(null)).sort());
-  check("形の不正な依頼で、処理状態（job:…）が作られない・汚されない", JSON.stringify(keysAfter) === JSON.stringify(keysBefore), `${keysBefore} → ${keysAfter}`);
-  check("正しい依頼は、これまでどおり受け付ける（GET_STATE）", (await jobState(tabId)).status === "idle");
+  const valid = await jobState(tabId);
+  check("正しい依頼は、これまでどおり受け付ける（GET_STATE）", valid.status === "error" && valid.message === existing.message, JSON.stringify(valid));
+  const after = await sessionSnapshot();
+  check("形の不正な依頼で、処理状態（job:…）が作られない・汚されない", after === before, `${before} → ${after}`);
+  await sw.evaluate((key) => chrome.storage.session.remove(key), `job:${tabId}`);
 
   // ---------- G. フレームを禁じる CSP のページ ----------
   const cspPage = await context.newPage();

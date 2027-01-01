@@ -2,7 +2,7 @@
 // 覆い隠しても、保持した関数なら、正しく動くことを確かめる。
 // 覆い隠しは、対象のオブジェクトの上に、同名の自分のプロパティを置くことで、再現する（名前つきの要素による
 // 覆い隠しも、プロトタイプのアクセサより優先される、同じ形。本物のブラウザでの、実際の名前つきの要素は、e2e/draw.mjs が確かめる）。
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   addClass,
   addListener,
@@ -14,6 +14,7 @@ import {
   clientWidthOf,
   closestOf,
   createElementIn,
+  debounceOn,
   docBody,
   docClose,
   docHead,
@@ -410,5 +411,47 @@ describe("組み込みの差し替えへの備え（#117）", () => {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "linearGradient");
     const name = withReplaced(String.prototype, "toLowerCase", { value: () => "spoofed" }, () => localNameOf(svg));
     expect(name).toBe("lineargradient");
+  });
+});
+
+describe("debounceOn（続けて届く通知を、1 回にまとめる。#304）", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("続けて呼ばれている間は実行せず、最後の呼び出しから決まった時間の後に、1 回だけ実行する", () => {
+    vi.useFakeTimers();
+    const run = vi.fn();
+    const soon = debounceOn(window, run, 150);
+    for (let i = 0; i < 20; i += 1) {
+      soon();
+      vi.advanceTimersByTime(100);
+    }
+    expect(run).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(50);
+    expect(run).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1_000);
+    expect(run).toHaveBeenCalledTimes(1);
+    soon();
+    vi.advanceTimersByTime(150);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("作った後に、window のタイマーの関数を差し替えられても、影響を受けない", () => {
+    vi.useFakeTimers();
+    const run = vi.fn();
+    const soon = debounceOn(window, run, 150);
+    const stolen = vi.fn();
+    const keep = [window.setTimeout, window.clearTimeout] as const;
+    window.setTimeout = stolen as unknown as typeof window.setTimeout;
+    window.clearTimeout = stolen as unknown as typeof window.clearTimeout;
+    try {
+      soon();
+    } finally {
+      [window.setTimeout, window.clearTimeout] = keep;
+    }
+    vi.advanceTimersByTime(150);
+    expect(stolen).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });

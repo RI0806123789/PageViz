@@ -62,7 +62,13 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
   const [keyInput, setKeyInput] = useState("");
   // 利用者が選んで保存したモデル。選んでいなければ null
   const [savedModel, setSavedModel] = useState<string | null>(null);
-  const [selectedModel, setSelectedModel] = useState<string>(DEFAULT_MODEL);
+  const [selectedModel, setSelectedModelState] = useState<string>(DEFAULT_MODEL);
+  // 遅れて届いた一覧が、取得を始めた時点の描画の値ではなく、今の選択を参照できるようにする（#302）。
+  const selectedModelRef = useRef<string>(DEFAULT_MODEL);
+  const setSelectedModel = useCallback((model: string): void => {
+    selectedModelRef.current = model;
+    setSelectedModelState(model);
+  }, []);
   // 認証して取得した、使えるモデルの一覧。未認証・失敗なら null
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   // 別の画面の変更の通知は、描画の外で届くので、表示中の一覧を参照できるようにする。
@@ -122,12 +128,28 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     setSelectedModel(selected);
     setNotice(next);
     return selected;
-  }, []);
+  }, [setSelectedModel]);
+
+  // 別の画面で保存されたモデルを、画面に反映する。未保存の手動の選択より、新しい保存値を優先する。
+  const applyExternalModel = useCallback((saved: string | null): void => {
+    if (saved === knownSavedModelRef.current) return;
+    knownSavedModelRef.current = saved;
+    setSavedModel(saved);
+    manualSelection.current = false;
+    setSelectedModel(saved ?? DEFAULT_MODEL);
+    // 警告は、表示中の一覧と新しい保存済みモデルで、出し直す（前のモデルの警告は残さず、
+    // まだ当てはまる警告は消さない）。失敗と一覧の個数の通知は、そのまま残す（#263）
+    const list = modelsRef.current;
+    setNotice((current) => {
+      if (current?.kind !== "warn" || list === null) return current;
+      const { notice: next } = summarizeModelList(list, saved, false);
+      return next.kind === "warn" ? next : null;
+    });
+  }, [setSelectedModel]);
 
   const fetchModelsForKey = useCallback(
     async (
       key: string,
-      saved: string | null | undefined,
       authenticated: boolean,
       typedToPersist?: string,
     ): Promise<ModelListResult | null> => {
@@ -152,8 +174,10 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
           setApiKeyState(typedToPersist);
           setKeyInput("");
         }
-        // 初回の一覧取得中にも、別の画面でモデルが変わることがある。
-        const preferred = saved === undefined ? knownSavedModelRef.current : saved;
+        // 優先するモデルは、取得を始めた時点の値ではなく、一覧が届いた今の値で決める。
+        // 待っている間に、別の画面でモデルが保存されることがある（以前は、古い選択に戻した。#302）。
+        const preferred = chooseModelForListing(
+          selectedModelRef.current, knownSavedModelRef.current, manualSelection.current);
         return { list, selected: applyModels(list, preferred, authenticated) };
       } catch (error) {
         if (!mountedRef.current || requestIdRef.current !== reqId || isAbortError(error)) return null;
@@ -192,7 +216,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
         knownApiKeyRef.current = key;
         setApiKeyState(key);
         if (!key) return;
-        await fetchModelsForKey(key, undefined, false);
+        await fetchModelsForKey(key, false);
       } catch (error) {
         if (mountedRef.current) {
           setReady(true); // 読み込めなかった場合も、操作はできるようにする（エラーを出している）
@@ -212,20 +236,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
           }
           if (changed.has(STORAGE_KEYS.settings)) {
             const saved = await deps.getSavedModel();
-            if (mountedRef.current && saved !== knownSavedModelRef.current) {
-              knownSavedModelRef.current = saved;
-              setSavedModel(saved);
-              manualSelection.current = false;
-              setSelectedModel(saved ?? DEFAULT_MODEL);
-              // 警告は、表示中の一覧と新しい保存済みモデルで、出し直す（前のモデルの警告は残さず、
-              // まだ当てはまる警告は消さない）。失敗と一覧の個数の通知は、そのまま残す（#263）
-              const list = modelsRef.current;
-              setNotice((current) => {
-                if (current?.kind !== "warn" || list === null) return current;
-                const { notice: next } = summarizeModelList(list, saved, false);
-                return next.kind === "warn" ? next : null;
-              });
-            }
+            if (mountedRef.current) applyExternalModel(saved);
           }
           if (changed.has(STORAGE_KEYS.apiKey)) {
             const nextKey = await deps.getApiKey();
@@ -234,6 +245,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
             const revision = discardRequest(!!nextKey);
             applyKeyChange(nextKey, null);
             if (nextKey) {
+              const knownModel = knownSavedModelRef.current;
               let saved: string | null;
               try {
                 saved = await deps.getSavedModel();
@@ -242,8 +254,10 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
                 return;
               }
               if (!mountedRef.current || revision !== requestIdRef.current || nextKey !== knownApiKeyRef.current) return;
+              // 読んでいる間に、モデルの変更の通知が先に反映されていたら、そちらを優先する。
+              if (knownSavedModelRef.current === knownModel) applyExternalModel(saved);
               manualSelection.current = false;
-              await fetchModelsForKey(nextKey, saved, false);
+              await fetchModelsForKey(nextKey, false);
             }
           }
         } catch {
@@ -251,7 +265,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
         }
       })();
     });
-  }, [deps, applyKeyChange, discardRequest, fetchModelsForKey, mountedRef]);
+  }, [deps, applyExternalModel, applyKeyChange, discardRequest, fetchModelsForKey, mountedRef, setSelectedModel]);
 
   // 描画前の連続操作も防ぐ。保存時の認証と書き込みは、まとめて 1 回の操作とする。
   const runExclusive = useCallback(
@@ -277,9 +291,8 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
       setNotice({ kind: "warn", text: "API キーを入力してください。" });
       return null;
     }
-    const preferred = chooseModelForListing(selectedModel, savedModel, manualSelection.current);
-    return fetchModelsForKey(key, preferred, true, typed || undefined);
-  }, [apiKey, fetchModelsForKey, keyInput, savedModel, selectedModel]);
+    return fetchModelsForKey(key, true, typed || undefined);
+  }, [apiKey, fetchModelsForKey, keyInput]);
 
   const saveModel = useCallback(async (): Promise<void> => {
     // 判断に使う一覧と選択。新しいキーが入力されていれば、まず認証し（失敗したら、何も保存しない）、
@@ -312,7 +325,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
       if (!mountedRef.current) return;
       setNotice(failureNotice("設定の保存に失敗しました", error, [keyInput, knownApiKeyRef.current ?? ""]));
     }
-  }, [authenticateKey, deps, keyInput, models, mountedRef, selectedModel]);
+  }, [authenticateKey, deps, keyInput, models, mountedRef, selectedModel, setSelectedModel]);
 
   const clearKey = useCallback(async (): Promise<void> => {
     discardRequest(false);
@@ -342,7 +355,7 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
   const selectModel = useCallback((model: string): void => {
     manualSelection.current = true;
     setSelectedModel(model);
-  }, []);
+  }, [setSelectedModel]);
   const authenticate = useCallback(() => runExclusive(authenticateKey, null), [authenticateKey, runExclusive]);
   const save = useCallback(() => runExclusive(saveModel, undefined), [runExclusive, saveModel]);
   const removeKey = useCallback(() => runExclusive(clearKey, undefined), [clearKey, runExclusive]);

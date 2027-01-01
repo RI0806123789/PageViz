@@ -276,17 +276,34 @@ export function setImportantStyle(el: Element, name: string, value: string): voi
   if (style) styleSet(style, name, value, "important");
 }
 
+/** インラインの指定 1 つ（value が空なら、指定なし）。 */
+export interface InlineValue {
+  value: string;
+  priority: string;
+}
+const styleGet = uncurryThis(CSSStyleDeclaration.prototype.getPropertyValue as (this: CSSStyleDeclaration, name: string) => string);
+const stylePriority = uncurryThis(CSSStyleDeclaration.prototype.getPropertyPriority as (this: CSSStyleDeclaration, name: string) => string);
+/** インラインのスタイルの、プロパティの値と優先度を読む（計算済みの値ではない）。 */
+export function inlineValueOf(el: Element, name: string): InlineValue {
+  const style = inlineStyleOf(el);
+  return style ? { value: styleGet(style, name), priority: stylePriority(style, name) } : { value: "", priority: "" };
+}
+/** inlineValueOf で読んだ指定に戻す（指定がなかったなら、外す）。 */
+export function restoreInlineValue(el: Element, name: string, { value, priority }: InlineValue): void {
+  const style = inlineStyleOf(el);
+  if (!style) return;
+  if (value === "") styleRemove(style, name);
+  else styleSet(style, name, value, priority);
+}
+
 // ---------- 計算済みのスタイルと、配色 ----------
 
 // getComputedStyle は、window の自分のプロパティ（代入で差し替えられる）なので、読み込み時のものを保持する。
 const nativeComputedStyle = uncurryThis(window.getComputedStyle as (this: Window, el: Element) => CSSStyleDeclaration);
-const nativeGetPropertyValue = uncurryThis(
-  CSSStyleDeclaration.prototype.getPropertyValue as (this: CSSStyleDeclaration, name: string) => string,
-);
 /** el の計算済みのスタイルを読む関数（名前は、CSS の書き方。カスタムプロパティも読める）。 */
 export function computedStyleOf(el: Element): (name: string) => string {
   const style = nativeComputedStyle(window, el);
-  return (name) => nativeGetPropertyValue(style, name);
+  return (name) => styleGet(style, name);
 }
 
 /**
@@ -299,4 +316,18 @@ export function watchDarkScheme(view: Window, onChange: () => void): () => boole
   const matches = accessorOf<boolean>(Object.getPrototypeOf(query) as object, "matches");
   addListener(query, "change", onChange);
   return () => matches(query);
+}
+
+/**
+ * 続けて呼ばれたら、最後の呼び出しから delayMs 後に 1 回だけ run を実行する関数を返す（ウィンドウ幅の変化など。#304）。
+ * 生成物が書き込まれる前に呼ぶ（タイマーの関数を、読み込み時のものにするため）。
+ */
+export function debounceOn(view: Window, run: () => void, delayMs: number): () => void {
+  const setTimer = view.setTimeout.bind(view);
+  const clearTimer = view.clearTimeout.bind(view);
+  let timer: number | undefined;
+  return () => {
+    clearTimer(timer);
+    timer = setTimer(run, delayMs);
+  };
 }

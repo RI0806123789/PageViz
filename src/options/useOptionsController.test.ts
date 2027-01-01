@@ -400,3 +400,113 @@ it("操作の関数は、使う値が変わらない再描画では同じもの�
   await hook.current().authenticate();
   expect(vi.mocked(deps.listModels).mock.calls.at(-1)![0]).toBe(NEW_KEY);
 });
+
+describe("一覧の応答を待つ間に、別の画面でモデルが保存された（#302）", () => {
+  const TWO_MODELS: ModelInfo[] = [...MODELS, { id: "gemini-b", label: "B" }];
+
+  /** 次の一覧の応答を、release を呼ぶまで保留する。 */
+  function holdNextList(deps: OptionsDeps): (list: ModelInfo[]) => void {
+    let release!: (list: ModelInfo[]) => void;
+    vi.mocked(deps.listModels).mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    return (list) => release(list);
+  }
+
+  /** gemini-a を保存済みの画面を開き、別の画面でキーが変わって、新しい一覧を待っている状態にする。 */
+  async function waitForListOfExternalKey() {
+    const made = makeDeps({ apiKey: KEY, model: "gemini-a" });
+    vi.mocked(made.deps.listModels).mockResolvedValue(TWO_MODELS);
+    const hook = render(made.deps);
+    await flush();
+    const release = holdNextList(made.deps);
+    made.store.apiKey = NEW_KEY;
+    made.emit("apiKey");
+    await flush();
+    expect(made.deps.listModels).toHaveBeenCalledTimes(2);
+    return { ...made, hook, release };
+  }
+
+  it("別の画面のキーの一覧が遅れて届いても、直近の保存値を保ち、そのまま保存しても巻き戻さない", async () => {
+    const { deps, store, emit, hook, release } = await waitForListOfExternalKey();
+    store.model = "gemini-b";
+    emit("settings");
+    await flush();
+    expect(hook.current()).toMatchObject({ savedModel: "gemini-b", selectedModel: "gemini-b", busy: true });
+
+    release(TWO_MODELS);
+    await flush();
+    expect(hook.current()).toMatchObject({
+      savedModel: "gemini-b", selectedModel: "gemini-b", models: TWO_MODELS, busy: false, notice: { kind: "ok" },
+    });
+    await hook.current().save();
+    expect(deps.saveSettings).toHaveBeenCalledWith({ model: "gemini-b" });
+    expect(store.model).toBe("gemini-b");
+  });
+
+  it("新しい保存値が一覧になければ、そのモデル名で警告する", async () => {
+    const { store, emit, hook, release } = await waitForListOfExternalKey();
+    store.model = "gemini-gone";
+    emit("settings");
+    await flush();
+    release(TWO_MODELS);
+    await flush();
+    expect(hook.current()).toMatchObject({
+      savedModel: "gemini-gone",
+      selectedModel: "gemini-gone",
+      notice: { kind: "warn", text: expect.stringContaining("保存済みのモデル「gemini-gone」") },
+    });
+  });
+
+  it("キーの変更と同時に読んだ新しい保存値は、モデルの変更の通知が遅れても反映する", async () => {
+    const { deps, store, emit } = makeDeps({ apiKey: KEY, model: "gemini-a" });
+    vi.mocked(deps.listModels).mockResolvedValue(TWO_MODELS);
+    const hook = render(deps);
+    await flush();
+    store.apiKey = NEW_KEY;
+    store.model = "gemini-gone";
+    emit("apiKey");
+    await flush();
+    expect(hook.current()).toMatchObject({
+      savedModel: "gemini-gone", selectedModel: "gemini-gone", notice: { kind: "warn" },
+    });
+    const before = hook.current().notice;
+    emit("settings");
+    await flush();
+    expect(hook.current().notice).toEqual(before);
+  });
+
+  it.each(["authenticate", "save"] as const)("自分の %s の認証中に保存されたモデルも、遅れた一覧で戻さない", async (operation) => {
+    const { deps, store, emit } = makeDeps({ apiKey: KEY, model: "gemini-a" });
+    vi.mocked(deps.listModels).mockResolvedValue(TWO_MODELS);
+    const hook = render(deps);
+    await flush();
+    hook.current().setKeyInput(NEW_KEY);
+    await flush();
+    const release = holdNextList(deps);
+    const pending = hook.current()[operation]();
+    await flush();
+    store.model = "gemini-b";
+    emit("settings");
+    await flush();
+    release(TWO_MODELS);
+    await pending;
+    await flush();
+    expect(hook.current()).toMatchObject({ savedModel: "gemini-b", selectedModel: "gemini-b", busy: false });
+    expect(store.model).toBe("gemini-b");
+  });
+
+  it("別の画面の保存がなければ、認証の一覧が遅れて届いても、手動の選択を優先する", async () => {
+    const { deps } = makeDeps({ apiKey: KEY, model: "gemini-a" });
+    vi.mocked(deps.listModels).mockResolvedValue(TWO_MODELS);
+    const hook = render(deps);
+    await flush();
+    hook.current().setSelectedModel("gemini-b");
+    await flush();
+    const release = holdNextList(deps);
+    const pending = hook.current().authenticate();
+    await flush();
+    release(TWO_MODELS);
+    await pending;
+    await flush();
+    expect(hook.current()).toMatchObject({ savedModel: "gemini-a", selectedModel: "gemini-b" });
+  });
+});
