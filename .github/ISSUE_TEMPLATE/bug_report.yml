@@ -84,7 +84,7 @@ body:
     id: pageviz-version
     attributes:
       label: PageViz のバージョン
-      description: "`chrome://extensions` の PageViz に表示されるバージョン（例: 0.1.0）。ソースからビルドしたときは、コミットのハッシュ（`git rev-parse --short HEAD`）も書いてください。"
+      description: "`chrome://extensions` の PageViz に表示されるバージョン（例: 0.2.0）。ソースからビルドしたときは、コミットのハッシュ（`git rev-parse --short HEAD`）も書いてください。"
     validations:
       required: true
   - type: input
