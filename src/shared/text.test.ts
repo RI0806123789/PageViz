@@ -31,6 +31,16 @@ describe("clipWithEllipsis（#121）", () => {
     expect(clipWithEllipsis("", 3)).toBe("");
   });
 
+  it.each([
+    ["", 0, ""],
+    ["abc", 0, ""],
+    ["", 1, ""],
+    ["a", 1, "a"],
+    ["abc", 1, ELLIPSIS],
+  ])("上限が 0・1 でも、印を含めて上限以内に収める（%j, %i）（#296）", (text, max, expected) => {
+    expect(clipWithEllipsis(text, max)).toBe(expected);
+  });
+
   it("超えたら、印を含めて max 文字以内に切り、末尾に印を付ける", () => {
     const clipped = clipWithEllipsis("abcdef", 4);
     expect(clipped).toBe(`abc${ELLIPSIS}`);
