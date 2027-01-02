@@ -39,7 +39,7 @@ npm run build        # dist/ に出力。chrome://extensions で「パッケー�
 npm run dev          # ウォッチビルド（変更後、chrome://extensions で拡張機能を再読み込み）。.env のキーを埋め込む
 npm run build:dev    # 1 回だけの開発ビルド。.env のキーを埋め込む（dist/ は配布しない）
 npm run typecheck    # tsc --noEmit
-npm test             # vitest（jsdom）
+npm test             # vitest（DOM を使わないテストは node、ほかは jsdom。分け方は vitest.config.ts の NODE_TESTS。#321）
 npx vitest run src/content/extract.test.ts        # 単一ファイル
 npx vitest run -t "タイムアウトすると TIMEOUT"     # テスト名で絞り込み
 npm run lint         # oxlint（型情報つき）。no-floating-promises・コンテキスト別のグローバルの禁止など
