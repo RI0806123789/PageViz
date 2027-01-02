@@ -12,6 +12,7 @@ PageViz に関心を持っていただき、ありがとうございます。バ
 - [守ってほしい設計上の約束](#守ってほしい設計上の約束)
 - [ブランチ・コミット・プルリクエスト](#ブランチコミットプルリクエスト)
 - [ドキュメントを直すとき](#ドキュメントを直すとき)
+- [リリースの手順](#リリースの手順)
 - [ライセンス](#ライセンス)
 
 ## 質問・バグ報告・提案
@@ -70,6 +71,7 @@ npm run build
 | `npm run measure -- <URL>` | 実際の Gemini で図解を生成し、出力を計測（API キーが必要） |
 | `npm run measure -- --mock=e2e/fixtures/sample-artifact.html --check` | キーなしで、見本を流して計測の仕組みを確かめる（異常があれば失敗。CI でも実行） |
 | `npm run icons` | `assets/icon.svg` から PNG のアイコンを作り直す |
+| `npm run docs:images` | 公開用の画像（`docs/assets/`）を撮り直す（先に `npm run build`。Gemini は呼ばない。[公開用の画像](#公開用の画像)） |
 
 `npm run lint` は、型情報つきの [oxlint](https://oxc.rs/docs/guide/usage/linter) です（`.oxlintrc.json`）。待たない Promise（`no-floating-promises`）や、実行コンテキストに合わないグローバル（サービスワーカーでの `window`、viewer での `chrome`）を検出します。
 
@@ -122,7 +124,7 @@ API キーなどのシークレットは使いません。E2E が失敗したと
 
    | 失敗した手順 | 手元のコマンド | 対象 | 優先度 |
    | --- | --- | --- | --- |
-   | 実行時の依存 | `npm audit --omit=dev` | 拡張機能に同梱され、利用者に届くもの（React など） | 最優先。直したら、新しい版を出す |
+   | 実行時の依存 | `npm audit --omit=dev` | 拡張機能に同梱され、利用者に届くもの（React など） | 最優先。直したら、新しい版を出す（[リリースの手順](#リリースの手順)） |
    | 開発の依存を含む全体 | `npm audit` | ビルドやテストの道具（開発者の PC と CI で動く） | ふだんのプルリクエストで更新する。悪意のあるコードの混入（malware）なら、最優先 |
 
 2. **PageViz への影響を、非公開で調べる。** 勧告そのものは公開されていますが、PageViz でどう悪用できるかは、直すまで、公開の issue・プルリクエスト・コミットに書かないでください。影響がありそうなら、GitHub の [Security advisory の下書き](https://docs.github.com/en/code-security/security-advisories/working-with-repository-security-advisories/creating-a-repository-security-advisory)（非公開）に記録して直します。
@@ -167,7 +169,47 @@ PageViz は、ページの内容を外部へ送り、AI が生成したコード
 - 利用者向けの説明は `README.md`、開発者向けの記録は `CLAUDE.md` です。動作を変えたら、該当する箇所も直してください。
 - `AGENTS.md` は、`CLAUDE.md` の写しです（Claude Code 以外の AI のコーディング支援ツール向け）。直すのは `CLAUDE.md` だけにし、`cp CLAUDE.md AGENTS.md` で写してください。ずれていると、`npm test`（CI も）が失敗します。
 - **Markdown は UTF-8（BOM なし、改行は LF）で保存してください。** `README.md` は #60 で UTF-16LE から UTF-8 に統一しました。
-- 公開用画像は、自作デモ記事と手書きフィクスチャから `npm run docs:images` で再生成できます。Gemini の生成結果とは区別し、個人情報・API キー・非公開ページを写さないでください。手順は [公開準備](docs/release.md) を参照してください。
+- 画面の見た目を変えたら、公開用の画像も撮り直してください（下の「[公開用の画像](#公開用の画像)」）。
+
+### 公開用の画像
+
+`docs/assets/` の画像は、すべて自作の素材から作っています。元のページは `docs/demo-article.html`（架空の記事）、図解は `e2e/fixtures/sample-artifact.html`（手書きの見本。Gemini の生成結果ではありません）、マークは `assets/icon.svg` です。画像も、このリポジトリの [MIT License](LICENSE.md) で提供します。
+
+| ファイル（`docs/assets/`） | 寸法 | 用途 |
+| --- | --- | --- |
+| `header-light.png`・`header-dark.png` | 1280 × 640 | README の冒頭。ライト版は、GitHub の Social preview にも使える（リポジトリの Settings で設定する。コミットしただけでは反映されない） |
+| `comparison-light.png`・`comparison-dark.png` | 1280 × 530 | README の「表示の見本」。元のページと図解の比較で、見本であることを画像の中にも書いている |
+| `before-light.png`・`before-dark.png` | 1280 × 900 | 元のページの画面（上の 2 種類の素材） |
+| `after-light.png`・`after-dark.png` | 1280 × 900 | 図解を重ねた画面（上の 2 種類の素材）。右上に、AI 生成の注意書きと「元の表示に戻す」ボタンが写る |
+| `consent.png` | 380 × 680 | README の、初回の同意画面 |
+| `icon-review.png` | 800 × 240 | 確認用。ライト・ダークの背景に、アイコンを 16・32・48・128px の実寸で並べたもの |
+
+撮り直すときは、次を順に実行します。
+
+```
+npm ci
+npx playwright install chromium
+npm run build
+npm run docs:images
+```
+
+拡張機能の一時的なコピーに、ローカルホストだけの権限を足し、ダミーのキーとモックの応答で動かします（Gemini は呼ばず、配布用の `manifest.json` も変えません）。OS のフォントや Chromium の版で、見た目は少し変わることがあります。
+
+撮り直したら、画像の欠け・文字の重なりがなく、個人情報・API キー・非公開ページが写っていないことを、目で確かめてください（`npm run privacy` は、画像の中の文字を調べません）。
+
+## リリースの手順
+
+新しい版は、メンテナー（このリポジトリの管理者）が、次の順で出します。例は `0.1.2` のときです。
+
+1. **版番号をそろえる。** 次の 3 つのファイルを変えます。
+
+   - `package.json`・`package-lock.json`: `npm version 0.1.2 --no-git-tag-version` で、まとめて変わります（コミットとタグは作られません）。
+   - `public/manifest.json`: `version` を手で直します（`chrome://extensions` に表示される版です）。
+
+   バグ報告のフォーム（`.github/ISSUE_TEMPLATE/bug_report.yml`）に書いてある、バージョンの例も直します。
+2. **リリースノートを書く。** `docs/release/ver0.1.2.md` に、前の版と同じ 4 つの節（新機能・不具合修正・内部修正・その他の変更）で書きます。`0.x` の間は、日付を入れません。
+3. **`main` に取り込む。** [テスト](#テスト)の検査を通し、プルリクエストでマージします。
+4. **GitHub Release を作る。** マージした後の `main` に、タグ `Ver0.1.2`（先頭の `V` は大文字）を付け、リリースノートを本文にして公開します。プレリリースにすると、「Latest」が前の版のまま残るので、通常のリリースにします。
 
 ## ライセンス
 
