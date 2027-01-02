@@ -291,6 +291,23 @@ describe("extractPage", () => {
     expect(extractPage(doc).text).toBe("## 短い案内\n\n本文");
   });
 
+  it("上付きの指数・脚注番号を、直前の数字とつなげない（#322）", () => {
+    const doc = parse(`<body><h1>限度額は10<sup>6</sup>円</h1>
+      <p>会員数は50<sup><a href="#note">1</a></sup>人。</p>
+      <table><tr><th>上限</th><td>10<sup>3</sup>件</td></tr></table></body>`);
+
+    const page = extractPage(doc);
+
+    expect(page.title).toBe("限度額は10<sup>6</sup>円");
+    expect(page.text).toBe("# 限度額は10<sup>6</sup>円\n\n会員数は50<sup>1</sup>人。\n\n| 上限 | 10<sup>3</sup>件 |");
+  });
+
+  it("要素で分割されただけの数字はつなげ、空の上付きには印を付けない（#322）", () => {
+    const doc = parse(`<body><p><strong>12</strong><span>34</span><sup> </sup>円<sup></sup></p></body>`);
+
+    expect(extractPage(doc).text).toBe("1234 円");
+  });
+
   it("広告・Cookie 同意などのクラス名を持つ要素を除く", () => {
     const doc = parse(`
       <body>

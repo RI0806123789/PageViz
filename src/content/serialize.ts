@@ -21,6 +21,22 @@ export function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+// 意味を持つ印を付ける要素。印がないと、前後の数字とつながって、値が変わる。上付き（指数・脚注番号のどちらもある
+// ので、指数とは決めつけない）は <sup>…</sup> で範囲を残す（#322）。
+const MARKS: ReadonlyMap<string, readonly [string, string]> = new Map([
+  ["sup", ["<sup>", "</sup>"]],
+]);
+
+// 要素の文字を、印で囲む。前後の空白は、印の外に残す。文字がなければ、何も付けない。
+function withMark(tag: string, text: string): string {
+  const mark = MARKS.get(tag);
+  const inner = mark ? text.trim() : "";
+  if (!mark || !inner) return text;
+  const lead = /^\s/.test(text) ? " " : "";
+  const tail = /\s$/.test(text) ? " " : "";
+  return `${lead}${mark[0]}${inner}${mark[1]}${tail}`;
+}
+
 // ページの文字が行頭に来たとき、structure.ts（と、下の isPlainLine）が構造とみなす記号。structure.ts の判定を変えたら、ここも直す。
 const STRUCTURE_MARKER = /^(?:#{1,6} |`{3}|\||>|(?:-|-?\d+\.)(?: |$))/;
 
@@ -57,7 +73,15 @@ function extractInline(node: Node): string {
     }
     out += extractInline(child);
   }
-  return out;
+  return withMark(tag, out);
+}
+
+// 中にブロックがないか（印で囲む要素の中にブロックがあるときは、囲まずに、ブロックとして書き出す）。
+function isInlineOnly(el: Element): boolean {
+  return Array.from(el.querySelectorAll("*")).every((child) => {
+    const tag = child.tagName.toLowerCase();
+    return tag === "br" || isInline(child, tag);
+  });
 }
 
 function walkChildren(parent: Element, out: string[], depth: number): void {
@@ -78,7 +102,7 @@ function walkChildren(parent: Element, out: string[], depth: number): void {
 
     const el = child as Element;
     const tag = el.tagName.toLowerCase();
-    if (tag === "br" || tag === "img" || tag === "wbr") {
+    if (tag === "br" || tag === "img" || tag === "wbr" || (MARKS.has(tag) && isInlineOnly(el))) {
       buffer += extractInline(el);
     } else if (isInline(el, tag)) {
       el.childNodes.forEach(visit);
