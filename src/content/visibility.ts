@@ -303,10 +303,13 @@ export function cleanClone(root: Element, insideArticle = false): PrunedClone | 
     for (const child of childNodesOf(button)) insertNodesBefore(button, child);
     elRemove(button);
   }
-  // header は記事の見出しを含むことがあるため、記事の外にあるものだけ除く。
+  // header は記事の見出しを含むことがあるため、記事の外にあるものだけ除く。本文の領域（main・role="main"）の中で
+  // 見出しを含むものは、その本文の題名・リード文なので残す（#318）。
   const rootIsArticle = insideArticle || tagOf(clone) === "article";
   queryAllUnder(clone, "header").forEach((el) => {
-    if (!rootIsArticle && !elClosest(el, "article")) elRemove(el);
+    if (rootIsArticle || elClosest(el, "article")) return;
+    if (elClosest(el, "main, [role='main']") && queryAllUnder(el, "h1, h2, h3, h4, h5, h6, [role='heading']").length > 0) return;
+    elRemove(el);
   });
   pruneWrappers(clone);
   return (tagOf(clone) === "form" ? unwrapForm(clone) : clone) as PrunedClone;

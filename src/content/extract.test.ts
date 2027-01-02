@@ -271,6 +271,26 @@ describe("extractPage", () => {
     expect(text).not.toContain("サイトのヘッダー");
   });
 
+  it.each(["main", 'div role="main"', "article"])("本文の領域（%s）の header の見出しとリード文を残し、サイトの header は除く（#318）", (tag) => {
+    const doc = parse(`
+      <body>
+        <header><h1>サイト</h1></header>
+        <${tag}>
+          <header><h1>募集案内</h1><p>締切は5月15日</p></header>
+          <p>${"説明".repeat(120)}</p>
+        </${tag.split(" ")[0]}>
+      </body>`);
+
+    expect(extractPage(doc).text).toBe(`# 募集案内\n\n締切は5月15日\n\n${"説明".repeat(120)}`);
+  });
+
+  it("本文が短く body 全体を読むときも、main の header の見出しは残し、見出しのない header は除く（#318）", () => {
+    const doc = parse(`<body><header><h1>サイト</h1></header>
+      <main><header><h2>短い案内</h2></header><header>パンくず</header><p>本文</p></main></body>`);
+
+    expect(extractPage(doc).text).toBe("## 短い案内\n\n本文");
+  });
+
   it("広告・Cookie 同意などのクラス名を持つ要素を除く", () => {
     const doc = parse(`
       <body>
