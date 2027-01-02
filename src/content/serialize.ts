@@ -24,8 +24,8 @@ export function normalize(text: string): string {
 // 意味を持つ印を付ける要素。印がないと、前後の数字とつながって、値が変わる。上付き（指数・脚注番号のどちらもある
 // ので、指数とは決めつけない）は <sup>…</sup> で範囲を残す（#322）。取り消し線（訂正前の値）は ~~…~~ にし、後ろに
 // 空白を足して、続く新しい値と分ける（#323）。
-const STRUCK = ["~~", "~~ "] as const;
-const MARKS: ReadonlyMap<string, readonly [string, string]> = new Map([
+const STRUCK: readonly [string, string] = ["~~", "~~ "];
+const MARKS = new Map<string, readonly [string, string]>([
   ["sup", ["<sup>", "</sup>"]],
   ["del", STRUCK],
   ["s", STRUCK],

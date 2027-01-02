@@ -411,7 +411,7 @@ describe("usePopupJob: 開いたときの確認が失敗・停止した場合（
   });
 
   it.each([
-    ["タブがない", async () => undefined],
+    ["タブがない", async (): Promise<number | undefined> => undefined],
     ["タブの取得に失敗", async () => Promise.reject(new Error("no tabs"))],
   ] as const)("%s なら、その旨を伝え、再試行で復旧する", async (_label, query) => {
     const { deps } = makeDeps(async () => ({ status: "idle" }));
@@ -441,7 +441,7 @@ describe("usePopupJob: 開いたときの確認が失敗・停止した場合（
     vi.useFakeTimers();
     const first = deferred<unknown>();
     let calls = 0;
-    const { deps } = makeDeps(async () => (++calls === 1 ? first.promise : { status: "done" }));
+    const { deps } = makeDeps(async (): Promise<unknown> => (++calls === 1 ? first.promise : { status: "done" }));
     const hook = renderHookForTest(() => usePopupJob(deps));
     unmount = hook.unmount;
     await vi.advanceTimersByTimeAsync(STATE_SLOW_MS);
