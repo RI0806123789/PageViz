@@ -3,16 +3,18 @@ import { configDefaults, defineConfig } from "vitest/config";
 const ALL_TESTS = ["src/**/*.test.ts", "src/**/*.test.tsx", "scripts/**/*.test.mjs", "e2e/**/*.test.mjs"];
 
 // DOM を使わないテストは、node で動かして、ファイルごとの jsdom の初期化を省く（#321）。ここに当たらないテストは、
-// jsdom で動く。src/background と src/shared に DOM が要るテストを足すときは、ここから外すこと（迷ったら、足さない）。
+// jsdom で動く。新しいテストは jsdom になる（src/background と e2e を除く）。node にするのは、確かめてから足す。
 const NODE_TESTS = [
-  "src/background/**/*.test.ts",
-  "src/shared/!(messages).test.ts", // messages.test.ts は、MessageEvent の source の型を確かめる
+  "src/background/**/*.test.ts", // サービスワーカーには DOM がない
+  // src/shared は、テストが DOM を使うことがあるので、名前で並べる。messages.test.ts は、MessageEvent の source の型を確かめる。
+  "src/shared/{apiKey,contrast,fetchGuard,geminiError,guards,intrinsics,messageGuard,models,pageMeta,storage,text}.test.ts",
   "src/content/promotion.test.ts",
   "src/options/{modelSelection,storageSync}.test.ts",
   "src/popup/progress.test.ts",
   "src/ui/theme.test.ts",
   "src/viewer/primordials.test.ts",
-  "scripts/!(drawio|measureAnalyze).test.mjs", // この 2 つは、DOM を使う
+  // drawio と measureAnalyze は、DOM を使うので、入れない。
+  "scripts/{agentsDoc,env,leakCheck,loadTs,measureArgs,measureCheck,measureMain,measureResources,privacy-check,strictArgs}.test.mjs",
   "e2e/**/*.test.mjs",
 ];
 
