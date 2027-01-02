@@ -2,6 +2,7 @@
 // 受け取るのは、visibility.ts の cleanClone が作った複製（PrunedClone）だけ。複製は文書に属さず、フォームも
 // 取り除き済みなので、ふつうのプロパティ（tagName・getAttribute・childNodes など）を使ってよい。
 import { MAX_PAGE_CHARS } from "../shared/constants";
+import { isListLine, looksLikeStructure, startsWithHeading } from "../shared/markdownMarkers";
 import type { PrunedClone } from "./visibility";
 
 const INLINE_TAGS = new Set([
@@ -21,13 +22,10 @@ export function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-// ページの文字が行頭に来たとき、structure.ts（と、下の isPlainLine）が構造とみなす記号。structure.ts の判定を変えたら、ここも直す。
-const STRUCTURE_MARKER = /^(?:#{1,6} |`{3}|\||>|(?:-|-?\d+\.)(?: |$))/;
-
 // 段落などの文字を 1 行として出すときは、必ずここを通す。インラインのコード例（```html・# echo など）の先頭の記号を、
 // 本物の見出し・フェンス・表・リストと区別するため、\ を前置する（文字そのものは残す。#305）。
 function textLine(text: string): string {
-  return STRUCTURE_MARKER.test(text) ? `\\${text}` : text;
+  return looksLikeStructure(text) ? `\\${text}` : text;
 }
 
 // 見出し・表セル・インライン要素の中を再帰的にたどり、<br> の空白化と <img alt> の抽出を行う。
@@ -210,7 +208,7 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
         else if (rest[0] && !rest[0].startsWith("  ")) block.push(prefix);
         // 見出しと続きの段落は、同じ項目に属する行として字下げする。
         for (const line of rest) {
-          const continuation = isPlainLine(line) || /^#{1,6} /.test(line);
+          const continuation = isPlainLine(line) || startsWithHeading(line);
           block.push(continuation ? "  ".repeat(depth + 1) + line : line);
         }
       }
@@ -253,8 +251,11 @@ function walkBlock(el: Element, tag: string, out: string[], depth: number): void
 }
 
 // 字下げがなく、ほかの構造（見出し・リスト・表・引用・コード）でもない行（段落の文章）か。
+// 表と引用は、ここで書き出した形（記号 + 空白）だけを見る。
 function isPlainLine(line: string): boolean {
-  return !/^\s/.test(line) && !/^(#{1,6} |- |-?\d+\. |\| |> |`{3})/.test(line) && !line.includes("\n");
+  if (/^\s/.test(line) || line.includes("\n")) return false;
+  if (startsWithHeading(line) || isListLine(line)) return false;
+  return !line.startsWith("| ") && !line.startsWith("> ") && !line.startsWith("```");
 }
 
 // 引用の行は詰めて、ほかのブロック（段落・リスト・表。リストと表は、1 つで 1 ブロック）は空行で区切る。
