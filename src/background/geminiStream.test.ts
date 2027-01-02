@@ -644,6 +644,52 @@ describe("generateArtifact（逐次）の待ち時間", () => {
     expect(await result).toMatchObject({ code: "TIMEOUT", message: expect.stringMatching(/10 秒を超えた/) });
   });
 
+  // SSE でない応答（JSON の配列）を、5 つに分けて、指定の間隔で送る（#315）。中止の信号で、流れも失敗させる。
+  function jsonArrayFetch(intervalMs: number) {
+    const parts = ["<main>", "<section>", "Test", "</section>", "</main>"].map((text, i) =>
+      JSON.stringify(event(text, i === 4 ? "STOP" : undefined)));
+    return vi.fn(async (_url: string, init: RequestInit) => {
+      const signal = init.signal as AbortSignal;
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")), { once: true });
+          let index = 0;
+          const send = (): void => {
+            if (signal.aborted) return;
+            const head = index === 0 ? "[" : ",";
+            controller.enqueue(encoder.encode(head + parts[index] + (index === 4 ? "]" : "")));
+            index += 1;
+            if (index === parts.length) controller.close();
+            else setTimeout(send, intervalMs);
+          };
+          send();
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "application/json" } });
+    });
+  }
+
+  it("SSE でない応答も、データが届き続けていれば、途切れの待ちで打ち切らない（#315）", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", jsonArrayFetch(90));
+
+    const pending = generateArtifact({ ...options, timeouts: { firstResponseMs: 1_000, idleMs: 260, totalMs: 3_000 } });
+    await vi.advanceTimersByTimeAsync(500);
+
+    await expect(pending).resolves.toEqual({ streamed: false, html: "<main><section>Test</section></main>" });
+  });
+
+  it("SSE でない応答が、途切れの待ちより長く止まったら TIMEOUT（#315）", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", jsonArrayFetch(350));
+
+    const pending = rejection(generateArtifact({ ...options, timeouts: { firstResponseMs: 1_000, idleMs: 260, totalMs: 3_000 } }));
+    await vi.advanceTimersByTimeAsync(500);
+
+    await expect(pending).resolves.toMatchObject({ code: "TIMEOUT" });
+  });
+
   it("中止は、待ち時間より優先する（打ち切られた通信は、タイムアウトに見えるため）", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", timedFetch([{ delay: 100, text: FIRST }], "hang"));

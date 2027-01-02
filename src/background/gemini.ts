@@ -128,7 +128,8 @@ async function forEachChunk(
   }
 }
 
-// SSE ではない応答。全体を JSON として読む（配列なら、チャンクの並び）。読み終わるまでは、途切れの待ちで見張る。
+// SSE ではない応答。全体を JSON として読む（配列なら、チャンクの並び）。読み終わるまでは、途切れの待ちで見張り、
+// データが届くたびに張り替える（onStart を呼ぶ。#315。以前は読み始めの 1 回だけで、届き続けていても時間切れになった）。
 // 通信中断・タイムアウトの例外は握りつぶさずそのまま呼び出し元へ伝え、不正 JSON は API_ERROR に分類する。
 async function readWholeResponse(
   response: Response,
@@ -144,7 +145,7 @@ async function readWholeResponse(
     throw new ResponseTooLargeError();
   }
   onStart(); // 全体を生成し終えてから返る応答なので、ここからは途切れの待ちで見張る
-  const rawText = await readTextUpTo(response, maxChars);
+  const rawText = await readTextUpTo(response, maxChars, onStart);
   if (rawText === null) throw new ResponseTooLargeError();
   for (const value of parseWholeBody(rawText)) await handle(requireChunk(value));
 }
