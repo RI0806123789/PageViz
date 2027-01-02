@@ -242,6 +242,51 @@ describe("背景が変わった後の確かめ直し（#304）", () => {
   });
 });
 
+describe("走査の中の読み取りの再利用（#331）", () => {
+  const countingReader = (): { reader: StyleReader; counts: { styles: number; backgrounds: number } } => {
+    const base = model("light");
+    const counts = { styles: 0, backgrounds: 0 };
+    const reader: StyleReader = (el) => {
+      counts.styles += 1;
+      const style = base(el);
+      return (name) => {
+        if (name === "background-color") counts.backgrounds += 1;
+        return style(name);
+      };
+    };
+    return { reader, counts };
+  };
+
+  it("表の祖先の背景は、要素ごとに 1 回だけ読む。次の走査は、読み直す", () => {
+    const row = `<tr>${"<td>項目</td>".repeat(6)}</tr>`;
+    document.body.innerHTML = `<main><section><table><tbody>${row.repeat(50)}</tbody></table></section></main>`;
+    const { reader, counts } = countingReader();
+    expect(fixContrast(document, false, reader)).toBe(0);
+    // 300 セル + 50 行 + tbody・table・section・main・body
+    expect(counts).toEqual({ styles: 355, backgrounds: 355 });
+    fixContrast(document, false, reader);
+    expect(counts).toEqual({ styles: 710, backgrounds: 710 });
+  });
+
+  it("親を直して背景が変わったら、子は、新しい背景で確かめる", () => {
+    // 親は、中間の灰の地に灰の文字（地の色を敷いて直す）。子の色は、敷いた暗い地では読め、灰の地では読めない。
+    const child = '<span id="s" style="color: rgb(145, 152, 161)">子</span>';
+    const parent = "background-color: rgb(119, 119, 119); color: rgb(120, 120, 120)";
+    expect(run(`<div id="p" style="${parent}">親${child}</div>`, "dark")).toBe(1);
+    expect(inlineOf("#p", "background-color")).toBe("var(--bg)");
+    expect(document.getElementById("s")!.getAttribute("style")).toBe("color: rgb(145, 152, 161)");
+  });
+
+  it("直した後の表でも、直す要素と色は、1 つずつ確かめた場合と同じ", () => {
+    const cell = (style: string): string => `<td style="${style}">項目</td>`;
+    const cells = [cell("color: rgb(255, 255, 255)"), cell(""), cell("background-color: rgb(17, 24, 39); color: rgb(17, 24, 39)")];
+    document.body.innerHTML = `<table><tbody><tr>${cells.join("")}</tr><tr>${cells.join("")}</tr></tbody></table>`;
+    expect(fixContrast(document, false, model("light"))).toBe(4);
+    const colors = Array.from(document.querySelectorAll<HTMLElement>("td"), (td) => td.style.getPropertyValue("color"));
+    expect(colors).toEqual(["var(--text)", "", "var(--bg)", "var(--text)", "", "var(--bg)"]);
+  });
+});
+
 describe("背景の画像・グラデーション", () => {
   it("グラデーションは、どれかの色の上で読めれば、そのまま", () => {
     const body = '<p style="background-image: linear-gradient(90deg, rgb(30, 58, 138), rgb(59, 130, 246)); color: rgb(255, 255, 255)">帯</p>';

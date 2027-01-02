@@ -15,6 +15,7 @@ import {
   toText,
   uncurryThis,
   listToArray,
+  weakMemo,
 } from "./primordials";
 import { withReplaced } from "./replaceForTest";
 
@@ -272,5 +273,24 @@ describe("listToArray（#117）", () => {
     }
     expect(called).toBe(0);
     expect(result).toEqual([10, 11]);
+  });
+});
+
+describe("weakMemo（#331）", () => {
+  it("key ごとに 1 回だけ作る。WeakMap・WeakMap.prototype を差し替えても、変わらない", () => {
+    const made: object[] = [];
+    const memo = weakMemo((key: object) => {
+      made.push(key);
+      return { key };
+    });
+    const [a, b] = [{}, {}];
+    const result = withReplaced(WeakMap.prototype, "get", { value: () => "偽の値" }, () =>
+      withReplaced(WeakMap.prototype, "set", { value: () => undefined }, () =>
+        withReplaced(globalThis, "WeakMap", { value: null, writable: true }, () => [memo(a), memo(a), memo(b)]),
+      ),
+    );
+    expect(result[0]).toBe(result[1]);
+    expect(result[2]).toEqual({ key: b });
+    expect(made).toEqual([a, b]);
   });
 });

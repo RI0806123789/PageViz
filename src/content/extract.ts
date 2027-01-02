@@ -18,9 +18,21 @@ import { HEADING_NOISE_SELECTOR, type PrunedClone, cleanClone, combinePruned, is
 const MIN_ROOT_CHARS = 200;
 
 function pickCleanedRoot(doc: Document): PrunedClone | null {
+  // 1 つの要素の複製と走査は、1 回だけにする（#320）。<main role="main"> は 2 つの検索条件に、<article role="main"> と
+  // <body role="main"> は後の候補にも当たる。文字数が足りずに次へ進むと、同じ結果を作り直していた。
+  const cleanedOf = new Map<Element, PrunedClone | null>();
+  const clean = (el: Element, insideArticle: boolean): PrunedClone | null => {
+    let cleaned = cleanedOf.get(el);
+    if (cleaned === undefined) {
+      cleaned = cleanClone(el, insideArticle);
+      cleanedOf.set(el, cleaned);
+    }
+    return cleaned;
+  };
+
   for (const selector of ["main", "[role='main']"]) {
     for (const candidate of queryAllIn(doc, selector)) {
-      const cleaned = cleanClone(candidate, Boolean(elClosest(candidate, "article")));
+      const cleaned = clean(candidate, Boolean(elClosest(candidate, "article")));
       if (cleaned && normalize(cleaned.textContent ?? "").length >= MIN_ROOT_CHARS) {
         return cleaned;
       }
@@ -34,7 +46,7 @@ function pickCleanedRoot(doc: Document): PrunedClone | null {
   });
   if (topArticles.length > 0) {
     const cleanedArticles = topArticles
-      .map((article) => cleanClone(article, true))
+      .map((article) => clean(article, true))
       .filter((el): el is PrunedClone => el !== null);
     const totalChars = cleanedArticles.reduce((sum, el) => sum + normalize(el.textContent ?? "").length, 0);
     if (totalChars >= MIN_ROOT_CHARS) {
@@ -45,7 +57,7 @@ function pickCleanedRoot(doc: Document): PrunedClone | null {
 
   const fallback = docBody(doc) ?? docRoot(doc);
   if (!fallback) return null;
-  return cleanClone(fallback);
+  return clean(fallback, false);
 }
 
 function truncate(text: string, maxChars: number): { text: string; truncated: boolean } {
