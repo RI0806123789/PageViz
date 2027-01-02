@@ -7,7 +7,7 @@ import type { PrunedClone } from "./visibility";
 const INLINE_TAGS = new Set([
   "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "font",
   "i", "img", "ins", "del", "kbd", "label", "mark", "q", "s", "samp", "small",
-  "span", "strong", "sub", "sup", "time", "u", "var", "wbr",
+  "span", "strike", "strong", "sub", "sup", "time", "u", "var", "wbr",
   "ruby", "rb", "output", "big", "tt", "acronym", "nobr", "picture",
 ]);
 
@@ -22,9 +22,14 @@ export function normalize(text: string): string {
 }
 
 // 意味を持つ印を付ける要素。印がないと、前後の数字とつながって、値が変わる。上付き（指数・脚注番号のどちらもある
-// ので、指数とは決めつけない）は <sup>…</sup> で範囲を残す（#322）。
+// ので、指数とは決めつけない）は <sup>…</sup> で範囲を残す（#322）。取り消し線（訂正前の値）は ~~…~~ にし、後ろに
+// 空白を足して、続く新しい値と分ける（#323）。
+const STRUCK = ["~~", "~~ "] as const;
 const MARKS: ReadonlyMap<string, readonly [string, string]> = new Map([
   ["sup", ["<sup>", "</sup>"]],
+  ["del", STRUCK],
+  ["s", STRUCK],
+  ["strike", STRUCK],
 ]);
 
 // 要素の文字を、印で囲む。前後の空白は、印の外に残す。文字がなければ、何も付けない。

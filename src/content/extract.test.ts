@@ -308,6 +308,23 @@ describe("extractPage", () => {
     expect(extractPage(doc).text).toBe("1234 円");
   });
 
+  it.each([
+    ["<p>料金は<del>300</del><ins>250</ins>円</p>", "料金は~~300~~ 250円"],
+    ["<p>支給額 <s>4500</s>4000円</p>", "支給額 ~~4500~~ 4000円"],
+    ["<h2>改定金額 <del>5,000</del><ins>4,000</ins> 円</h2>", "## 改定金額 ~~5,000~~ 4,000 円"],
+    ["<table><tr><td><s>5月10日</s>5月17日</td></tr></table>", "| ~~5月10日~~ 5月17日 |"],
+    ["<p><del>旧<strong>価格</strong> 300 </del>新250</p>", "~~旧価格 300~~ 新250"],
+    ["<p><strike>9</strike>8<del> </del>点</p>", "~~9~~ 8 点"],
+  ])("取り消し線の値を、新しい値とつなげない（#323）: %s", (html, expected) => {
+    expect(extractPage(parse(`<body>${html}</body>`)).text).toBe(expected);
+  });
+
+  it("ブロックを含む del は、これまでどおりブロックとして書き出す（#323）", () => {
+    const doc = parse(`<body><del><p>旧本文</p><p>旧本文2</p></del><ins><p>新本文</p></ins></body>`);
+
+    expect(extractPage(doc).text).toBe("旧本文\n\n旧本文2\n\n新本文");
+  });
+
   it("広告・Cookie 同意などのクラス名を持つ要素を除く", () => {
     const doc = parse(`
       <body>
