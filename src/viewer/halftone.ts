@@ -19,7 +19,7 @@ import {
   setAttributeOf,
   setStyleProperty,
 } from "./natives";
-import { stringCharCodeAt, stringSlice, toNumber, toText } from "./primordials";
+import { pushOwn, stringCharCodeAt, stringSlice, toNumber, toText } from "./primordials";
 
 /** 矢じりの id と大きさ。viz-head は網点の太い矢印、viz-head-s は点線の細い矢印（kit.ts が marker-end で参照する）。 */
 const HEADS = [
@@ -65,11 +65,14 @@ export function dotPitchFor(viewBox: string | null, width: number, height: numbe
 
 /** すべての図に、点の間隔を当てる。書き込み・追記・画面の大きさの変化で、図の大きさが決まった後に呼ぶ。 */
 export function fitDots(doc: Document): void {
+  // 先にすべての図の大きさを読み、後でまとめて書く（#330）。読み書きを交互にすると、図ごとにレイアウトの再計算が走る。
+  const fits: { svg: Element; pitch: number }[] = [];
   for (const svg of queryAllOf(docRoot(doc), "svg.viz-fig")) {
     const { width, height } = rectOf(svg);
     const pitch = dotPitchFor(attributeOf(svg, "viewBox"), width, height);
-    if (pitch !== null) setStyleProperty(svg, "--viz-cell", `${pitch}px`);
+    if (pitch !== null) pushOwn(fits, { svg, pitch });
   }
+  for (let i = 0; i < fits.length; i += 1) setStyleProperty(fits[i]!.svg, "--viz-cell", `${fits[i]!.pitch}px`);
 }
 
 /**

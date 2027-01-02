@@ -57,6 +57,23 @@ describe("fitDots", () => {
     expect(fig?.style.getPropertyValue("--viz-cell")).toBe(`${DOT_PITCH_PX / 2}px`);
     expect(other?.getAttribute("style")).toBeNull();
   });
+
+  it("すべての図の大きさを読んでから、まとめて書く。幅の違う図には、それぞれの間隔を入れる（#330）", () => {
+    const figure = '<svg class="viz-fig" viewBox="0 0 480 240"></svg>';
+    // 後ろの 2 つは、大きさ 0 の図と、viewBox のない図（間隔を入れない）
+    document.body.innerHTML = `${figure.repeat(4)}<svg class="viz-fig"></svg>`;
+    const widths = [480, 960, 240, 0, 480];
+    const writtenAtRead: number[] = [];
+    vi.mocked(natives.rectOf).mockImplementation(() => {
+      const width = widths[writtenAtRead.length]!;
+      writtenAtRead.push(document.querySelectorAll("svg[style]").length);
+      return { width, height: width / 2 } as DOMRect;
+    });
+    fitDots(document);
+    expect(writtenAtRead).toEqual([0, 0, 0, 0, 0]);
+    const cells = Array.from(document.querySelectorAll<SVGElement>("svg"), (el) => el.style.getPropertyValue("--viz-cell"));
+    expect(cells).toEqual([`${DOT_PITCH_PX}px`, `${DOT_PITCH_PX / 2}px`, `${DOT_PITCH_PX * 2}px`, "", ""]);
+  });
 });
 
 describe("installArrowHeads", () => {
