@@ -11,6 +11,7 @@ import { runSuite } from "./helpers/suite.mjs";
 import { finishDraw, holdDrawOnStart, isArmed, waitDrawSettled, cursorTips, seekDrawStep } from "./helpers/drawing.mjs";
 import { runComponentsChecks } from "./helpers/drawComponents.mjs";
 import { runShapesChecks } from "./helpers/drawShapes.mjs";
+import { runBugfixChecks } from "./helpers/drawBugfixes.mjs";
 import { runScreenChecks } from "./helpers/drawScreen.mjs";
 import { runStageChecks } from "./helpers/screenStage.mjs";
 const ORIGINAL = [255, 228, 181];
@@ -274,5 +275,6 @@ await runSuite("draw", { serve: serveHtml(ARTICLE), launch: DESKTOP_LAUNCH }, as
   await runShapesChecks(env);
   await runScreenChecks(env);
   await runStageChecks(env);
+  await runBugfixChecks(env);
   await closePixelReader();
 });
