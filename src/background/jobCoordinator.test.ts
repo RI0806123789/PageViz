@@ -874,6 +874,53 @@ describe("handleOverlayClosed（ページ上の「元の表示に戻す」）", 
   });
 });
 
+describe("表示の closed の応答だけで終了に気づいた場合（#327）", () => {
+  const generateTwoUnits: JobDeps["generateArtifact"] = async (options) => {
+    await options.onUnit?.("<main><section>1</section>", 0);
+    await options.onUnit?.("<section>2</section>", 1);
+    return { streamed: true, tail: "</main>", truncated: false };
+  };
+  // OVERLAY_CLOSED は届かず、指定の依頼の応答だけが closed になる表示先。
+  const closedOn = (type: string, before?: () => Promise<unknown>): JobDeps["sendToTab"] => async (_tabId, request) => {
+    if (request.type === "EXTRACT") {
+      return { ok: true, page: { title: "題", url: PAGE_URL, text: "あ".repeat(150), truncated: false } };
+    }
+    if (request.type !== type) return { ok: true };
+    await before?.();
+    return { ok: true, closed: true };
+  };
+
+  it.each(["RENDER_CHUNK", "RENDER_END"])("%s の応答が closed なら、GET_STATE を待たずに待機を保存する", async (type) => {
+    const h = makeHarness({ generateArtifact: generateTwoUnits, sendToTab: closedOn(type) });
+
+    expect(await h.coordinator.startJob(TAB)).toEqual({ status: "idle" });
+
+    expect(h.writes.at(-1)?.state).toEqual({ status: "idle" });
+    expect(h.states.has(TAB)).toBe(false);
+    // 遅れて届いた終了通知は、何も書かない。
+    const count = h.writes.length;
+    await h.coordinator.handleOverlayClosed(TAB, `${TAB}-s1`);
+    expect(h.writes).toHaveLength(count);
+  });
+
+  it("closed の応答の前にタブが閉じられたら、閉じたタブの状態を作り直さない", async () => {
+    let writesAtRemoval = -1;
+    const h = makeHarness({
+      generateArtifact: generateTwoUnits,
+      sendToTab: closedOn("RENDER_END", async () => {
+        await h.coordinator.handleTabRemoved(TAB);
+        writesAtRemoval = h.writes.length;
+      }),
+    });
+
+    await h.coordinator.startJob(TAB);
+
+    expect(writesAtRemoval).toBeGreaterThanOrEqual(0);
+    expect(h.writes).toHaveLength(writesAtRemoval);
+    expect(h.states.has(TAB)).toBe(false);
+  });
+});
+
 describe("タブの閉鎖", () => {
   it("閉じたら、実行中の処理を打ち切り、状態とページ URL の記録を消す", async () => {
     const h = makeHarness({ generateArtifact: hangUntilAborted });

@@ -199,7 +199,7 @@ ${CARDS}{grid-column:span 4;padding:8px 0 0;border-top:2px solid var(--text)}
 ${withSections(3)}>section:nth-of-type(3){grid-column:1/-1}
 ${withSections(4)}>section:nth-of-type(n+3),${withSections(6)}>section:nth-of-type(n+3),${withSections(7)}>section:nth-of-type(n+3):nth-of-type(-n+4){grid-column:span 6}
 ${CROWDED}
-${S} h1{font-size:2.875rem;line-height:1.14;letter-spacing:-.03em;margin:0 0 12px;word-break:auto-phrase;text-wrap:balance}
+${S} h1{font-size:2.875rem;line-height:1.14;letter-spacing:-.03em;margin:0 0 12px;word-break:auto-phrase;overflow-wrap:anywhere;text-wrap:balance}
 ${S} h2{font-size:1.3rem;line-height:1.35;margin:0 0 6px;padding:0;border:0;word-break:auto-phrase}
 ${MAIN} h2::before{content:"";float:right;width:min(400px,100%);height:1.4em}
 ${S} h3{font-size:1rem;margin:8px 0 4px}

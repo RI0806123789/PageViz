@@ -3,7 +3,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackgroundRequest, JobState } from "../shared/messages";
 import { flush, renderHookForTest } from "../ui/renderHookForTest";
-import { CANCEL_REPLY_TIMEOUT_MS, type PopupJobDeps, usePopupJob } from "./usePopupJob";
+import {
+  CANCEL_REPLY_TIMEOUT_MS,
+  type PopupJobDeps,
+  STATE_REPLY_TIMEOUT_MS,
+  STATE_SLOW_MS,
+  usePopupJob,
+} from "./usePopupJob";
 
 const TAB = 7;
 
@@ -396,5 +402,73 @@ describe("中止の要求が失敗した（#303）", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("usePopupJob: 開いたときの確認が失敗・停止した場合（#317）", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["タブがない", async (): Promise<number | undefined> => undefined],
+    ["タブの取得に失敗", async () => Promise.reject(new Error("no tabs"))],
+  ] as const)("%s なら、その旨を伝え、再試行で復旧する", async (_label, query) => {
+    const { deps } = makeDeps(async () => ({ status: "idle" }));
+    const queryActiveTabId = vi.fn<PopupJobDeps["queryActiveTabId"]>(query);
+    const failing: PopupJobDeps = { ...deps, queryActiveTabId };
+    const hook = renderHookForTest(() => usePopupJob(failing));
+    unmount = hook.unmount;
+    await flush();
+    expect(hook.current()).toMatchObject({ ready: false, startupNotice: "noTab", tabId: null });
+
+    queryActiveTabId.mockResolvedValue(TAB);
+    hook.current().retry();
+    await flush();
+    await flush();
+    expect(hook.current()).toMatchObject({ ready: true, startupNotice: null, tabId: TAB });
+  });
+
+  it("GET_STATE が拒否されたら、生成を始められるようにせず、再試行を出す", async () => {
+    const { deps } = makeDeps(async () => Promise.reject(new Error("no receiver")));
+    const hook = renderHookForTest(() => usePopupJob(deps));
+    unmount = hook.unmount;
+    await flush();
+    expect(hook.current()).toMatchObject({ ready: false, startupNotice: "failed" });
+  });
+
+  it("応答がなければ待機中と伝え、時間切れで再試行にし、古い応答は新しい状態を上書きしない", async () => {
+    vi.useFakeTimers();
+    const first = deferred<unknown>();
+    let calls = 0;
+    const { deps } = makeDeps(async (): Promise<unknown> => (++calls === 1 ? first.promise : { status: "done" }));
+    const hook = renderHookForTest(() => usePopupJob(deps));
+    unmount = hook.unmount;
+    await vi.advanceTimersByTimeAsync(STATE_SLOW_MS);
+    await flush();
+    expect(hook.current()).toMatchObject({ ready: false, startupNotice: "slow" });
+
+    await vi.advanceTimersByTimeAsync(STATE_REPLY_TIMEOUT_MS - STATE_SLOW_MS);
+    await flush();
+    expect(hook.current()).toMatchObject({ ready: false, startupNotice: "failed" });
+
+    hook.current().retry();
+    await vi.advanceTimersByTimeAsync(0);
+    await flush();
+    first.resolve({ status: "idle" });
+    await vi.advanceTimersByTimeAsync(0);
+    await flush();
+    expect(hook.current()).toMatchObject({ ready: true, startupNotice: null, job: { status: "done" } });
+  });
+
+  it("確認できなかった後でも、状態の通知が届けば使えるようになる", async () => {
+    const { deps, emit } = makeDeps(async () => Promise.reject(new Error("no receiver")));
+    const hook = renderHookForTest(() => usePopupJob(deps));
+    unmount = hook.unmount;
+    await flush();
+
+    emit(loading);
+    await flush();
+    expect(hook.current()).toMatchObject({ ready: true, startupNotice: null, job: loading });
   });
 });

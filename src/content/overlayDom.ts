@@ -45,6 +45,9 @@ export const SHADOW_STYLE = `
       rgba(128, 128, 128, 0.1) 70%,
       rgba(128, 128, 128, 0) 100%);
   }
+  /* Shift+Tab で図解の先頭より前へ抜けないように受ける、見えない要素（focusTrap.ts。表示が終わるまでは hidden）。 */
+  .focus-edge { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .focus-edge[hidden] { display: none; }
   /* 図解が見えている間、AI の注意書きは常に戻すボタンの隣に置く。打ち切り通知を閉じても残る。 */
   .controls {
     position: fixed; top: 9px; right: 9px; z-index: 2; box-sizing: border-box; max-width: calc(100vw - 18px);
@@ -164,6 +167,8 @@ export interface OverlayElements {
   layer: HTMLElement;
   /** 結果を表示する iframe（殻 shell.html を読み込む） */
   frame: HTMLIFrameElement;
+  /** iframe の手前の、見えないフォーカス可能な要素（focusTrap.ts） */
+  edge: HTMLElement;
   /** 塗り替えの縁を走る「筆」 */
   brush: HTMLElement;
   /** AI 生成の注意書きと「元の表示に戻す」ボタンを一緒に表示する領域 */
@@ -199,6 +204,11 @@ export function buildOverlayElements(doc: Document, frameSrc: string): OverlayEl
   frame.setAttribute("sandbox", "allow-scripts");
   frame.referrerPolicy = "no-referrer";
   frame.src = frameSrc;
+
+  const edge = createElementIn(doc, "div");
+  edge.className = "focus-edge";
+  edge.tabIndex = 0;
+  edge.hidden = true;
 
   const brush = createElementIn(doc, "div");
   brush.className = "brush";
@@ -241,9 +251,9 @@ export function buildOverlayElements(doc: Document, frameSrc: string): OverlayEl
 
   const layer = createElementIn(doc, "div");
   layer.className = "layer";
-  layer.append(frame, brush, notice, controls, sentinel);
+  layer.append(edge, frame, brush, notice, controls, sentinel);
   shadow.append(layer);
-  return { host, shadow, layer, frame, brush, controls, closeButton, notice, sentinel };
+  return { host, shadow, layer, edge, frame, brush, controls, closeButton, notice, sentinel };
 }
 
 // ---------- ページのスクロール固定 ----------

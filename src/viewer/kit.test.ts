@@ -292,3 +292,9 @@ describe("部品集の CSS: 網点（#206）", () => {
     expect(KIT_CSS).toMatch(/\.viz-arrow\.viz-dash\{[^}]*marker-end:url\(#viz-head-s\)/);
   });
 });
+
+describe("1 画面の題名（#325）", () => {
+  it("空白も wbr もない長い語は、途中で折り返して、隣の列にはみ出さない", () => {
+    expect(KIT_CSS).toMatch(/main\.viz-screen h1\{[^}]*overflow-wrap:anywhere/);
+  });
+});

@@ -280,6 +280,31 @@ describe("startDrawing（一括）", () => {
     drawing.settle();
   });
 
+  it("画面の大きさが変わったら、待っている単位を確かめ直し、描いた単位と画面外の単位はそのまま（#324）", () => {
+    const [a, b] = setup("<p>一つ目</p><p>二つ目</p>") as [Element, Element];
+    const drawing = startDrawing(doc)!;
+    drawing.recheck(); // 合図の前は、何もしない
+    expect(pvClasses(a)).toEqual(["pv-pop"]);
+    drawing.play();
+    rects.set(a, { top: VIEWPORT_HEIGHT - 25, bottom: VIEWPORT_HEIGHT + 1775 });
+    rects.set(b, { top: VIEWPORT_HEIGHT + 2000, bottom: VIEWPORT_HEIGHT + 2400 });
+    observer().enter(a);
+    expect(pvClasses(a)).toEqual(["pv-pop"]);
+
+    // 高さを広げたのと同じく、画面に入る量が増える。観測は、割合の段階をまたがないので知らせない
+    rects.set(a, { top: VIEWPORT_HEIGHT - 375, bottom: VIEWPORT_HEIGHT + 1425 });
+    drawing.recheck();
+    expect(pvClasses(a)).toEqual(["pv-pop", "pv-on"]);
+    expect(pvClasses(b)).toEqual(["pv-pop"]);
+
+    finishAnimation(a);
+    drawing.recheck();
+    expect(pvClasses(a)).toEqual([]); // 描いた単位は、やり直さない
+    drawing.settle();
+    drawing.recheck(); // 片付けた後は、何もしない
+    expect(armed()).toBe(false);
+  });
+
   it("画面から出た単位は、スクロールしても描き始めない", () => {
     const [a] = setup("<p>一つ目</p>") as [Element];
     const drawing = startDrawing(doc)!;

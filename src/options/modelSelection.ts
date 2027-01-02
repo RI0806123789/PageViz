@@ -69,6 +69,18 @@ export function summarizeModelList(
 }
 
 /**
+ * 別の画面で保存されたモデルが、表示中の一覧にないときの通知（なければ null）。
+ * 一覧が古いだけかもしれないので、使えないとは断定せず、取り直しを案内する（#316）。
+ */
+export function staleListNotice(list: ModelInfo[], saved: string | null): Notice | null {
+  if (!saved || list.length === 0 || list.some((model) => model.id === saved)) return null;
+  return {
+    kind: "warn",
+    text: `別の画面で保存されたモデル「${saved}」は、表示中の一覧にありません。「認証してモデルを取得」で一覧を取り直すと、使えるかを確かめられます。`,
+  };
+}
+
+/**
  * 「認証」で一覧を取り直すとき、優先するモデル。
  * 利用者が、プルダウンで選び直していれば、その選択を優先する（保存済みのモデルを渡すと、選んだものが破棄される。#50）。
  * 選び直していない（初期値のまま）・空なら、保存済みのモデル（なければ null）。

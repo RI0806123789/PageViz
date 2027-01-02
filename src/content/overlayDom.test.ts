@@ -111,7 +111,7 @@ describe("buildOverlayElements", () => {
     const { shadow, layer } = buildOverlayElements(document, src);
     const children = Array.from(shadow.children).filter((child) => child.tagName !== "STYLE");
     expect(children).toEqual([layer]);
-    expect(Array.from(layer.children, (child) => child.className)).toEqual(["frame", "brush", "notice", "controls", "sentinel"]);
+    expect(Array.from(layer.children, (child) => child.className)).toEqual(["focus-edge", "frame", "brush", "notice", "controls", "sentinel"]);
   });
 
   it("結果の iframe は、スクリプトだけを許し、ページの URL を送らず、殻を読み込む", () => {

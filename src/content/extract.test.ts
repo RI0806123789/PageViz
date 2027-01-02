@@ -271,6 +271,60 @@ describe("extractPage", () => {
     expect(text).not.toContain("サイトのヘッダー");
   });
 
+  it.each(["main", 'div role="main"', "article"])("本文の領域（%s）の header の見出しとリード文を残し、サイトの header は除く（#318）", (tag) => {
+    const doc = parse(`
+      <body>
+        <header><h1>サイト</h1></header>
+        <${tag}>
+          <header><h1>募集案内</h1><p>締切は5月15日</p></header>
+          <p>${"説明".repeat(120)}</p>
+        </${tag.split(" ")[0]}>
+      </body>`);
+
+    expect(extractPage(doc).text).toBe(`# 募集案内\n\n締切は5月15日\n\n${"説明".repeat(120)}`);
+  });
+
+  it("本文が短く body 全体を読むときも、main の header の見出しは残し、見出しのない header は除く（#318）", () => {
+    const doc = parse(`<body><header><h1>サイト</h1></header>
+      <main><header><h2>短い案内</h2></header><header>パンくず</header><p>本文</p></main></body>`);
+
+    expect(extractPage(doc).text).toBe("## 短い案内\n\n本文");
+  });
+
+  it("上付きの指数・脚注番号を、直前の数字とつなげない（#322）", () => {
+    const doc = parse(`<body><h1>限度額は10<sup>6</sup>円</h1>
+      <p>会員数は50<sup><a href="#note">1</a></sup>人。</p>
+      <table><tr><th>上限</th><td>10<sup>3</sup>件</td></tr></table></body>`);
+
+    const page = extractPage(doc);
+
+    expect(page.title).toBe("限度額は10<sup>6</sup>円");
+    expect(page.text).toBe("# 限度額は10<sup>6</sup>円\n\n会員数は50<sup>1</sup>人。\n\n| 上限 | 10<sup>3</sup>件 |");
+  });
+
+  it("要素で分割されただけの数字はつなげ、空の上付きには印を付けない（#322）", () => {
+    const doc = parse(`<body><p><strong>12</strong><span>34</span><sup> </sup>円<sup></sup></p></body>`);
+
+    expect(extractPage(doc).text).toBe("1234 円");
+  });
+
+  it.each([
+    ["<p>料金は<del>300</del><ins>250</ins>円</p>", "料金は~~300~~ 250円"],
+    ["<p>支給額 <s>4500</s>4000円</p>", "支給額 ~~4500~~ 4000円"],
+    ["<h2>改定金額 <del>5,000</del><ins>4,000</ins> 円</h2>", "## 改定金額 ~~5,000~~ 4,000 円"],
+    ["<table><tr><td><s>5月10日</s>5月17日</td></tr></table>", "| ~~5月10日~~ 5月17日 |"],
+    ["<p><del>旧<strong>価格</strong> 300 </del>新250</p>", "~~旧価格 300~~ 新250"],
+    ["<p><strike>9</strike>8<del> </del>点</p>", "~~9~~ 8 点"],
+  ])("取り消し線の値を、新しい値とつなげない（#323）: %s", (html, expected) => {
+    expect(extractPage(parse(`<body>${html}</body>`)).text).toBe(expected);
+  });
+
+  it("ブロックを含む del は、これまでどおりブロックとして書き出す（#323）", () => {
+    const doc = parse(`<body><del><p>旧本文</p><p>旧本文2</p></del><ins><p>新本文</p></ins></body>`);
+
+    expect(extractPage(doc).text).toBe("旧本文\n\n旧本文2\n\n新本文");
+  });
+
   it("広告・Cookie 同意などのクラス名を持つ要素を除く", () => {
     const doc = parse(`
       <body>

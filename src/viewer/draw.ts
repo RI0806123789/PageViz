@@ -55,6 +55,11 @@ export interface Drawing {
   play(): void;
   /** 逐次の表示で、文書に追記した後に呼ぶ。追加された部分を、描画の対象にする。 */
   extend(): void;
+  /**
+   * 画面の大きさが変わった後に呼ぶ。画面に一部だけ入って待っている図表が、描き始めてよい量まで見えたか確かめ直す
+   * （観測は、図表に対する割合の段階をまたがないと知らせないので、背の高い図は、高さを広げても始まらなかった。#324）。
+   */
+  recheck(): void;
   /** 逐次の表示が終わった（これ以上、追記されない）。描画が済んだら、片付ける。 */
   finish(): void;
   /** 隠した状態をすべて解いて完成形にし、タイマーなどを片付ける。何度呼んでも安全。 */
@@ -266,8 +271,8 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
     }
     if (!watchingScroll) {
       watchingScroll = true;
-      // 画面の大きさの変化は、観測の割合の段階（threshold）で拾う（window にリスナーを付けない。
-      // window の組み込みは、名前つきの要素で覆い隠せるため）。
+      // 画面の大きさの変化は、観測の割合の段階（threshold）と、viewer/index.ts の resize からの recheck で拾う（ここで
+      // window にリスナーを付けない。window の組み込みは、名前つきの要素で覆い隠せるため）。
       addListener(doc, "scroll", onViewportChange, true);
     }
     observer ??= new view.IntersectionObserver(
@@ -313,6 +318,10 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
     });
   }
 
+  function recheck(): void {
+    if (!settled) guarded(startVisible);
+  }
+
   // ---------- 準備 ----------
   try {
     collectChildren(body, context);
@@ -334,5 +343,5 @@ export function startDrawing(doc: Document, options: { streaming?: boolean } = {
     return null;
   }
 
-  return { play, settle, extend, finish };
+  return { play, settle, extend, finish, recheck };
 }

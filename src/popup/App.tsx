@@ -9,6 +9,8 @@ export function App() {
   const {
     tabId,
     ready,
+    startupNotice,
+    retry,
     job,
     showConsent,
     needsApiKey,
@@ -47,12 +49,23 @@ export function App() {
         )}
         {job.status === "done" && <p className="notice ok">図解を表示しています。</p>}
         {needsApiKey && <p className="notice warn">Gemini API キーが未設定です。設定画面で入力してください。</p>}
+        {startupNotice === "slow" && <p className="notice warn">このタブの状態を確認しています。しばらくお待ちください。</p>}
       </div>
       <div className="live-notice" role="alert">
         {cancelFailed && loading && (
           <p className="notice error">中止できませんでした。生成は続いています。もう一度「中止」を押してください。</p>
         )}
         {job.status === "error" && <p className="notice error">{job.message}</p>}
+        {startupNotice === "failed" && (
+          <p className="notice error">
+            このタブの状態を確認できませんでした。「再試行」を押してください。直らないときは、ポップアップを開き直してください。
+          </p>
+        )}
+        {startupNotice === "noTab" && (
+          <p className="notice error">
+            図解するタブを確認できませんでした。対象のページのタブを選び直すか開き直してから、ポップアップを開いてください。
+          </p>
+        )}
       </div>
 
       {job.status === "done" && (
@@ -75,6 +88,12 @@ export function App() {
           onClick={() => void start()}
         >
           {ACTION_LABEL}
+        </button>
+      )}
+
+      {(startupNotice === "failed" || startupNotice === "noTab") && (
+        <button type="button" className="primary" onClick={retry}>
+          再試行
         </button>
       )}
 

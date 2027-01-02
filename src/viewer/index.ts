@@ -170,6 +170,7 @@ const RESIZE_SETTLE_MS = 150;
 const fixColorsSoon = debounceOn(window, fixColors, RESIZE_SETTLE_MS);
 function onResize(): void {
   fitToScreen();
+  drawing?.recheck(); // 収めた後の大きさで、描画待ちの図表を確かめ直す（#324）
   fixColorsSoon();
 }
 

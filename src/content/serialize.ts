@@ -8,9 +8,30 @@ import type { PrunedClone } from "./visibility";
 const INLINE_TAGS = new Set([
   "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "font",
   "i", "img", "ins", "del", "kbd", "label", "mark", "q", "s", "samp", "small",
-  "span", "strong", "sub", "sup", "time", "u", "var", "wbr",
+  "span", "strike", "strong", "sub", "sup", "time", "u", "var", "wbr",
   "ruby", "rb", "output", "big", "tt", "acronym", "nobr", "picture",
 ]);
+
+// 意味を持つ印を付ける要素。印がないと、前後の数字とつながって、値が変わる。上付き（指数・脚注番号のどちらもある
+// ので、指数とは決めつけない）は <sup>…</sup> で範囲を残す（#322）。取り消し線（訂正前の値）は ~~…~~ にし、後ろに
+// 空白を足して、続く新しい値と分ける（#323）。
+const STRUCK: readonly [string, string] = ["~~", "~~ "];
+const MARKS = new Map<string, readonly [string, string]>([
+  ["sup", ["<sup>", "</sup>"]],
+  ["del", STRUCK],
+  ["s", STRUCK],
+  ["strike", STRUCK],
+]);
+
+// 要素の文字を、印で囲む。前後の空白は、印の外に残す。文字がなければ、何も付けない。
+function withMark(tag: string, text: string): string {
+  const mark = MARKS.get(tag);
+  const inner = mark ? text.trim() : "";
+  if (!mark || !inner) return text;
+  const lead = /^\s/.test(text) ? " " : "";
+  const tail = /\s$/.test(text) ? " " : "";
+  return `${lead}${mark[0]}${inner}${mark[1]}${tail}`;
+}
 
 function isInline(el: Element, tag: string): boolean {
   if (!tag.includes("-")) return INLINE_TAGS.has(tag);
@@ -55,7 +76,15 @@ function extractInline(node: Node): string {
     }
     out += extractInline(child);
   }
-  return out;
+  return withMark(tag, out);
+}
+
+// 中にブロックがないか（印で囲む要素の中にブロックがあるときは、囲まずに、ブロックとして書き出す）。
+function isInlineOnly(el: Element): boolean {
+  return Array.from(el.querySelectorAll("*")).every((child) => {
+    const tag = child.tagName.toLowerCase();
+    return tag === "br" || isInline(child, tag);
+  });
 }
 
 function walkChildren(parent: Element, out: string[], depth: number): void {
@@ -76,7 +105,7 @@ function walkChildren(parent: Element, out: string[], depth: number): void {
 
     const el = child as Element;
     const tag = el.tagName.toLowerCase();
-    if (tag === "br" || tag === "img" || tag === "wbr") {
+    if (tag === "br" || tag === "img" || tag === "wbr" || (MARKS.has(tag) && isInlineOnly(el))) {
       buffer += extractInline(el);
     } else if (isInline(el, tag)) {
       el.childNodes.forEach(visit);

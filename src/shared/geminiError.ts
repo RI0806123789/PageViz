@@ -166,14 +166,16 @@ export async function describeHttpError(response: Response, options: HttpErrorOp
  * 本体を、maxChars 文字まで読む。超えたら、残りを読まずに打ち切り、null を返す。
  * `response.text()` は全量をメモリに持ってから返すので、大きさの分からない本体には使わない（Content-Length は、
  * ないことがある。#105）。
+ * onData: 空でないデータが届くたびに呼ぶ（待ち時間の張り替えに使う。#315）。
  */
-export async function readTextUpTo(response: Response, maxChars: number): Promise<string | null> {
+export async function readTextUpTo(response: Response, maxChars: number, onData?: () => void): Promise<string | null> {
   if (!response.body) return "";
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let text = "";
   for (;;) {
     const { done, value } = await reader.read();
+    if (value && value.length > 0) onData?.();
     text += decoder.decode(value, { stream: !done });
     if (text.length > maxChars) {
       void reader.cancel().catch(() => undefined);
