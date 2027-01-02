@@ -419,8 +419,10 @@ export function createJobCoordinator(deps: JobDeps): JobCoordinator {
         }
       };
       if (error instanceof JobCancelledError || !store.isCurrentJob(tabId, job)) {
-        // 状態は解除・リセット側が更新しているので、古い処理自身は書かない。
         await restore();
+        // 状態は、ふつうは解除・リセット側が更新している。表示の closed の応答だけで終了に気づいた（OVERLAY_CLOSED が
+        // 届かなかった）ときは、この処理がまだ現行なので、自分で待機に戻す（#327）。現行でなければ、何も書かない。
+        await store.writeStateIfCurrent(tabId, job, idleState());
         return idleState();
       }
       // 失敗しても、元のページを壊さない。生成の途中から重ねていた表示は、取り除く。
