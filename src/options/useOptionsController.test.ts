@@ -370,6 +370,40 @@ it("別の画面でモデルだけが保存し直されても、一覧の取得�
   expect(hook.current()).toMatchObject({ savedModel: "gemini-b", notice: { kind: "error" } });
 });
 
+it.each(["保存しました。の後", "通知なし"])("一覧にないモデルが別の画面で保存されたら、その時点で伝え、取り直して一致すれば消す（#316）: %s", async (before) => {
+  const { deps, store, emit } = makeDeps({ apiKey: KEY, model: "gemini-a" });
+  const hook = render(deps);
+  await flush();
+  if (before === "保存しました。の後") {
+    await hook.current().save();
+  } else {
+    // 一覧にないモデルの警告を、一覧にあるモデルの通知で消した状態にする
+    store.model = "gemini-x";
+    emit("settings");
+    await flush();
+    store.model = "gemini-a";
+    emit("settings");
+  }
+  await flush();
+  if (before === "通知なし") expect(hook.current().notice).toBeNull();
+
+  store.model = "gemini-b";
+  emit("settings");
+  await flush();
+
+  expect(hook.current()).toMatchObject({
+    savedModel: "gemini-b",
+    selectedModel: "gemini-b",
+    notice: { kind: "warn", text: expect.stringContaining("「認証してモデルを取得」") },
+  });
+  expect(deps.listModels).toHaveBeenCalledTimes(1);
+
+  vi.mocked(deps.listModels).mockResolvedValueOnce([...MODELS, { id: "gemini-b", label: "B" }]);
+  await hook.current().authenticate();
+  await flush();
+  expect(hook.current()).toMatchObject({ selectedModel: "gemini-b", notice: { kind: "ok" } });
+});
+
 it("自分が保存したモデルの変更の通知では、「保存しました。」を消さない", async () => {
   const { deps, emit } = makeDeps({ apiKey: KEY });
   const hook = render(deps);

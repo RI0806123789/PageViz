@@ -23,6 +23,7 @@ import {
   chooseModelForListing,
   decideModelToSave,
   failureNotice,
+  staleListNotice,
   summarizeModelList,
 } from "./modelSelection";
 import { writeWithRollback } from "./storageSync";
@@ -137,11 +138,15 @@ export function useOptionsController(deps: OptionsDeps = optionsDeps) {
     setSavedModel(saved);
     manualSelection.current = false;
     setSelectedModel(saved ?? DEFAULT_MODEL);
-    // 警告は、表示中の一覧と新しい保存済みモデルで、出し直す（前のモデルの警告は残さず、
+    // 表示中の一覧にないモデルが保存されたら、直前が成功の通知や通知なしでも、その時点で伝える（#316）。
+    // それ以外は、警告を、表示中の一覧と新しい保存済みモデルで出し直す（前のモデルの警告は残さず、
     // まだ当てはまる警告は消さない）。失敗と一覧の個数の通知は、そのまま残す（#263）
     const list = modelsRef.current;
     setNotice((current) => {
-      if (current?.kind !== "warn" || list === null) return current;
+      if (list === null || current?.kind === "error") return current;
+      const stale = staleListNotice(list, saved);
+      if (stale) return stale;
+      if (current?.kind !== "warn") return current;
       const { notice: next } = summarizeModelList(list, saved, false);
       return next.kind === "warn" ? next : null;
     });
