@@ -11,16 +11,6 @@ const INLINE_TAGS = new Set([
   "ruby", "rb", "output", "big", "tt", "acronym", "nobr", "picture",
 ]);
 
-function isInline(el: Element, tag: string): boolean {
-  if (!tag.includes("-")) return INLINE_TAGS.has(tag);
-  const display = el instanceof HTMLElement ? el.style.display : "";
-  return !display || display === "contents" || display.startsWith("inline");
-}
-
-export function normalize(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
-
 // 意味を持つ印を付ける要素。印がないと、前後の数字とつながって、値が変わる。上付き（指数・脚注番号のどちらもある
 // ので、指数とは決めつけない）は <sup>…</sup> で範囲を残す（#322）。取り消し線（訂正前の値）は ~~…~~ にし、後ろに
 // 空白を足して、続く新しい値と分ける（#323）。
@@ -40,6 +30,16 @@ function withMark(tag: string, text: string): string {
   const lead = /^\s/.test(text) ? " " : "";
   const tail = /\s$/.test(text) ? " " : "";
   return `${lead}${mark[0]}${inner}${mark[1]}${tail}`;
+}
+
+function isInline(el: Element, tag: string): boolean {
+  if (!tag.includes("-")) return INLINE_TAGS.has(tag);
+  const display = el instanceof HTMLElement ? el.style.display : "";
+  return !display || display === "contents" || display.startsWith("inline");
+}
+
+export function normalize(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
 }
 
 // ページの文字が行頭に来たとき、structure.ts（と、下の isPlainLine）が構造とみなす記号。structure.ts の判定を変えたら、ここも直す。
