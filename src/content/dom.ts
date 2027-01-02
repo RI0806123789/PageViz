@@ -43,6 +43,35 @@ export const createElementIn = <K extends keyof HTMLElementTagNameMap>(doc: Docu
   nativeCreateElement(doc, "http://www.w3.org/1999/xhtml", tag) as HTMLElementTagNameMap[K];
 export const queryAllIn = (doc: Document, selectors: string): Element[] => Array.from(nativeDocQueryAll(doc, selectors));
 
+// ---------- フォーカス ----------
+
+const getActiveElement = getter<Element | null>(Document.prototype, "activeElement");
+const getShadowRoot = getter<ShadowRoot | null>(Element.prototype, "shadowRoot");
+const getShadowActiveElement = getter<Element | null>(ShadowRoot.prototype, "activeElement");
+const nativeHtmlFocus = uncurry(HTMLElement.prototype.focus as (this: HTMLElement, options?: FocusOptions) => void);
+const nativeSvgFocus = uncurry(SVGElement.prototype.focus as (this: SVGElement, options?: FocusOptions) => void);
+
+/** いまフォーカスのある要素（ページの open の Shadow DOM の中も、たどる）。 */
+export function activeElementOf(doc: Document): Element | null {
+  let current = getActiveElement(doc);
+  for (;;) {
+    const shadow = current ? getShadowRoot(current) : null;
+    const inner = shadow ? getShadowActiveElement(shadow) : null;
+    if (!inner) return current;
+    current = inner;
+  }
+}
+
+/** スクロール位置を変えずに、フォーカスを移す（form の中の <input name="focus"> で、el.focus が覆い隠されるため）。 */
+export function focusElement(el: Element): void {
+  try {
+    if (el instanceof SVGElement) nativeSvgFocus(el, { preventScroll: true });
+    else nativeHtmlFocus(el as HTMLElement, { preventScroll: true });
+  } catch {
+    // HTML でも SVG でもない要素（MathML など）は、移せない
+  }
+}
+
 // ---------- 節・要素 ----------
 
 const getParentElement = getter<Element | null>(Node.prototype, "parentElement");

@@ -169,6 +169,87 @@ describe("overlay（上書き表示）", () => {
     });
   });
 
+  describe("フォーカス（#314）", () => {
+    const pageLink = (id: string): HTMLAnchorElement => {
+      const link = document.createElement("a");
+      link.href = "#x";
+      link.id = id;
+      document.body.appendChild(link);
+      return link;
+    };
+    const focusedInOverlay = (): Element | null => (document.activeElement === built().host ? built().shadow.activeElement : null);
+
+    afterEach(() => {
+      document.body.replaceChildren();
+    });
+
+    it("表示が終わったら閉じるボタンへ移し、閉じたら元の要素へ戻す", async () => {
+      const first = pageLink("first");
+      first.focus();
+      await showOverlay("<p>x</p>", onClosed);
+      expect(focusedInOverlay()).toBe(built().closeButton);
+
+      built().closeButton.click();
+      expect(document.activeElement).toBe(first);
+    });
+
+    it("塗り替えの途中は移さず、終わってから移す", async () => {
+      reduceMotion = false;
+      const first = pageLink("first");
+      first.focus();
+      await showOverlay("<p>x</p>", onClosed);
+      expect(document.activeElement).toBe(first);
+
+      animations[0]!.end();
+      await flush();
+      expect(focusedInOverlay()).toBe(built().closeButton);
+    });
+
+    it("表示中に覆われたページの要素へフォーカスが来たら、図解へ移す。図解の先頭より前は、閉じるボタンへ回す", async () => {
+      await showOverlay("<p>x</p>", onClosed);
+      const { frame, edge, closeButton } = built();
+
+      pageLink("second").focus();
+      expect(focusedInOverlay()).toBe(frame);
+
+      expect(edge.hidden).toBe(false);
+      edge.focus();
+      expect(focusedInOverlay()).toBe(closeButton);
+    });
+
+    it("引き戻しの間に利用者が別の要素へ移したら、元の要素へ戻さない", async () => {
+      reduceMotion = false;
+      const first = pageLink("first");
+      const other = pageLink("other");
+      first.focus();
+      await showOverlay("<p>x</p>", onClosed);
+      animations[0]!.end();
+      await flush();
+
+      hideOverlay(true);
+      other.focus();
+      expect(document.activeElement).toBe(other);
+      animations.at(-2)!.end();
+      await flush();
+
+      expect(isOverlayShown()).toBe(false);
+      expect(document.activeElement).toBe(other);
+    });
+
+    it("表示が終わる前に取り除いたら、フォーカスに触れない", async () => {
+      reduceMotion = false;
+      const first = pageLink("first");
+      const other = pageLink("other");
+      first.focus();
+      await showOverlay("<p>x</p>", onClosed);
+      other.focus();
+
+      hideOverlay();
+
+      expect(document.activeElement).toBe(other);
+    });
+  });
+
   describe("即時の除去（hideOverlay()）", () => {
     it("ホストを取り除き、viewer とのポートを閉じ、状態を空にする", async () => {
       await showOverlay("<p>x</p>", onClosed);

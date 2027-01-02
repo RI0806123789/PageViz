@@ -10,6 +10,7 @@
 //   - topLayer.ts     : Top Layer（popover）への載せ直し
 //   - hostGuard.ts    : ホスト要素の改変（属性・取り外し）への備え
 //   - viewerChannel.ts: viewer との接続（使い捨てのトークンと MessageChannel）
+//   - focusTrap.ts    : 表示中のフォーカスと、閉じたときの戻し先（#314）
 import { CONCEAL_MS, EASE_CURVE, REVEAL_MS } from "../shared/constants";
 import {
   VIEWER_PLAY,
@@ -19,7 +20,8 @@ import {
   VIEWER_STREAM_START,
   type ViewerMessage,
 } from "../shared/messages";
-import { appendNodes, docRoot } from "./dom";
+import { activeElementOf, appendNodes, docRoot } from "./dom";
+import { keepFocusInOverlay, restoreFocus } from "./focusTrap";
 import { guardHost } from "./hostGuard";
 import {
   type PreviousOverflow,
@@ -61,6 +63,11 @@ interface OverlayState {
   streamEnded: boolean;
   /** 表示が取り除かれたことを、サービスワーカーへ伝える（利用者の解除・ページによる取り外し） */
   notifyClosed: (streamId?: string) => void;
+  /** 表示が終わったときに、フォーカスを移す（取り除くまで、1 回だけ） */
+  takeFocus: () => void;
+  /** 表示の前にフォーカスがあった要素。takeFocus で移した後だけ、取り除くときに戻す */
+  previousFocus: Element | null;
+  tookFocus: boolean;
 }
 
 let overlay: OverlayState | null = null;
@@ -94,6 +101,7 @@ function removeOverlay(state: OverlayState): void {
   if (overlay === state) {
     overlay = null;
     restoreDocumentOverflow(state.root, state.previousOverflow);
+    if (state.tookFocus) restoreFocus(document, state.previousFocus);
   }
 }
 
@@ -124,6 +132,7 @@ function settle(state: OverlayState): void {
   state.frame.style.clipPath = "none";
   state.animations.forEach((animation) => animation.cancel());
   state.animations = [];
+  state.takeFocus();
 }
 
 // 結果を上から下へ塗り替えるように表示する。アニメーションの完了は待たない
@@ -212,7 +221,7 @@ async function mountOverlay(
   // 読み込むのは、殻（shell.html）。AI の生成物を表示する viewer.html は、殻の子フレームになる（理由は src/shell/index.ts）。
   const token = createToken();
   const abortViewer = new AbortController();
-  const { host, layer, frame, brush, controls, closeButton, notice, sentinel } = buildOverlayElements(
+  const { host, layer, edge, frame, brush, controls, closeButton, notice, sentinel } = buildOverlayElements(
     document,
     `${chrome.runtime.getURL("shell.html")}#${token}`,
   );
@@ -224,6 +233,7 @@ async function mountOverlay(
   preparePopover(layer);
   // ホストが持つべき属性（id・style）。ページが書き換えたら、これに戻す。ページに触れられる前（追加の前）に採る（#106）。
   const hostAttributes = new Map(host.getAttributeNames().map((name) => [name, host.getAttribute(name) ?? ""]));
+  const previousFocus = activeElementOf(document);
   appendNodes(root, host);
   const previousOverflow = lockDocumentScroll(root);
   const inTopLayer = enterTopLayer(layer);
@@ -245,6 +255,21 @@ async function mountOverlay(
     streamId,
     streamEnded: false,
     notifyClosed: onClosedByUser,
+    takeFocus: () => {
+      if (state.tookFocus || overlay !== state) return;
+      state.tookFocus = true;
+      controls.hidden = false; // 次の描画を待つ前に終わったときも、見えるボタンへ移す
+      keepFocusInOverlay({
+        host,
+        frame,
+        edge,
+        closeButton,
+        signal: abortViewer.signal,
+        isActive: () => overlay === state && state.phase === "shown",
+      });
+    },
+    previousFocus,
+    tookFocus: false,
   };
 
   closeButton.addEventListener("click", () => {
