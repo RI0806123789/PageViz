@@ -38,7 +38,7 @@ import {
   setImportantStyle,
   textOf,
 } from "./natives";
-import { pushOwn, stringCharCodeAt, stringIndexOf, stringSlice, toNumber } from "./primordials";
+import { pushOwn, stringCharCodeAt, stringIndexOf, stringSlice, toNumber, weakMemo } from "./primordials";
 
 /** 要素の計算済みのスタイルを読む関数を作る（テストでは、模型を渡す）。 */
 export type StyleReader = (el: Element) => ReadStyle;
@@ -161,21 +161,61 @@ function paintOver(under: Rgb[], colors: Color[], keepUnder: boolean): Rgb[] {
   return out;
 }
 
+/** 要素 1 つの背景の指定（計算済みの値）。色が読めなければ color が null。 */
+interface Background {
+  color: Color | null;
+  image: string;
+  size: string;
+}
+
+function backgroundOf(style: ReadStyle): Background {
+  const color = parseColor(style("background-color"));
+  if (!color) return { color, image: "none", size: "auto" };
+  const image = style("background-image");
+  return { color, image, size: image !== "none" ? style("background-size") : "auto" };
+}
+
+// ---------- 走査の中の読み取りの再利用（#331） ----------
+
+/** 要素ごとの計算済みのスタイルと背景を、覚えて返す。 */
+interface Reads {
+  styleOf: StyleReader;
+  backgroundFor: (el: Element) => Background;
+  /** 覚えた値を捨てる。文書に書く前に呼ぶ。 */
+  forget: () => void;
+}
+
+/**
+ * 表のセルは、同じ行・表・本文の背景を読むので、1 回の走査の中で使い回す。文書に書くと、ほかの要素の計算済みの値も
+ * 変わりうる（継承・currentColor・style 属性の選択子）ので、書く前（startCorrection）に、まとめて捨てる。
+ */
+function reusableReads(read: StyleReader): Reads {
+  const remember = (): Pick<Reads, "styleOf" | "backgroundFor"> => {
+    const styleOf = weakMemo(read);
+    return { styleOf, backgroundFor: weakMemo((el: Element) => backgroundOf(styleOf(el))) };
+  };
+  let memo = remember();
+  return {
+    styleOf: (el) => memo.styleOf(el),
+    backgroundFor: (el) => memo.backgroundFor(el),
+    forget: () => {
+      memo = remember();
+    },
+  };
+}
+
 /**
  * el の文字の後ろに見える背景の色の候補。祖先の背景を、外側から重ねる（不透明な背景色で打ち切る）。グラデーションは、
  * 色の指定ごとの候補にする。url() の画像や、読めない形の色があって、確かめられなければ null。
  */
-function backdropsOf(el: Element, read: StyleReader, pageBg: Rgb): Rgb[] | null {
+function backdropsOf(el: Element, reads: Reads, pageBg: Rgb): Rgb[] | null {
   const layers: { color: Color; image: string; size: string }[] = [];
   for (let node: Element | null = el; node !== null; node = parentElementOf(node)) {
     // SVG の中の要素の background は、描かれない（いちばん外側の svg のものは、描かれる）。
     if (namespaceOf(node) === SVG_NS && localNameOf(node) !== "svg") continue;
-    const style = read(node);
-    const color = parseColor(style("background-color"));
+    const { color, image, size } = reads.backgroundFor(node);
     if (!color) return null;
-    const image = style("background-image");
-    if (image !== "none") pushOwn(layers, { color, image, size: style("background-size") });
-    else if (color.alpha > 0) pushOwn(layers, { color, image, size: "auto" });
+    if (image !== "none" || color.alpha > 0) pushOwn(layers, { color, image, size });
     if (color.alpha >= 1) break;
   }
   let backdrops: Rgb[] = [pageBg];
@@ -247,7 +287,9 @@ const NO_VALUE: InlineValue = { value: "", priority: "" };
 // 前回までに直した要素。要素に印は付けない（生成物の DOM を変えず、生成物に読まれも書かれもしないように）。
 let corrections: Correction[] = [];
 
-function startCorrection(el: Element): Correction {
+/** 補正を始める。この後は文書に書くので、書く前に読んだ値（reads）を捨てる。 */
+function startCorrection(el: Element, reads: Reads): Correction {
+  reads.forget();
   const correction: Correction = { el, changes: [] };
   pushOwn(corrections, correction);
   // 色が、読めない色から徐々に変わらないように（ほかの指定より先に書く）。
@@ -320,15 +362,15 @@ function undoCorrections(read: StyleReader): void {
 
 // ---------- HTML の文字 ----------
 
-function fixHtmlText(el: Element, read: StyleReader, scheme: Scheme): boolean {
-  const style = read(el);
+function fixHtmlText(el: Element, reads: Reads, scheme: Scheme): boolean {
+  const style = reads.styleOf(el);
   const fill = parseColor(style("-webkit-text-fill-color"));
   if (fill && fill.alpha < MIN_ALPHA) return false;
   const pageBg = PALETTE_RGB[scheme].bg;
-  const backdrops = backdropsOf(el, read, pageBg);
+  const backdrops = backdropsOf(el, reads, pageBg);
   if (fill && backdrops && readableOnSome(fill, backdrops)) return false;
 
-  const correction = startCorrection(el);
+  const correction = startCorrection(el, reads);
   const names = candidatesFor(el);
   let name = backdrops ? pick(names, scheme, backdrops) : null;
   if (name === null) {
@@ -374,8 +416,8 @@ function setPlate(correction: Correction, style: ReadStyle, scheme: Scheme, base
   correct(correction, "paint-order", "stroke");
 }
 
-function fixSvgText(el: Element, read: StyleReader, scheme: Scheme): boolean {
-  const style = read(el);
+function fixSvgText(el: Element, reads: Reads, scheme: Scheme): boolean {
+  const style = reads.styleOf(el);
   const paint = style("fill");
   let fill: Color | null = null;
   if (paint !== "none") {
@@ -387,11 +429,11 @@ function fixSvgText(el: Element, read: StyleReader, scheme: Scheme): boolean {
   }
   // 台の色は、文字の後ろの HTML の背景（1 色に決まれば）。決まらなければ、地の色。
   const pageBg = PALETTE_RGB[scheme].bg;
-  const backdrops = backdropsOf(el, read, pageBg);
+  const backdrops = backdropsOf(el, reads, pageBg);
   let base = backdrops && backdrops.length === 1 ? backdrops[0]! : pageBg;
   if (paint === "none" && outlineReadable(style, base)) return false;
 
-  const correction = startCorrection(el);
+  const correction = startCorrection(el, reads);
   if (!(fill && readableOn(fill, base))) {
     const names = candidatesFor(el);
     let name = pick(names, scheme, [base]);
@@ -418,11 +460,11 @@ function hasOwnText(el: Element): boolean {
   return false;
 }
 
-function fixElement(el: Element, read: StyleReader, scheme: Scheme): boolean {
+function fixElement(el: Element, reads: Reads, scheme: Scheme): boolean {
   if (!hasOwnText(el) || closestOf(el, SKIP_SELECTOR)) return false;
-  if (namespaceOf(el) !== SVG_NS) return fixHtmlText(el, read, scheme);
+  if (namespaceOf(el) !== SVG_NS) return fixHtmlText(el, reads, scheme);
   // SVG の文字は、<text> とその中だけ（ほかの要素の直接の文字は、描かれない）。
-  return closestOf(el, "text") !== null && fixSvgText(el, read, scheme);
+  return closestOf(el, "text") !== null && fixSvgText(el, reads, scheme);
 }
 
 /**
@@ -435,10 +477,12 @@ export function fixContrast(doc: Document, dark: boolean, read: StyleReader = co
   const body = docBody(doc);
   if (!body) return 0;
   const scheme: Scheme = dark ? "dark" : "light";
+  // この走査の中だけで使い回す。テーマの切り替え・リサイズ・追記の後の走査は、読み直す。
+  const reads = reusableReads(read);
   let fixed = 0;
   const visit = (el: Element): void => {
     try {
-      if (fixElement(el, read, scheme)) fixed += 1;
+      if (fixElement(el, reads, scheme)) fixed += 1;
     } catch {
       // その要素は直さず、続ける
     }

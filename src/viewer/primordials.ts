@@ -58,6 +58,25 @@ const DOMExceptionNative = DOMException;
 /** DOMException を作る（DOMException は、読み込み時のもの）。 */
 export const domException = (message: string, name: string): DOMException => new DOMExceptionNative(message, name);
 
+// ---------- 弱参照の表（WeakMap.prototype の get・set は、生成物が差し替えられる。#331） ----------
+
+const WeakMapNative = WeakMap;
+const weakMapGet = uncurryThis(WeakMap.prototype.get as (this: WeakMap<WeakKey, unknown>, key: WeakKey) => unknown);
+const weakMapSet = uncurryThis(WeakMap.prototype.set as (this: WeakMap<WeakKey, unknown>, key: WeakKey, value: unknown) => unknown);
+
+/** key ごとに make を 1 回だけ呼び、覚えた値を返す関数を作る。value は undefined にできない。 */
+export function weakMemo<K extends WeakKey, V>(make: (key: K) => V): (key: K) => V {
+  const values = new WeakMapNative<WeakKey, unknown>();
+  return (key) => {
+    let value = weakMapGet(values, key) as V | undefined;
+    if (value === undefined) {
+      value = make(key);
+      weakMapSet(values, key, value);
+    }
+    return value;
+  };
+}
+
 // ---------- 文字の比較（toLowerCase・正規表現を使わない） ----------
 
 /**
