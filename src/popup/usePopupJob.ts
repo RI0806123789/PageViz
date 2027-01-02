@@ -28,6 +28,14 @@ const errorOf = (message: string): JobState => ({ status: "error", code: "UNKNOW
 /** 「中止」と、その結果を確かめる GET_STATE の応答を待つ上限。超えたら、応答がないものとして扱う（#303）。 */
 export const CANCEL_REPLY_TIMEOUT_MS = 5_000;
 
+/** 開いたときの、対象のタブと状態の確認（GET_STATE）が、この時間を超えたら、待っていることを伝える（#317）。 */
+export const STATE_SLOW_MS = 1_000;
+/** 対象のタブと状態の確認を待つ上限。超えたら「確認できない」として、再試行できるようにする（#317）。 */
+export const STATE_REPLY_TIMEOUT_MS = 5_000;
+
+// 開いたときの確認の進み具合。ready 以外では、状態が分からないので、新しい生成を始めない。
+type Startup = "checking" | "slow" | "ready" | "failed" | "noTab";
+
 /** promise を ms まで待つ。間に合わなければ拒否する（遅れて届いた結果は捨てる）。 */
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -45,7 +53,9 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
   const [tabId, setTabId] = useState<number | null>(null);
-  const [ready, setReady] = useState(false);
+  const [startup, setStartup] = useState<Startup>("checking");
+  // 「再試行」の回数。変わると、対象のタブと状態を確認し直す。
+  const [attempt, setAttempt] = useState(0);
   const [job, setJob] = useState<JobState>(idleState);
   const [showConsent, setShowConsent] = useState(false);
   const [needsApiKey, setNeedsApiKey] = useState(false);
@@ -94,48 +104,53 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
     setJob(next);
   }, []);
 
+  // 対象のタブを調べ、初期状態を取得する。取得中に届く変更も先に購読し、遅い応答では上書きしない。
+  // 確認し直す（attempt が変わる）ときは、前の回の後片付けで active が false になり、古い応答は捨てる（#317）。
   useEffect(() => {
     let active = true;
-    void deps.queryActiveTabId().then((id) => {
+    let unsubscribe = (): void => undefined;
+    const slow = setTimeout(() => setStartup((current) => (current === "checking" ? "slow" : current)), STATE_SLOW_MS);
+    const check = async (): Promise<void> => {
+      const id = await withTimeout(deps.queryActiveTabId(), STATE_REPLY_TIMEOUT_MS).catch(() => undefined);
       if (!active) return;
-      if (id === undefined) setReady(true);
-      else setTabId(id);
-    }).catch(() => {
-      if (active) setReady(true);
-    });
-    return () => {
-      active = false;
-    };
-  }, [deps]);
-
-  // 初期状態の取得中に届く変更も先に購読し、遅い応答では上書きしない。
-  useEffect(() => {
-    if (tabId === null) return;
-    let active = true;
-    hasLiveUpdateRef.current = false;
-    const unsubscribe = deps.subscribeJobState(tabId, (next) => {
-      if (!active) return;
-      lastNotifiedRef.current = next;
-      if (cancellingRef.current && next.status !== "idle") return;
-      hasLiveUpdateRef.current = true;
-      // ページ側で閉じると START の応答より先に待機に戻る。次の操作をすぐ受け付ける。
-      // 同意・キー未設定の案内は idle の後の応答で届くため、世代は次の操作で進める。
-      if (next.status !== "loading" && busyRef.current === "START") busyRef.current = null;
-      applyJob(next);
-    });
-    void send({ type: "GET_STATE", tabId })
-      .then((initial) => {
-        if (active && !hasLiveUpdateRef.current) applyJob(initial);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) setReady(true);
+      if (id === undefined) {
+        clearTimeout(slow);
+        setStartup("noTab");
+        return;
+      }
+      setTabId(id);
+      hasLiveUpdateRef.current = false;
+      unsubscribe = deps.subscribeJobState(id, (next) => {
+        if (!active) return;
+        lastNotifiedRef.current = next;
+        if (cancellingRef.current && next.status !== "idle") return;
+        hasLiveUpdateRef.current = true;
+        // ページ側で閉じると START の応答より先に待機に戻る。次の操作をすぐ受け付ける。
+        // 同意・キー未設定の案内は idle の後の応答で届くため、世代は次の操作で進める。
+        if (next.status !== "loading" && busyRef.current === "START") busyRef.current = null;
+        clearTimeout(slow);
+        setStartup("ready"); // 通知が届けば、状態は分かる
+        applyJob(next);
       });
+      const initial = await withTimeout(send({ type: "GET_STATE", tabId: id }), STATE_REPLY_TIMEOUT_MS).catch(() => null);
+      if (!active) return;
+      clearTimeout(slow);
+      if (initial && !hasLiveUpdateRef.current) applyJob(initial);
+      setStartup(initial || hasLiveUpdateRef.current ? "ready" : "failed");
+    };
+    void check();
     return () => {
       active = false;
+      clearTimeout(slow);
       unsubscribe();
     };
-  }, [deps, tabId, applyJob, send]);
+  }, [deps, attempt, applyJob, send]);
+
+  /** 対象のタブと状態を、確認し直す。 */
+  const retry = useCallback(() => {
+    setStartup("checking");
+    setAttempt((count) => count + 1);
+  }, []);
 
   const start = useCallback(async () => {
     if (tabId === null || busyRef.current) return;
@@ -272,7 +287,10 @@ export function usePopupJob(deps: PopupJobDeps = chromePopupDeps) {
 
   return {
     tabId,
-    ready,
+    ready: startup === "ready",
+    /** 開いたときの確認で、利用者に伝えること（なければ null） */
+    startupNotice: startup === "slow" || startup === "failed" || startup === "noTab" ? startup : null,
+    retry,
     job,
     showConsent,
     needsApiKey,
