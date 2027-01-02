@@ -71,9 +71,18 @@ export function parseGeminiResponse(body: GeminiResponseBody): string {
 
   const candidate = Array.isArray(body.candidates) ? body.candidates[0] : undefined;
   const finishReason = typeof candidate?.finishReason === "string" ? candidate.finishReason : undefined;
+  return toBulkHtml(extractCandidateText(candidate?.content?.parts), finishReason);
+}
+
+/**
+ * 抽出済みの本文（思考パートを除く）と終了理由から、一括の表示に使う HTML を返す。異常な終了理由・空の本文・
+ * 打ち切り・HTML でない本文は GeminiError。応答 1 つを読む parseGeminiResponse と、チャンクの本文をつないだ
+ * generateArtifact の、両方が使う（#329）。
+ */
+export function toBulkHtml(rawText: string, finishReason: string | undefined): string {
   checkAbnormalFinishReason(finishReason);
 
-  const text = extractCandidateText(candidate?.content?.parts).trim();
+  const text = rawText.trim();
 
   if (!text) {
     const reason = finishReason ? `（${finishReason}）` : "";
@@ -156,7 +165,7 @@ export function readChunk(chunk: GeminiResponseBody, secrets: string[]): ChunkCo
 
 /**
  * 応答を読み終えたときの確かめ。異常な finishReason と、本文が届いたのに finishReason がない（途中で切れた）応答は、
- * GeminiError にする。本文が 1 文字もない応答は、ここでは通す（一括の検証の parseGeminiResponse が扱う）。
+ * GeminiError にする。本文が 1 文字もない応答は、ここでは通す（一括の検証の toBulkHtml が扱う）。
  */
 export function checkFinished(finishReason: string | undefined, hasText: boolean): void {
   checkAbnormalFinishReason(finishReason);
