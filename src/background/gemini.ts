@@ -26,6 +26,7 @@ import {
   parseWholeBody,
   readChunk,
   requireChunk,
+  toBulkHtml,
 } from "./geminiResponse";
 import { SYSTEM_INSTRUCTION, buildUserText } from "./prompt";
 import { SectionSplitter } from "./sectionSplitter";
@@ -283,8 +284,7 @@ export async function generateArtifact(options: GenerateOptions): Promise<Artifa
     const streamed = keepStreamed(truncated);
     if (streamed) return streamed;
     // 単位を切り出せなかった（<section> がない・閉じない）。一括の表示のために、全体を検証して返す。
-    const html = parseGeminiResponse({ candidates: [{ content: { parts: [{ text }] }, finishReason }] });
-    return { streamed: false, html };
+    return { streamed: false, html: toBulkHtml(text, finishReason) };
   } catch (error) {
     // 中止が最優先（打ち切られた通信は、タイムアウトや接続エラーに見えるため）
     if (signal?.aborted) throw new JobCancelledError();

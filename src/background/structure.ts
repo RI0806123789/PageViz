@@ -2,6 +2,7 @@
 // 見出しの一覧と表・箇条書きの数を Gemini に渡し、要点を選ぶ手がかりにする。
 // 集計はこちらで行うので、モデルの解釈に頼らない。
 
+import { isListLine, matchHeading } from "../shared/markdownMarkers";
 import { sliceSafe } from "../shared/text";
 
 export interface Heading {
@@ -71,11 +72,11 @@ export function analyzeStructure(text: string): PageStructure {
       continue;
     }
 
-    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+    const heading = matchHeading(line);
     if (heading) {
       headingTotal += 1;
       if (headings.length < MAX_HEADINGS) {
-        headings.push({ level: heading[1]!.length, text: sliceSafe(heading[2]!, MAX_HEADING_CHARS) });
+        headings.push({ level: heading.level, text: sliceSafe(heading.text, MAX_HEADING_CHARS) });
       }
       inTable = false;
       if (!raw.startsWith("  ")) inList = false;
@@ -85,7 +86,7 @@ export function analyzeStructure(text: string): PageStructure {
     if (line.startsWith("|")) {
       if (!inTable) tableCount += 1;
       inTable = true;
-    } else if (/^(?:-|-?\d+\.)(?: |$)/.test(line)) {
+    } else if (isListLine(line)) {
       if (!inList) listCount += 1;
       inList = true;
       inTable = false;
