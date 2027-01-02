@@ -690,6 +690,19 @@ describe("generateArtifact（逐次）の待ち時間", () => {
     await expect(pending).resolves.toMatchObject({ code: "TIMEOUT" });
   });
 
+  it.each([
+    ["JSON", () => new Response(JSON.stringify(event("A < B のとき小さい。", "STOP")), { headers: { "content-type": "application/json" } })],
+    ["SSE", () => sseResponse([event("A < B のとき小さい。", "STOP")])],
+  ])("%s の応答が「<」を含むだけの平文なら API_ERROR（#326）", async (_name, response) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response()));
+    const { units, onUnit } = collect();
+
+    const error = await rejection(generateArtifact({ ...options, onUnit }));
+
+    expect(error).toMatchObject({ code: "API_ERROR", message: "Gemini の応答が HTML ではありませんでした。" });
+    expect(units).toEqual([]);
+  });
+
   it("中止は、待ち時間より優先する（打ち切られた通信は、タイムアウトに見えるため）", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", timedFetch([{ delay: 100, text: FIRST }], "hang"));

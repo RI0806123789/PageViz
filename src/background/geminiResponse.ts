@@ -63,6 +63,20 @@ function throwIfBlocked(body: GeminiResponseBody): void {
   }
 }
 
+// HTML の応答とみなすのは、先頭がタグで始まる・閉じタグのない要素（br・hr・img）がある・同じ名前の開始タグと
+// 終了タグがそろう、のいずれか（#326。以前は「<」があるだけで HTML とし、「A < B」の平文がそのまま表示された）。
+// 長い入力でも固まらないように、正規表現の繰り返しは「<」をまたがない（#87）。
+function looksLikeHtml(text: string): boolean {
+  if (/^<(?:!|[a-z][a-z0-9-]*(?=[\s/>]))/i.test(text) || /<(?:br|hr|img)(?=[\s/>])/i.test(text)) return true;
+  const opened = new Set<string>();
+  for (const [, slash, name] of text.matchAll(/<(\/?)([a-z][a-z0-9-]*)(?=[\s/>])/gi)) {
+    const tag = name!.toLowerCase();
+    if (!slash) opened.add(tag);
+    else if (opened.has(tag)) return true;
+  }
+  return false;
+}
+
 export function parseGeminiResponse(body: GeminiResponseBody): string {
   if (!isRecord(body)) {
     throw new GeminiError("API_ERROR", GEMINI_MALFORMED_RESPONSE_MESSAGE);
@@ -87,7 +101,7 @@ export function parseGeminiResponse(body: GeminiResponseBody): string {
   }
 
   const html = stripCodeFence(text);
-  if (!html.includes("<")) {
+  if (!looksLikeHtml(html)) {
     throw new GeminiError("API_ERROR", "Gemini の応答が HTML ではありませんでした。");
   }
   return html;

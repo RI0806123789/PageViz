@@ -71,6 +71,33 @@ describe("parseGeminiResponse", () => {
   it("HTML でない応答は API_ERROR", () => {
     expect(() => parseGeminiResponse(candidate("申し訳ありませんが"))).toThrow(/HTML/);
   });
+
+  it.each([
+    "A < B のとき、X は Y より小さくなります。",
+    "a<b のとき x>y になります。",
+    "1<2、<3、x <= y",
+    "説明の中の </p> だけの閉じタグ",
+  ])("「<」を含むだけの平文は HTML とみなさない（#326）: %s", (text) => {
+    expect(() => parseGeminiResponse(candidate(text))).toThrow(/HTML ではありません/);
+  });
+
+  it.each([
+    "<p>数式</p>",
+    "<!doctype html><html><body></body></html>",
+    "```html\n<main><section><p>本文</p></section></main>\n```",
+    "図解は次のとおりです。\n<svg viewBox='0 0 1 1'><text>x</text></svg>",
+    "<main><section>閉じタグが抜けた図解",
+    "一行目<br>二行目",
+  ])("HTML の断片・文書・コードフェンスつきは、従来どおり受け付ける（#326）: %s", (text) => {
+    expect(() => parseGeminiResponse(candidate(text))).not.toThrow();
+  });
+
+  it("閉じていない「<」が大量にあっても、短い時間で判定する（#326）", () => {
+    const started = performance.now();
+    expect(() => parseGeminiResponse(candidate(`x${"<a".repeat(200_000)}`))).toThrow(/HTML/);
+    expect(() => parseGeminiResponse(candidate(`x<${"a".repeat(400_000)}`))).toThrow(/HTML/);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
 });
 
 describe("generateArtifact", () => {
